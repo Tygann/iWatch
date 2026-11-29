@@ -2,7 +2,7 @@
 
 ## Cloud startup and delivery
 
-- Before editing in Codex Cloud, run `scripts/refresh-cloud-checkout.sh` with network access and use the path it prints. Re-read `AGENTS.md` from that checkout. If the helper is absent, fetch `origin/main` and use a clean checkout at that revision. If shell Git cannot fetch, use the GitHub connector to verify the current base. Preserve any existing local changes and report a failed refresh.
+- Before editing in Codex Cloud, resolve the task’s base. For a continuation, verify its published branch or pull request in GitHub and use a clean checkout of that ref. Preserve local edits and verify the resulting checkout before editing. For new work on `main`, run `scripts/refresh-cloud-checkout.sh` with network access and use the path it prints. Re-read `AGENTS.md` from that checkout. If shell Git cannot fetch, verify the intended base with the GitHub connector and report any checkout blocker.
 - When iOS verification is required and the workspace lacks Xcode, publish a scoped commit to a task branch and open a draft PR to run the repository’s macOS GitHub Actions workflow. Use the GitHub connector when shell Git publishing is unavailable. Share the CI run link when waiting, monitor it to completion, and land the verified change when authorized. Honor any explicit instruction to keep work local. Report the specific blocker if publishing or CI cannot proceed.
 - After landing changes on `main`, run the refresh helper again and verify that the active checkout uses the landed revision.
 
