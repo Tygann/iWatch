@@ -1,1 +1,1 @@
-• Updated the Share iWatch and About icons in Settings.
+• Refined the Settings row icons for more consistent sizing.
