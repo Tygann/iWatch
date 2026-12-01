@@ -1,10 +1,1 @@
-This update improves Settings, library sync, and browsing large seasons.
-
-- Settings uses refreshed row icons and brings library sync controls together.
-- Optional Apple sign-in lets you personalize your account with a profile photo.
-- Long episode lists load as you scroll through a season.
-
-Please test:
-- Open Settings and check row icons in light and dark appearance.
-- Open a show with a long season, scroll through its episodes, and mark an episode watched.
-- Check Library Sync after making a watchlist or watched change.
+• Updated the Share iWatch and About icons in Settings.
