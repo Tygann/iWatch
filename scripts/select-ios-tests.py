@@ -18,6 +18,7 @@ SELECTOR_FILES = {
     TIMING_WRAPPER,
 }
 SETTINGS_COMPONENTS = "iWatch/DesignSystem/SettingsComponents.swift"
+SETTINGS_VIEW = "iWatch/Features/Settings/SettingsView.swift"
 SETTINGS_SMOKE = (
     f"{UI_TARGET}/{UI_TARGET}/testNotificationSettingsAtStandardTextSize",
     f"{UI_TARGET}/{UI_TARGET}/testNotificationSettingsAtAccessibilityTextSize",
@@ -31,6 +32,18 @@ ICON_STYLES = (
     r"            \.foregroundStyle\(\.(?:white|black)\)",
     r"            \.frame\(width: [0-9.]+, height: [0-9.]+\)",
     r"            \.background\(tint\.gradient, in: RoundedRectangle\(cornerRadius: [0-9.]+\)\)",
+)
+# Match the two literal SettingsNavigationLabel forms used in SettingsView.
+# Keep the title, tint, detail, and surrounding source intact.
+SYMBOL_LITERAL = r'"[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*"'
+SETTINGS_ROW_SYMBOL = re.compile(
+    r'^([ \t]+SettingsNavigationLabel\(title: "[^"\\\n]+", systemImage: )'
+    + SYMBOL_LITERAL
+    + r'(, tint: \.[A-Za-z]+\)$)'
+    + r'|^([ \t]+SettingsNavigationLabel\(\n[ \t]+title: "[^"\\\n]+",\n[ \t]+systemImage: )'
+    + SYMBOL_LITERAL
+    + r'(,\n[ \t]+tint: \.[A-Za-z]+,\n[ \t]+detail: [A-Za-z]+[ \t]*\n[ \t]+\)$)',
+    re.MULTILINE,
 )
 UI_GROUPS = (
     (
@@ -88,10 +101,20 @@ def normalize_icon_styles(source):
     return "".join(lines)
 
 
-def cosmetic_icon_change(base, head):
+def normalize_settings_row_symbols(source):
+    return SETTINGS_ROW_SYMBOL.sub(r'\1\3"<symbol>"\2\4', source)
+
+
+COSMETIC_SETTINGS_FILES = {
+    SETTINGS_COMPONENTS: normalize_icon_styles,
+    SETTINGS_VIEW: normalize_settings_row_symbols,
+}
+
+
+def cosmetic_icon_change(base, head, path):
     versions = [
         subprocess.run(
-            ["git", "show", f"{ref}:{SETTINGS_COMPONENTS}"],
+            ["git", "show", f"{ref}:{path}"],
             capture_output=True, text=True, check=False,
         )
         for ref in (base, head)
@@ -99,7 +122,8 @@ def cosmetic_icon_change(base, head):
     if any(version.returncode for version in versions):
         return False
     before, after = (version.stdout for version in versions)
-    return before != after and normalize_icon_styles(before) == normalize_icon_styles(after)
+    normalize = COSMETIC_SETTINGS_FILES[path]
+    return before != after and normalize(before) == normalize(after)
 
 
 def documentation(path):
@@ -112,7 +136,7 @@ RELEASE_AUTOMATION_FILES = {
 }
 
 
-def select(paths, full_ui=False, cosmetic_icon=False):
+def select(paths, full_ui=False, cosmetic_icons=frozenset()):
     if full_ui:
         return Selection(True, (UI_TARGET,), "Full verification requested by a scheduled or manual run.")
 
@@ -125,7 +149,7 @@ def select(paths, full_ui=False, cosmetic_icon=False):
         if path == TIMING_WRAPPER:
             # Exercise the wrapper on both test commands when it changes.
             unit = True
-        if path in SELECTOR_FILES or (path == SETTINGS_COMPONENTS and cosmetic_icon):
+        if path in SELECTOR_FILES or path in cosmetic_icons:
             ui.update(SETTINGS_SMOKE)
             continue
         unit = True
@@ -156,8 +180,8 @@ def select(paths, full_ui=False, cosmetic_icon=False):
         reasons = []
         if any(path in SELECTOR_FILES for path in paths):
             reasons.append("Verification routing or reporting changed.")
-        if cosmetic_icon:
-            reasons.append("The Settings row icon diff is limited to allowlisted visual styles.")
+        if cosmetic_icons:
+            reasons.append("The Settings row icon diff is limited to allowlisted styles or SF Symbol names.")
         reason = " ".join(reasons)
     else:
         return Selection()
@@ -195,8 +219,11 @@ def main():
         ["git", "diff", "--name-only", "--no-renames", "-z", args.base, args.head, "--"]
     )
     paths = [path.decode(errors="surrogateescape") for path in changed.split(b"\0") if path]
-    cosmetic_icon = SETTINGS_COMPONENTS in paths and cosmetic_icon_change(args.base, args.head)
-    selection = select(paths, args.full_ui, cosmetic_icon)
+    cosmetic_icons = {
+        path for path in paths
+        if path in COSMETIC_SETTINGS_FILES and cosmetic_icon_change(args.base, args.head, path)
+    }
+    selection = select(paths, args.full_ui, cosmetic_icons)
     with args.outputs.open("a") as outputs:
         outputs.write(f"simulator={str(selection.simulator).lower()}\n")
         outputs.write(f"unit-tests={str(selection.unit).lower()}\n")
