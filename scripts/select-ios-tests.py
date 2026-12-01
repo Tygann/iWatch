@@ -106,6 +106,12 @@ def documentation(path):
     return path == "AGENTS.md" or path.startswith("Docs/") and path.endswith(".md")
 
 
+RELEASE_AUTOMATION_FILES = {
+    ".github/workflows/testflight-verification.yml",
+    "TestFlight/WhatToTest.en-US.txt",
+}
+
+
 def select(paths, full_ui=False, cosmetic_icon=False):
     if full_ui:
         return Selection(True, (UI_TARGET,), "Full verification requested by a scheduled or manual run.")
@@ -114,7 +120,7 @@ def select(paths, full_ui=False, cosmetic_icon=False):
     ui = set()
     prefixes = set()
     for path in paths:
-        if documentation(path):
+        if documentation(path) or path in RELEASE_AUTOMATION_FILES:
             continue
         if path == TIMING_WRAPPER:
             # Exercise the wrapper on both test commands when it changes.

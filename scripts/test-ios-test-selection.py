@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -22,8 +23,8 @@ SMOKE = {
 
 class RoutingTests(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(os.chdir, Path.cwd())
         self.repo = Path(self.enterContext(TemporaryDirectory()))
+        self.addCleanup(os.chdir, Path.cwd())
         os.chdir(self.repo)
         self.git("init", "--quiet")
         self.git("config", "user.name", "Test")
@@ -50,7 +51,7 @@ class RoutingTests(unittest.TestCase):
     def route(self, *options):
         self.commit()
         subprocess.run(
-            ["python3", str(SELECTOR), self.base, "HEAD", "--outputs", "outputs", *options],
+            [sys.executable, str(SELECTOR), self.base, "HEAD", "--outputs", "outputs", *options],
             check=True, capture_output=True, text=True,
         )
         outputs = dict(line.split("=", 1) for line in Path("outputs").read_text().splitlines())
@@ -64,6 +65,11 @@ class RoutingTests(unittest.TestCase):
     def test_docs_only(self):
         self.update("AGENTS.md")
         self.update("Docs/DEVELOPMENT_WORKFLOW.md")
+        self.assertEqual(self.route(), ("false", "false", set()))
+
+    def test_release_automation_and_notes_only(self):
+        self.update(".github/workflows/testflight-verification.yml")
+        self.update("TestFlight/WhatToTest.en-US.txt")
         self.assertEqual(self.route(), ("false", "false", set()))
 
     def test_selector_only(self):
