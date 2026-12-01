@@ -132,7 +132,7 @@ struct SettingsView: View {
     private var appSection: some View {
         Section(SettingsHomeSection.app.rawValue) {
             ShareLink(item: AppDistributionPresentation.shareText) {
-                SettingsNavigationLabel(title: "Share iWatch", systemImage: "square.and.arrow.up", tint: .blue)
+                SettingsNavigationLabel(title: "Share iWatch", systemImage: "square.and.arrow.up.fill", tint: .blue)
                     .foregroundStyle(Color.primary)
             }
             .buttonStyle(.plain)
@@ -142,7 +142,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             NavigationLink { AboutView() } label: {
-                SettingsNavigationLabel(title: "About", systemImage: "info.circle", tint: .gray)
+                SettingsNavigationLabel(title: "About", systemImage: "info.circle.fill", tint: .gray)
             }
             .accessibilityIdentifier("settings-about")
         }
