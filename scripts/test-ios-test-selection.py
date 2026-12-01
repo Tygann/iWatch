@@ -13,12 +13,32 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 SELECTOR = ROOT / "scripts/select-ios-tests.py"
 COMPONENTS = "iWatch/DesignSystem/SettingsComponents.swift"
+SETTINGS = "iWatch/Features/Settings/SettingsView.swift"
 ROUTING = "scripts/select-ios-tests.py"
 UI = "iWatchUITests"
 SMOKE = {
     f"{UI}/{UI}/testNotificationSettingsAtStandardTextSize",
     f"{UI}/{UI}/testNotificationSettingsAtAccessibilityTextSize",
 }
+# Settings app section before the SF Symbol changes in PR #17.
+SETTINGS_BEFORE = '''\
+    private var appSection: some View {
+        Section(SettingsHomeSection.app.rawValue) {
+            ShareLink(item: AppDistributionPresentation.shareText) {
+                SettingsNavigationLabel(title: "Share iWatch", systemImage: "square.and.arrow.up", tint: .blue)
+                    .foregroundStyle(Color.primary)
+            }
+            .buttonStyle(.plain)
+            NavigationLink { AboutView() } label: {
+                SettingsNavigationLabel(title: "About", systemImage: "info.circle", tint: .gray)
+            }
+            .accessibilityIdentifier("settings-about")
+        }
+    }
+'''
+SETTINGS_AFTER = SETTINGS_BEFORE.replace('"square.and.arrow.up"', '"square.and.arrow.up.fill"').replace(
+    '"info.circle"', '"info.circle.fill"'
+)
 
 
 class RoutingTests(unittest.TestCase):
@@ -31,6 +51,7 @@ class RoutingTests(unittest.TestCase):
         self.git("config", "user.email", "test@example.invalid")
         self.icon = (ROOT / COMPONENTS).read_text()
         self.update(COMPONENTS, self.icon)
+        self.update(SETTINGS, SETTINGS_BEFORE)
         for source in (ROOT / UI).glob("*.swift"):
             self.update(f"{UI}/{source.name}", source.read_text())
         self.commit()
@@ -95,8 +116,7 @@ class RoutingTests(unittest.TestCase):
         self.update(COMPONENTS, before + resized)
         self.assertEqual(self.route(), ("true", "false", SMOKE))
 
-    def test_ambiguous_component_edit_runs_settings_flows_and_units(self):
-        self.update(COMPONENTS, self.icon.replace(".accessibilityHidden(true)", ".accessibilityHidden(false)"))
+    def assert_settings_behavior_route(self):
         simulator, unit, ui = self.route()
         self.assertEqual((simulator, unit), ("true", "true"))
         self.assertTrue(SMOKE < ui)
@@ -106,6 +126,37 @@ class RoutingTests(unittest.TestCase):
         )
         self.assertNotIn(f"{UI}/{UI}/testQuickWatchStandard", ui)
         self.assertNotIn(UI, ui)
+
+    def test_ambiguous_component_edit_runs_settings_flows_and_units(self):
+        self.update(COMPONENTS, self.icon.replace(".accessibilityHidden(true)", ".accessibilityHidden(false)"))
+        self.assert_settings_behavior_route()
+
+    def test_share_and_about_symbol_changes_with_release_notes(self):
+        self.update(SETTINGS, SETTINGS_AFTER)
+        self.update("TestFlight/WhatToTest.en-US.txt", "• Updated the Share iWatch and About icons in Settings.\n")
+        self.assertEqual(self.route(), ("true", "false", SMOKE))
+
+    def test_multiline_settings_row_symbol_change(self):
+        settings = (ROOT / SETTINGS).read_text()
+        self.update(SETTINGS, settings)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        before = 'systemImage: "bell.badge.fill"'
+        self.assertIn(before, settings)
+        self.update(SETTINGS, settings.replace(before, 'systemImage: "bell.badge"', 1))
+        self.assertEqual(self.route(), ("true", "false", SMOKE))
+
+    def test_symbol_changes_with_other_settings_edits_run_settings_flows_and_units(self):
+        for old, new in (
+            ("AppDistributionPresentation.shareText", '"New share text"'),
+            ("AboutView()", "SupportView()"),
+            ('"settings-about"', '"settings-info"'),
+            (".foregroundStyle(Color.primary)", ".padding()"),
+            ('"info.circle.fill"', "aboutSymbol"),
+        ):
+            with self.subTest(edit=new):
+                self.update(SETTINGS, SETTINGS_AFTER.replace(old, new))
+                self.assert_settings_behavior_route()
 
     def test_mixed_cosmetic_selector_and_behavior(self):
         self.update(ROUTING)
@@ -130,7 +181,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_ambiguous_path_overrides_focused_routes(self):
         self.update(ROUTING)
-        self.update("iWatch/Features/Settings/SettingsView.swift")
+        self.update(SETTINGS, SETTINGS_AFTER)
         self.update("Unexpected.swift")
         self.assertEqual(self.route(), ("true", "true", {UI}))
 
