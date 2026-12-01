@@ -1,0 +1,52 @@
+name: Request TestFlight verification
+on:
+  push:
+    branches: [main]
+    paths: ['TestFlight/WhatToTest.en-US.txt']
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Request exact-commit verification in ARC
+        env:
+          ARC_DISPATCH_TOKEN: ${{ secrets.ARC_DISPATCH_TOKEN }}
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { readFile } from 'node:fs/promises';
+
+          const token = process.env.ARC_DISPATCH_TOKEN;
+          if (!token) throw new Error('Set the ARC_DISPATCH_TOKEN repository secret for the TestFlight handoff.');
+          const notes = (await readFile('TestFlight/WhatToTest.en-US.txt', 'utf8')).trim();
+          if (!notes) throw new Error('Expected nonempty TestFlight notes.');
+          const response = await fetch('https://api.github.com/repos/Tygann/ARC/actions/workflows/testflight.yml/dispatches', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/vnd.github+json',
+              'Content-Type': 'application/json',
+            },
+            signal: AbortSignal.timeout(20000),
+            redirect: 'error',
+            body: JSON.stringify({
+              ref: 'main',
+              inputs: {
+                app_id: '6751505472',
+                source_commit: process.env.GITHUB_SHA,
+                expected_group: 'Internal Testers',
+                expected_notes: notes,
+                wait_seconds: '1800',
+              },
+            }),
+          });
+          if (!response.ok) throw new Error(`ARC dispatch failed: HTTP ${response.status}`);
+          console.log('Verification requested in Tygann/ARC for ' + process.env.GITHUB_SHA);
+          JS
