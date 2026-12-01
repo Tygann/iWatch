@@ -34,9 +34,11 @@ struct SettingsRowIcon: View {
 
     var body: some View {
         Image(systemName: systemImage)
+            .resizable()
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 14, weight: .medium))
+            .scaledToFit()
             .foregroundStyle(.white)
+            .frame(width: 20, height: 18)
             .frame(width: 28, height: 28)
             .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
             .accessibilityHidden(true)
