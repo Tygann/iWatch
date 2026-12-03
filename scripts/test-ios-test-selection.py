@@ -16,6 +16,23 @@ COMPONENTS = "iWatch/DesignSystem/SettingsComponents.swift"
 SETTINGS = "iWatch/Features/Settings/SettingsView.swift"
 ROUTING = "scripts/select-ios-tests.py"
 UI = "iWatchUITests"
+SYNC_SOURCE = "iWatch/Data/Repositories/SyncRepository.swift"
+SYNC_UNIT = {
+    "iWatchTests/ContentRecoveryTests", "iWatchTests/FoundationRewriteTests",
+    "iWatchTests/LibraryPreviewTests", "iWatchTests/MetadataRetentionTests",
+    "iWatchTests/SettingsPresentationTests", "iWatchTests/StartupRecoveryTests",
+    "iWatchTests/TraktAuthHardeningTests",
+}
+SYNC_UI = {
+    f"{UI}/{UI}/test" + suffix for suffix in (
+        "SyncDiagnosticsAtStandardTextSize", "SyncDiagnosticsAtAccessibilityTextSize",
+        "TraktSetupCanStillDisconnect", "TraktSetupAtAccessibilityTextSize",
+        "TraktConnectedAtAccessibilityTextSize", "SyncNormalOfflineAndSetupStates",
+        "TraktConnectAtAccessibilityTextSize", "LibraryStartupRecoveryStandard",
+        "LibraryStartupRecoveryAccessibility", "WatchlistMovieMenuMarksWatched",
+        "WatchlistMovieMenuAtAccessibilityTextSize",
+    )
+}
 SMOKE = {
     f"{UI}/{UI}/testNotificationSettingsAtStandardTextSize",
     f"{UI}/{UI}/testNotificationSettingsAtAccessibilityTextSize",
@@ -54,6 +71,9 @@ class RoutingTests(unittest.TestCase):
         self.update(SETTINGS, SETTINGS_BEFORE)
         for source in (ROOT / UI).glob("*.swift"):
             self.update(f"{UI}/{source.name}", source.read_text())
+        for identifier in SYNC_UNIT:
+            suite = identifier.split("/")[-1]
+            self.update(f"{identifier}.swift", f"struct {suite} {{}}\n")
         self.commit()
         self.base = self.git("rev-parse", "HEAD").strip()
 
@@ -77,6 +97,8 @@ class RoutingTests(unittest.TestCase):
         )
         outputs = dict(line.split("=", 1) for line in Path("outputs").read_text().splitlines())
         Path("outputs").unlink()
+        self.unit_selection = set(outputs["unit-selection"].split())
+        self.assertEqual(bool(self.unit_selection), outputs["unit-tests"] == "true")
         ui = set(outputs["ui-selection"].split())
         for identifier in ui - {UI}:
             _, suite, method = identifier.split("/")
@@ -97,6 +119,11 @@ class RoutingTests(unittest.TestCase):
         for path in (ROUTING, ".github/workflows/ios.yml", "scripts/test-ios-test-selection.py"):
             self.update(path)
         self.update("AGENTS.md")
+        self.assertEqual(self.route(), ("true", "true", SMOKE | SYNC_UI))
+        self.assertEqual(self.unit_selection, SYNC_UNIT)
+
+    def test_selector_without_runner_change_keeps_smoke_route(self):
+        self.update(ROUTING)
         self.assertEqual(self.route(), ("true", "false", SMOKE))
 
     def test_timing_wrapper_exercises_both_test_commands(self):
@@ -189,8 +216,45 @@ class RoutingTests(unittest.TestCase):
         Path(COMPONENTS).rename(Path(COMPONENTS).with_name("Renamed.swift"))
         self.assertEqual(self.route(), ("true", "true", {UI}))
 
+    def test_dedicated_trakt_and_library_sync_use_focused_checks(self):
+        self.update(SYNC_SOURCE)
+        self.update("iWatch/Data/Remote/Trakt/TraktClient.swift")
+        self.update("iWatch/Features/Settings/TraktSettingsView.swift")
+        self.update("iWatchTests/TraktAuthHardeningTests.swift", "struct TraktAuthHardeningTests { } // edit\n")
+        self.update("TestFlight/WhatToTest.en-US.txt")
+        self.assertEqual(self.route(), ("true", "true", SYNC_UI))
+        self.assertEqual(self.unit_selection, SYNC_UNIT)
+
+    def test_shared_startup_and_schema_changes_keep_full_suites(self):
+        self.update(SYNC_SOURCE)
+        for other in ("iWatch/App/AppSession.swift", "iWatch/Data/Local/Records/LibraryGenerationRecord.swift"):
+            with self.subTest(other=other):
+                self.update(other)
+                self.assertEqual(self.route(), ("true", "true", {UI}))
+                self.assertEqual(self.unit_selection, {"iWatchTests"})
+                Path(other).unlink()
+
+    def test_unclassified_unit_or_ui_changes_do_not_get_the_sync_shortcut(self):
+        self.update(SYNC_SOURCE)
+        self.update("iWatchTests/UnclassifiedTests.swift")
+        self.assertEqual(self.route(), ("true", "true", {UI}))
+        self.assertEqual(self.unit_selection, {"iWatchTests"})
+        Path("iWatchTests/UnclassifiedTests.swift").unlink()
+        self.update("iWatchUITests/iWatchUITests.swift", (ROOT / UI / f"{UI}.swift").read_text() + "// edit\n")
+        self.assertEqual(self.route(), ("true", "true", {UI}))
+
+    def test_removal_from_sync_scope_is_not_treated_as_a_small_change(self):
+        self.update(SYNC_SOURCE)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        Path(SYNC_SOURCE).rename(Path(SYNC_SOURCE).with_name("RenamedSync.swift"))
+        self.assertEqual(self.route(), ("true", "true", {UI}))
+        self.assertEqual(self.unit_selection, {"iWatchTests"})
+
     def test_full_override(self):
+        self.update(SYNC_SOURCE)
         self.assertEqual(self.route("--full-ui"), ("true", "true", {UI}))
+        self.assertEqual(self.unit_selection, {"iWatchTests"})
 
 
 if __name__ == "__main__":

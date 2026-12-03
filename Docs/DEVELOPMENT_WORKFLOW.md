@@ -20,17 +20,20 @@ The Linux job tests the selector against sample Git diffs and checks the workflo
 | Change | Simulator coverage |
 | --- | --- |
 | Allowlisted cosmetic Settings row icon edits | Notifications Settings navigation at standard and accessibility text sizes |
+| Changes confined to dedicated Trakt/library sync files | Sync, Trakt auth, data recovery, and Settings presentation unit suites; Trakt/Sync settings, Watchlist, and library startup recovery UI checks |
 | Behavior in Settings, notifications, Library, Browse, or Media Detail | Full `iWatchTests` and the mapped UI flows, including avatar editing for Settings |
 | Unit test files only | Full `iWatchTests` |
-| Selector, routing tests, or iOS verification workflow only | Settings smoke pair |
+| Selector, routing tests, or iOS verification workflow only | Settings smoke pair; changes to both routing and its workflow runner also exercise focused sync units and UI |
 | Shared app or data code, project configuration, UI test changes, and unmapped paths | Full unit and UI suites |
 | `AGENTS.md` and Markdown under `Docs/` only | Linux checks |
 
 CI checks the actual before-and-after source for cosmetic changes. The allowlist covers literal font, foreground, frame, and corner radius values inside `SettingsRowIcon` in `SettingsComponents.swift`. In `SettingsView.swift`, it covers only SF Symbol name substitutions in literal `SettingsNavigationLabel` calls, such as the Share iWatch and About icons in PR #17. Changes to behavior, navigation, accessibility, layout, or other source in `SettingsView.swift` run the Settings behavior route. Unrecognized edits in `SettingsComponents.swift` also take that route. Extend the allowlist with focused routing tests when adding a cosmetic route for another screen. Mixed changes keep the union of focused tests and run the full unit suite if any path calls for it. A broad change takes precedence.
 
+The focused sync route covers dedicated Trakt remote code, the sync repository and link store, and explicitly listed Library Sync and Trakt Settings files. It selects named unit suites and relevant simulator flows. It does not skip the passing macOS pre-merge check for high-impact changes. If a sync diff also touches shared app/session startup, a persistence schema, or an unrelated test, use the broad route. Deletions and renames cannot use the focused shortcut.
+
 The `xcode-27` runner uses Xcode 27.1 and an iPhone 17 simulator running iOS 27.2. It builds the app and test bundles once. Selected test steps reuse that build, and the workflow uploads available result bundles on failure.
 
-The full UI suite runs weekly. To run it on demand, open **Actions → iOS verification → Run workflow** and select the branch or ref you want to verify.
+The full unit and UI suites run weekly. To run both on demand, open **Actions → iOS verification → Run workflow** and select the branch or ref you want to verify.
 
 The Actions run summary shows the selected tier, its reason, the test list, and elapsed times for Linux preflight, build, simulator startup, and test stages. Test timings include app launch and XCTest overhead. Share the run link when waiting for CI.
 
@@ -45,6 +48,6 @@ TestFlight notes
 
 When preparing notes for an uploaded build, review the changes since the last recorded build, consolidate related bullets, and add two to four focused requests under `Please test`. Record the final notes in `Docs/releases/ReleaseHistory.md` with the build number and source commit.
 
-Run the full UI workflow for the revision you plan to release and check the result before distribution. Use `Docs/CLOUDKIT_RELEASE_CHECKLIST.md` for live CloudKit checks. Xcode Cloud handles archives, signing, and TestFlight or App Store distribution under its App Store Connect workflow settings. Keep distribution cadence and production credentials there. Simulator jobs use test configuration and require no production credentials.
+Run **iOS verification** manually on the exact revision before a public App Store release and confirm both full suites pass. Internal TestFlight builds can use the applicable pre-merge coverage above. Use `Docs/CLOUDKIT_RELEASE_CHECKLIST.md` for live CloudKit checks. Xcode Cloud handles archives, signing, and TestFlight or App Store distribution under its App Store Connect workflow settings. Keep distribution cadence and production credentials there. Simulator jobs use test configuration and require no production credentials.
 
 Use `Docs/DEVELOPMENT_LOG.md` for durable implementation notes and `Docs/NEXT_STEPS.md` for explicitly deferred work.

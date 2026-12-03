@@ -28,11 +28,11 @@
 
 ## Verification and commits
 
-- Run `git diff --check` and applicable architecture, Trakt configuration, and CloudKit schema checks. Use the [CI test selection rules](Docs/DEVELOPMENT_WORKFLOW.md#github-actions-verification) for simulator verification. Run the affected UI flows and full `iWatchTests` suite for behavior changes. For allowlisted cosmetic changes, run the affected simulator smoke tests at standard and accessibility text sizes. For selector-only changes, verify the routing on Linux and run the simulator smoke pair.
+- Run `git diff --check` and applicable architecture, Trakt configuration, and CloudKit schema checks. Use the [CI test selection rules](Docs/DEVELOPMENT_WORKFLOW.md#github-actions-verification) for simulator verification. Run the relevant unit and UI checks selected by CI for behavior changes. Scoped Trakt/library sync changes use the focused route; shared, persistence-schema, and unclassified changes retain broad coverage. For allowlisted cosmetic changes, run the affected simulator smoke tests at standard and accessibility text sizes. For selector-only changes, verify the routing on Linux and run the simulator smoke pair. If the selector and its workflow runner both change, also exercise the focused unit and UI selectors on macOS.
 - Review the final diff for sync regressions, actor isolation, accidental secrets, and UI-state correctness.
 - Automatically commit and push completed, self-contained changes when verification supports shipping them. Use a direct push to `main` for small changes when the remote base is current, the completed checks cover the change, and repository rules allow it. Honor explicit instructions to keep changes local.
 - Require green macOS CI on a PR before landing persistence or schema migrations, CloudKit or Trakt sync, authentication, and CI or release workflow changes. Use a draft PR whenever required simulator checks cannot run before publishing the change. Monitor CI through completion, investigate failures, and report any unverified checks.
-- Run the full UI suite before releasing and use the weekly run to catch cross-flow regressions. Keep simulator checks on fixtures or test configuration. Keep signing credentials and production keys in the release environment.
+- Run the full unit and UI suites before a public App Store release and use the weekly full run to catch cross-flow regressions. Keep simulator checks on fixtures or test configuration. Keep signing credentials and production keys in the release environment.
 - See `Docs/DEVELOPMENT_WORKFLOW.md` for cloud verification, test selection, and release handoff.
 
 ## TestFlight and App Store release notes

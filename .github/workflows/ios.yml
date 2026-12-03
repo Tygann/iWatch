@@ -22,6 +22,7 @@ jobs:
     outputs:
       simulator: ${{ steps.changes.outputs.simulator }}
       unit-tests: ${{ steps.changes.outputs.unit-tests }}
+      unit-selection: ${{ steps.changes.outputs.unit-selection }}
       ui-selection: ${{ steps.changes.outputs.ui-selection }}
     steps:
       - name: Start preflight timer
@@ -103,11 +104,21 @@ jobs:
         run: bash scripts/time-ios-stage.sh "Simulator startup" xcrun simctl bootstatus "$SIMULATOR_ID" -b
       - name: Unit tests
         if: needs.preflight.outputs.unit-tests == 'true'
-        run: >-
-          bash scripts/time-ios-stage.sh "Unit tests" xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch
-          -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath work/DerivedData
-          -only-testing:iWatchTests -parallel-testing-enabled NO
-          -resultBundlePath work/iWatchTests.xcresult
+        env:
+          UNIT_SELECTION: ${{ needs.preflight.outputs.unit-selection }}
+        run: |
+          read -r -a tests <<< "$UNIT_SELECTION"
+          if (( ${#tests[@]} == 0 )); then
+            echo "Expected at least one unit test selector." >&2
+            exit 1
+          fi
+          arguments=()
+          for test in "${tests[@]}"; do
+            arguments+=("-only-testing:$test")
+          done
+          bash scripts/time-ios-stage.sh "Unit tests" xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath work/DerivedData \
+            "${arguments[@]}" -parallel-testing-enabled NO -resultBundlePath work/iWatchTests.xcresult
       - name: UI tests
         if: "!cancelled() && steps.boot.outcome == 'success' && needs.preflight.outputs.ui-selection != ''"
         env:
