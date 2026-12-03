@@ -8,6 +8,7 @@ import re
 import subprocess
 
 
+UNIT_TARGET = "iWatchTests"
 UI_TARGET = "iWatchUITests"
 UI_SOURCE = Path("iWatchUITests/iWatchUITests.swift")
 TIMING_WRAPPER = "scripts/time-ios-stage.sh"
@@ -24,6 +25,26 @@ SETTINGS_SMOKE = (
     f"{UI_TARGET}/{UI_TARGET}/testNotificationSettingsAtAccessibilityTextSize",
 )
 SETTINGS_AVATAR = f"{UI_TARGET}/AccountAvatarUITests/testAdjustApplyAndRemovePhotoAtStandardAndAccessibilityTextSizes"
+
+# Only files dedicated to Trakt/library sync may narrow this route. Keep
+# shared startup/session code, schemas, and unclassified tests on the broad path.
+SYNC_FILES = {
+    "iWatch/Data/Repositories/SyncRepository.swift",
+    "iWatch/Features/Settings/LibrarySettingsView.swift",
+    "iWatch/Features/Settings/SyncDiagnosticsView.swift",
+    "iWatch/Features/Settings/SyncSettingsFixtures.swift",
+    "iWatch/Features/Settings/SyncSettingsPresentation.swift",
+    "iWatch/Features/Settings/TraktPendingChangesView.swift",
+    "iWatch/Features/Settings/TraktSettingsView.swift",
+    "iWatch/Platform/Services/TraktLinkStore.swift",
+}
+SYNC_UNIT_SUITES = (
+    "ContentRecoveryTests", "FoundationRewriteTests", "LibraryPreviewTests",
+    "MetadataRetentionTests", "SettingsPresentationTests", "StartupRecoveryTests",
+    "TraktAuthHardeningTests",
+)
+SYNC_UI_PREFIXES = ("testSync", "testTrakt", "testLibraryStartupRecovery", "testWatchlistMovieMenu")
+ROUTING_EXECUTION_FILES = {".github/workflows/ios.yml", "scripts/select-ios-tests.py"}
 
 # Match only literal styles on SettingsRowIcon. Keep identifiers, calls, and
 # accessibility semantics intact when comparing the two source revisions.
@@ -77,13 +98,13 @@ UI_GROUPS = (
 
 @dataclass(frozen=True)
 class Selection:
-    unit: bool = False
+    unit: tuple[str, ...] = ()
     ui: tuple[str, ...] = ()
     reason: str = "Only documentation changed or there is no diff."
 
     @property
     def simulator(self):
-        return self.unit or bool(self.ui)
+        return bool(self.unit or self.ui)
 
 
 def normalize_icon_styles(source):
@@ -136,11 +157,48 @@ RELEASE_AUTOMATION_FILES = {
 }
 
 
-def select(paths, full_ui=False, cosmetic_icons=frozenset()):
-    if full_ui:
-        return Selection(True, (UI_TARGET,), "Full verification requested by a scheduled or manual run.")
+def ui_tests(prefixes):
+    methods = set(re.findall(r"^    func (test\w+)\(", UI_SOURCE.read_text(), re.MULTILINE))
+    unmatched = sorted(prefix for prefix in prefixes if not any(m.startswith(prefix) for m in methods))
+    if unmatched:
+        raise SystemExit("UI test prefixes without matches: " + ", ".join(unmatched))
+    return {f"{UI_TARGET}/{UI_TARGET}/{name}" for name in methods if name.startswith(tuple(prefixes))}
 
-    unit = False
+
+def sync_path(path):
+    return (
+        path in SYNC_FILES
+        or path.startswith("iWatch/Data/Remote/Trakt/") and path.endswith(".swift")
+        or path in {f"{UNIT_TARGET}/{name}.swift" for name in SYNC_UNIT_SUITES}
+    )
+
+
+def focused_sync(reason, extra_ui=()):
+    for name in SYNC_UNIT_SUITES:
+        contents = Path(f"{UNIT_TARGET}/{name}.swift").read_text()
+        if not re.search(rf"^\s*(?:struct|(?:final )?class) {name}\b", contents, re.MULTILINE):
+            raise SystemExit(f"Missing focused sync unit suite: {name}")
+    return Selection(
+        tuple(f"{UNIT_TARGET}/{name}" for name in SYNC_UNIT_SUITES),
+        tuple(sorted(ui_tests(SYNC_UI_PREFIXES) | set(extra_ui))),
+        reason,
+    )
+
+
+def select(paths, full_ui=False, cosmetic_icons=frozenset(), removed_or_renamed=False):
+    if full_ui:
+        return Selection((UNIT_TARGET,), (UI_TARGET,), "Full verification requested by a scheduled or manual run.")
+
+    substantive = {path for path in paths if not documentation(path) and path not in RELEASE_AUTOMATION_FILES}
+    if substantive and not removed_or_renamed:
+        if all(map(sync_path, substantive)) and any(not path.startswith(UNIT_TARGET + "/") for path in substantive):
+            return focused_sync("The change is confined to Trakt or library sync.")
+        # Exercise real focused unit selectors as well as UI selectors on the
+        # workflow change that connects them. Later selector-only edits still smoke-test.
+        if ROUTING_EXECUTION_FILES <= substantive <= SELECTOR_FILES:
+            return focused_sync("Verification routing and its runner changed; exercise focused selectors and the smoke pair.", SETTINGS_SMOKE)
+
+    unit = ()
     ui = set()
     prefixes = set()
     for path in paths:
@@ -148,11 +206,11 @@ def select(paths, full_ui=False, cosmetic_icons=frozenset()):
             continue
         if path == TIMING_WRAPPER:
             # Exercise the wrapper on both test commands when it changes.
-            unit = True
+            unit = (UNIT_TARGET,)
         if path in SELECTOR_FILES or path in cosmetic_icons:
             ui.update(SETTINGS_SMOKE)
             continue
-        unit = True
+        unit = (UNIT_TARGET,)
         if path.startswith("iWatchTests/"):
             continue
         for roots, tests in UI_GROUPS:
@@ -162,14 +220,10 @@ def select(paths, full_ui=False, cosmetic_icons=frozenset()):
                     ui.add(SETTINGS_AVATAR)
                 break
         else:
-            return Selection(True, (UI_TARGET,), "The diff includes shared or unmapped paths.")
+            return Selection((UNIT_TARGET,), (UI_TARGET,), "The diff includes shared or unmapped paths.")
 
     if prefixes:
-        methods = set(re.findall(r"^    func (test\w+)\(", UI_SOURCE.read_text(), re.MULTILINE))
-        unmatched = sorted(prefix for prefix in prefixes if not any(m.startswith(prefix) for m in methods))
-        if unmatched:
-            raise SystemExit("UI test prefixes without matches: " + ", ".join(unmatched))
-        ui.update(f"{UI_TARGET}/{UI_TARGET}/{name}" for name in methods if name.startswith(tuple(prefixes)))
+        ui.update(ui_tests(prefixes))
     if prefixes:
         reason = "The diff touches mapped app behavior. Any selected smoke checks are included."
     elif unit and ui:
@@ -198,7 +252,8 @@ def write_summary(path, selection):
 
     with path.open("a") as summary:
         summary.write(f"## iOS verification plan\n\n**Tier** {tier}\n\n{selection.reason}\n\n")
-        summary.write(f"- Unit tests: {'Full suite' if selection.unit else 'Skipped'}\n")
+        units = "Full suite" if selection.unit == (UNIT_TARGET,) else ", ".join(f"`{suite}`" for suite in selection.unit) or "Skipped"
+        summary.write(f"- Unit tests: {units}\n")
         summary.write(f"- UI tests: {'Full suite' if tier == 'Full' else len(selection.ui)}\n")
         if selection.ui and tier != "Full":
             for test in selection.ui:
@@ -223,15 +278,19 @@ def main():
         path for path in paths
         if path in COSMETIC_SETTINGS_FILES and cosmetic_icon_change(args.base, args.head, path)
     }
-    selection = select(paths, args.full_ui, cosmetic_icons)
+    deleted = subprocess.check_output(
+        ["git", "diff", "--name-only", "--diff-filter=D", "--no-renames", "-z", args.base, args.head, "--"]
+    )
+    selection = select(paths, args.full_ui, cosmetic_icons, removed_or_renamed=bool(deleted))
     with args.outputs.open("a") as outputs:
         outputs.write(f"simulator={str(selection.simulator).lower()}\n")
-        outputs.write(f"unit-tests={str(selection.unit).lower()}\n")
+        outputs.write(f"unit-tests={str(bool(selection.unit)).lower()}\n")
+        outputs.write("unit-selection=" + " ".join(selection.unit) + "\n")
         outputs.write("ui-selection=" + " ".join(selection.ui) + "\n")
     if args.summary:
         write_summary(args.summary, selection)
     print("Simulator verification:", "enabled" if selection.simulator else "skipped")
-    print("Unit tests:", "full suite" if selection.unit else "skipped")
+    print("Unit selection:", ", ".join(selection.unit) or "none")
     print("UI selection:", ", ".join(selection.ui) or "none")
 
 
