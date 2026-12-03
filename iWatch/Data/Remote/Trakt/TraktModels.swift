@@ -70,6 +70,7 @@ public struct TraktAuthorizationRequest: Sendable, Equatable {
 }
 
 struct TraktAccount: Codable, Sendable {
+    let username: String?
     let ids: TraktAccountIDs
 
     nonisolated var syncKey: String {

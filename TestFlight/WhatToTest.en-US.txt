@@ -1,1 +1,2 @@
 • Refined the Settings row icons for more consistent sizing.
+• iWatch resumes Trakt sync after an iPhone restore when the account matches. If it can’t confirm a match, review the account without replacing your library.

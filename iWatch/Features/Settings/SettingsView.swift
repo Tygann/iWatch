@@ -149,7 +149,7 @@ struct SettingsView: View {
     }
 
     private var syncStatus: String? {
-        if session.pendingTraktAccountKey != nil { return "Finish Trakt Setup" }
+        if session.pendingTraktAccountKey != nil { return "Trakt Sync Paused" }
         if session.traktSyncPresentation.needsAttention { return "Trakt Needs Attention" }
         if session.traktSyncPresentation.isWorking { return "Trakt: " + session.traktSyncPresentation.title }
         switch session.cloudSyncStatus {

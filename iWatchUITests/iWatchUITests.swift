@@ -502,16 +502,9 @@ final class iWatchUITests: XCTestCase {
     func testTraktSetupCanStillDisconnect() throws {
         let app = launchSyncSettings(contentSize: "UICTContentSizeCategoryL", state: "setup")
         revealTraktSection(in: app)
-        let setup = app.buttons["Finish Setup"]
-        reveal(setup, in: app)
-        setup.tap()
-        XCTAssertTrue(app.navigationBars["Library Sync"].exists)
-        let replace = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Replace iWatch Library from Trakt'")).firstMatch
-        reveal(replace, in: app)
-        replace.tap()
-        XCTAssertTrue(app.buttons["Replace and Import"].waitForExistence(timeout: 5))
-        app.buttons["Cancel"].tap()
-        setup.tap()
+        let resume = app.buttons["Resume Trakt Sync"]
+        reveal(resume, in: app)
+        XCTAssertFalse(app.buttons["Replace iWatch Library from Trakt"].exists)
         let disconnect = app.buttons["Disconnect Trakt"]
         reveal(disconnect, in: app)
         XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
@@ -531,15 +524,16 @@ final class iWatchUITests: XCTestCase {
     func testTraktSetupAtAccessibilityTextSize() throws {
         let app = launchSyncSettings(contentSize: "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge", state: "setup")
         revealTraktSection(in: app)
-        let setup = app.buttons["Finish Setup"]
-        reveal(setup, in: app)
-        setup.tap()
+        let resume = app.buttons["Resume Trakt Sync"]
+        reveal(resume, in: app)
+        XCTAssertTrue(resume.isEnabled)
+        XCTAssertGreaterThanOrEqual(resume.frame.height, 44)
+        resume.tap()
+        XCTAssertTrue(app.buttons["Resume Sync"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '@example-watcher'")).firstMatch.exists)
+        capture(app, "Trakt resume confirmation - accessibility")
+        app.buttons["Cancel"].tap()
         XCTAssertTrue(app.navigationBars["Library Sync"].exists)
-        capture(app, "Trakt setup choices - accessibility")
-        let upload = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Upload Pending Changes'")).firstMatch
-        reveal(upload, in: app)
-        XCTAssertTrue(upload.isEnabled)
-        capture(app, "Trakt setup upload choice - accessibility")
     }
 
     @MainActor
@@ -566,7 +560,7 @@ final class iWatchUITests: XCTestCase {
                               "syncing": "Uploading Changes…", "setup": "Syncs Automatically"][state]!
             XCTAssertTrue(cloud.label.contains(cloudTitle))
             let expected = ["normal": "Trakt", "offline": "Connection Interrupted",
-                            "syncing": "Syncing…", "setup": "Finish Setup"][state]!
+                            "syncing": "Syncing…", "setup": "Trakt Sync Paused"][state]!
             if state == "normal" {
                 XCTAssertTrue(app.descendants(matching: .any)["trakt-connection"].waitForExistence(timeout: 5))
                 XCTAssertTrue(app.descendants(matching: .any)["trakt-connection"].label.contains("Connected"))
@@ -581,12 +575,11 @@ final class iWatchUITests: XCTestCase {
                 XCTAssertTrue(status.label.contains(expected))
             }
             if state == "setup" {
-                let setup = app.buttons["Finish Setup"]
-                reveal(setup, in: app)
-                setup.tap()
-                XCTAssertTrue(app.navigationBars["Library Sync"].exists)
-                reveal(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Replace iWatch Library from Trakt'")).firstMatch, in: app)
-                XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Upload Pending Changes'")).firstMatch.exists)
+                let resume = app.buttons["Resume Trakt Sync"]
+                reveal(resume, in: app)
+                XCTAssertTrue(resume.isEnabled)
+                XCTAssertTrue(app.descendants(matching: .any)["trakt-connection"].label.contains("Trakt Sync Paused"))
+                XCTAssertFalse(app.buttons["Replace iWatch Library from Trakt"].exists)
             }
             capture(app, "Trakt - " + state)
             app.terminate()

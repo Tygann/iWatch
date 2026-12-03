@@ -11,6 +11,40 @@ struct FoundationRewriteTests {
     // MARK: Initial Sync
 
     @Test
+    func restoredTraktLinkRequiresOneVerifiedCurrentLibraryAccount() async throws {
+        let persistence = makePersistence()
+        let remote = FakeTraktSyncRemote(
+            token: nil, lastActivities: makeLastActivities(watchlistAt: .now, historyAt: .now),
+            watchlist: [], history: []
+        )
+        let engine = SyncEngine(persistence: persistence, trakt: remote,
+            deviceIdentityStore: FixedDeviceIdentityStore(id: "new-phone"))
+        let context = persistence.makeContext()
+        let restoredAccount = "trakt:123"
+        let differentAccount = "trakt:456"
+
+        #expect(try await engine.canResumeRestoredTraktLink(for: restoredAccount) == false)
+
+        let currentGeneration = LibraryGenerationPolicy.rotateGeneration(in: context)
+        context.insert(SyncStateRecord(accountKey: differentAccount, initialBaselineComplete: true,
+            lastSuccessfulPullAt: .now, generationID: "previous-library"))
+        let restored = SyncStateRecord(accountKey: restoredAccount, generationID: currentGeneration)
+        context.insert(restored)
+        try context.save()
+        #expect(try await engine.canResumeRestoredTraktLink(for: restoredAccount) == false)
+
+        restored.initialBaselineComplete = true
+        restored.lastSuccessfulPullAt = .now
+        try context.save()
+        #expect(try await engine.canResumeRestoredTraktLink(for: restoredAccount))
+        #expect(try await engine.canResumeRestoredTraktLink(for: differentAccount) == false)
+
+        context.insert(SyncStateRecord(accountKey: differentAccount, generationID: currentGeneration))
+        try context.save()
+        #expect(try await engine.canResumeRestoredTraktLink(for: restoredAccount) == false)
+    }
+
+    @Test
     func initialBaselineIsPullOnly() async throws {
         let persistence = makePersistence()
         let remote = FakeTraktSyncRemote(

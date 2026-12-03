@@ -29,7 +29,7 @@ struct TraktSyncPresentation: Equatable {
             return Self(title: maintenanceTitle, detail: "Keep iWatch open while this finishes.", symbol: "arrow.triangle.2.circlepath", needsAttention: false, isWorking: true, action: .sync)
         }
         if settingUp {
-            return Self(title: error == nil ? "Finish Setup" : "Setup Needs Attention", detail: error == nil ? "Choose how to start syncing this Trakt account." : "iWatch couldn’t finish setting up this account. Try again, or disconnect to choose another account.", symbol: "person.crop.circle.badge.checkmark", needsAttention: true, isWorking: false, action: .setup)
+            return Self(title: "Trakt Sync Paused", detail: error == nil ? "Confirm which Trakt account should sync with this library." : "iWatch couldn’t resume sync. Try again, or disconnect to choose another account.", symbol: "person.crop.circle.badge.checkmark", needsAttention: true, isWorking: false, action: .setup)
         }
         if syncing {
             return Self(title: "Syncing…", detail: [progress.title, progress.detail].compactMap { $0 }.joined(separator: "\n"), symbol: "arrow.triangle.2.circlepath", needsAttention: false, isWorking: true, action: .sync)
