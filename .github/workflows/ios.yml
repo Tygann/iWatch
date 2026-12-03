@@ -36,6 +36,8 @@ jobs:
           ! git grep -nE '(TRAKT_CLIENT_SECRET|TMDB_API_KEY).*[=:][[:space:]]*[A-Za-z0-9_-]{24,}' -- ':!iWatch/Secrets.example.plist'
       - name: Test simulator routing
         run: python3 scripts/test-ios-test-selection.py
+      - name: Test result guard
+        run: python3 -B scripts/test-verify-xcresult-tests.py
       - name: Check whitespace and select simulator tests
         id: changes
         env:
@@ -119,6 +121,7 @@ jobs:
           bash scripts/time-ios-stage.sh "Unit tests" xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath work/DerivedData \
             "${arguments[@]}" -parallel-testing-enabled NO -resultBundlePath work/iWatchTests.xcresult
+          python3 -B scripts/verify-xcresult-tests.py work/iWatchTests.xcresult "${tests[@]}"
       - name: UI tests
         if: "!cancelled() && steps.boot.outcome == 'success' && needs.preflight.outputs.ui-selection != ''"
         env:
@@ -132,6 +135,7 @@ jobs:
           bash scripts/time-ios-stage.sh "UI tests" xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath work/DerivedData \
             "${arguments[@]}" -parallel-testing-enabled NO -resultBundlePath work/iWatchUITests.xcresult
+          python3 -B scripts/verify-xcresult-tests.py work/iWatchUITests.xcresult "${tests[@]}"
       - name: Save test failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

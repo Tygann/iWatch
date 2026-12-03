@@ -17,6 +17,8 @@ SELECTOR_FILES = {
     "scripts/select-ios-tests.py",
     "scripts/test-ios-test-selection.py",
     TIMING_WRAPPER,
+    "scripts/verify-xcresult-tests.py",
+    "scripts/test-verify-xcresult-tests.py",
 }
 SETTINGS_COMPONENTS = "iWatch/DesignSystem/SettingsComponents.swift"
 SETTINGS_VIEW = "iWatch/Features/Settings/SettingsView.swift"
@@ -204,7 +206,7 @@ def select(paths, full_ui=False, cosmetic_icons=frozenset(), removed_or_renamed=
     for path in paths:
         if documentation(path) or path in RELEASE_AUTOMATION_FILES:
             continue
-        if path == TIMING_WRAPPER:
+        if path in {TIMING_WRAPPER, "scripts/verify-xcresult-tests.py"}:
             # Exercise the wrapper on both test commands when it changes.
             unit = (UNIT_TARGET,)
         if path in SELECTOR_FILES or path in cosmetic_icons:
