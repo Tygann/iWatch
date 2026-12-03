@@ -15,7 +15,9 @@ extension AppSession {
         traktConnected = true
         traktLastError = nil
         isSyncing = state == "syncing"
-        pendingTraktAccountKey = state == "setup" ? "ui-test-account" : nil
+        pendingTraktAccount = state == "setup"
+            ? TraktAccount(username: "example-watcher", ids: TraktAccountIDs(trakt: 123, uuid: "fixture"))
+            : nil
         syncProgress = isSyncing ? .downloadingHistory(120) : .complete
         lastSyncAt = Date(timeIntervalSince1970: 1793037600)
         lastCloudImportAt = lastSyncAt

@@ -513,6 +513,21 @@ actor SyncEngine {
         return count
     }
 
+    /// A completed baseline already follows the library through its private CloudKit store.
+    /// An incomplete, missing, or ambiguous current-generation link never authorizes resuming.
+    func canResumeRestoredTraktLink(for accountKey: String) throws -> Bool {
+        let context = persistence.makeContext()
+        let markers = try context.fetch(FetchDescriptor<LibraryGenerationRecord>())
+        let generation = markers.max(by: { $0.changedAt < $1.changedAt })?.generationID
+            ?? LibraryGenerationPolicy.legacyGenerationID
+        let records = try context.fetch(FetchDescriptor<SyncStateRecord>()).filter {
+            $0.accountKey.hasPrefix("trakt:")
+                && LibraryGenerationPolicy.belongsToCurrentGeneration($0.generationID, current: generation)
+        }
+        return Set(records.map(\.accountKey)) == Set([accountKey])
+            && records.contains { $0.initialBaselineComplete && $0.lastSuccessfulPullAt != nil }
+    }
+
     func assignUnlinkedOperations(to accountKey: String) async throws {
         let deviceID = await deviceIdentityStore.currentDeviceID()
         let context = persistence.makeContext()

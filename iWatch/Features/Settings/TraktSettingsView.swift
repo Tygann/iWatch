@@ -9,7 +9,7 @@ struct TraktSettingsSection: View {
         Section("Trakt") {
             TraktConnectionStatus()
             if session.pendingTraktAccountKey != nil {
-                TraktSetupOptions()
+                TraktResumeAction()
             } else if session.traktConnected {
                 let hasPendingChanges = !session.syncDiagnostics.changes.isEmpty
                 if hasPendingChanges {
@@ -28,55 +28,39 @@ struct TraktSettingsSection: View {
     }
 }
 
-private struct TraktSetupOptions: View {
+private struct TraktResumeAction: View {
     @Environment(AppSession.self) private var session
-    @State private var showImport = false
+    @State private var accountToConfirm: TraktAccount?
+    @State private var showsConfirmation = false
 
     var body: some View {
-        DisclosureGroup {
-            Text(session.traktSyncPresentation.detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Button(role: .destructive) { showImport = true } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Replace iWatch Library from Trakt").foregroundStyle(.red)
-                    Text("Replace your iWatch library and discard pending uploads.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Button { Task { await session.uploadLocalLibrary() } } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Upload Pending Changes").foregroundStyle(Color.accentColor)
-                    Text("Send pending changes from this device, then download Trakt.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if session.isMaintainingSync, let title = session.syncMaintenanceTitle {
+        Group {
+            if let title = session.syncMaintenanceTitle {
                 ProgressView(title)
+            } else {
+                Button("Resume Trakt Sync") {
+                    accountToConfirm = session.pendingTraktAccount
+                    showsConfirmation = accountToConfirm != nil
+                }
+                .disabled(session.syncActionsUnavailable)
             }
             if let error = session.traktLastError {
                 DisclosureGroup("Error Details") {
                     Text(error).font(.subheadline).textSelection(.enabled)
                 }
-                Link("Contact Support", destination: SyncSupportView.contactURL)
             }
-        } label: {
-            Text("Finish Setup")
         }
-        .disabled(session.syncActionsUnavailable || session.pendingTraktAccountKey == nil)
-        .alert("Replace Library from Trakt?", isPresented: $showImport) {
-            Button("Replace and Import", role: .destructive) { Task { await session.importTraktLibrary() } }
+        .alert("Resume Trakt Sync?", isPresented: $showsConfirmation, presenting: accountToConfirm) { account in
+            Button("Resume Sync") {
+                Task { await session.resumeTraktSync(confirmedAccountKey: account.syncKey) }
+            }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("After Trakt finishes downloading, iWatch replaces your Watchlist, watched history, and show progress and discards pending uploads. The replacement can sync through iCloud.")
+        } message: { account in
+            if let username = account.username, !username.isEmpty {
+                Text("Sync your iWatch library with @\(username)? iWatch merges changes from both sides and sends pending edits from this device. It won’t replace your library.")
+            } else {
+                Text("Sync your iWatch library with the signed-in Trakt account? iWatch merges changes from both sides and sends pending edits from this device. It won’t replace your library.")
+            }
         }
     }
 }
@@ -104,8 +88,11 @@ private struct TraktConnectionStatus: View {
     }
 
     private func summary(for health: TraktSyncPresentation) -> (title: String, detail: String) {
-        if session.pendingTraktAccountKey != nil {
-            return ("Connected", "Finish setup to start syncing.")
+        if let account = session.pendingTraktAccount {
+            if let username = account.username, !username.isEmpty {
+                return ("Trakt Sync Paused", "Signed in as @\(username). Confirm this account to start syncing.")
+            }
+            return ("Trakt Sync Paused", "Confirm the signed-in account to start syncing.")
         }
         if health.needsAttention || health.title == "Changes Pending" || !session.traktConnected {
             return (health.title, health.detail)

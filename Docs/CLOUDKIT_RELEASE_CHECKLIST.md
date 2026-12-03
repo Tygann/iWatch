@@ -35,3 +35,10 @@ python3 scripts/check-cloudkit-schema.py --schema /path/to/production.ckdb
 
 A passing schema check verifies structure, not permissions, replication, or device
 behavior. The physical-device checks above remain required.
+
+
+## Verify Trakt restore on physical devices
+
+- Link and finish syncing on the source device. On a second device with the same Apple Account and Trakt account, let the iCloud library import. The existing Trakt link should resume automatically without replacing the library or reassigning unlinked uploads.
+- With a different Trakt account, confirm Settings shows the signed-in account and keeps sync paused until you explicitly confirm. Canceling must leave the library untouched.
+- With no valid Trakt sign-in, verify the iCloud library remains available and Settings offers Connect Trakt. Rebuild remains a separate maintenance action.

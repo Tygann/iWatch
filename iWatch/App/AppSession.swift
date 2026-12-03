@@ -80,6 +80,8 @@ final class AppSession {
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var pendingOAuthState: String?
     private var pendingOAuthVerifier: String?
+    private var traktConnectionRevision = 0
+    private var isResolvingRestoredTraktLink = false
 
     #if DEBUG
     var isReferencePreview = false
@@ -97,7 +99,8 @@ final class AppSession {
     var traktLastError: String?
     var traktConnected = false
     var traktConnectionInterrupted = false
-    var pendingTraktAccountKey: String?
+    var pendingTraktAccount: TraktAccount?
+    var pendingTraktAccountKey: String? { pendingTraktAccount?.syncKey }
     var isSyncing = false
     var isMaintainingSync = false
     var syncMaintenanceTitle: String?
@@ -150,6 +153,10 @@ final class AppSession {
                 self.lastCloudImportAt = max(self.lastCloudImportAt ?? date, date)
                 self.cloudSyncStatus = .imported(date)
                 self.scheduleLibraryInvalidation()
+                if self.foregroundActive, self.pendingTraktAccount != nil,
+                   !TraktLinkStore.requiresManualResume {
+                    Task { [weak self] in _ = await self?.refreshAuthState() }
+                }
             case .exporting: self.cloudSyncStatus = .exporting
             case let .exported(date):
                 self.lastCloudExportAt = max(self.lastCloudExportAt ?? date, date)
@@ -240,6 +247,7 @@ final class AppSession {
             let state = OAuthStateGenerator.make()
             let authRequest = try trakt.authorizationRequest(redirectURI: traktRedirectURI, state: state)
             _ = try callbackScheme()
+            traktConnectionRevision &+= 1
             pendingOAuthState = authRequest.state
             pendingOAuthVerifier = authRequest.codeVerifier
             traktLastError = nil
@@ -347,6 +355,8 @@ final class AppSession {
     func logoutTrakt() {
         guard !isDisconnectingTrakt, !isMaintainingSync else { return }
         isDisconnectingTrakt = true
+        traktConnectionRevision &+= 1
+        TraktLinkStore.requiresManualResume = true
         followUpSync = false
         retryWakeupTask?.cancel()
         scheduledSyncTask?.cancel()
@@ -355,7 +365,7 @@ final class AppSession {
         BackgroundRefresh.cancelScheduledRefresh()
         pendingOAuthState = nil
         pendingOAuthVerifier = nil
-        pendingTraktAccountKey = nil
+        pendingTraktAccount = nil
         traktIsConnecting = false
         TraktLinkStore.clear()
 
@@ -391,6 +401,8 @@ final class AppSession {
         guard !isMaintainingSync, !isErasingAllData else { return }
 
         isErasingAllData = true
+        traktConnectionRevision &+= 1
+        TraktLinkStore.requiresManualResume = true
         dataResetStatus = .deletingOnDevice
         await syncEngine.beginDataReset()
         cacheMaintenanceMessage = nil
@@ -402,7 +414,7 @@ final class AppSession {
         BackgroundRefresh.cancelScheduledRefresh()
         pendingOAuthState = nil
         pendingOAuthVerifier = nil
-        pendingTraktAccountKey = nil
+        pendingTraktAccount = nil
         traktIsConnecting = false
         isSyncing = false
 
@@ -441,6 +453,7 @@ final class AppSession {
     func retryCloudResetConfirmation() async {
         guard !isMaintainingSync, !isErasingAllData else { return }
         isErasingAllData = true
+        traktConnectionRevision &+= 1
         dataResetStatus = .waitingForICloud
         await syncEngine.beginDataReset()
         defer { isErasingAllData = false }
@@ -500,8 +513,11 @@ final class AppSession {
 
         Task { [weak self] in
             guard let self else { return }
+            let wasLinked = TraktLinkStore.activeAccountKey != nil
             guard await self.refreshAuthState() else { return }
             BackgroundRefresh.scheduleAppRefresh()
+            // Automatic resume already queued a pass; don't start a second foreground pass.
+            guard wasLinked else { return }
 
             let shouldRefresh = await self.syncEngine.shouldRefreshOnForeground(
                 maxStaleness: BackgroundRefresh.foregroundStalenessInterval
@@ -584,25 +600,27 @@ final class AppSession {
 
     // MARK: Sync Maintenance
 
-    func importTraktLibrary() async {
-        guard let account = pendingTraktAccountKey else { return }
-        await replaceLibraryFromTrakt(account: account, linking: true)
-    }
-
-    func uploadLocalLibrary() async {
-        guard !isSyncing, !isMaintainingSync, !isErasingAllData else { return }
+    func resumeTraktSync(confirmedAccountKey: String) async {
+        guard !syncActionsUnavailable, !isDisconnectingTrakt,
+              pendingTraktAccountKey == confirmedAccountKey else { return }
         isMaintainingSync = true
-        syncMaintenanceTitle = "Preparing Uploads…"
+        syncMaintenanceTitle = "Preparing Trakt Sync…"
         syncMaintenanceMessage = nil
         defer { isMaintainingSync = false; syncMaintenanceTitle = nil }
-        guard let accountKey = pendingTraktAccountKey else { return }
         do {
-            try await syncEngine.assignUnlinkedOperations(to: accountKey)
-            TraktLinkStore.activeAccountKey = accountKey
-            pendingTraktAccountKey = nil
+            // Bind the confirmation to the account shown in the dialog, not just a stored token.
+            let account = try await trakt.authenticatedAccount()
+            guard account.syncKey == confirmedAccountKey else {
+                pendingTraktAccount = account
+                traktLastError = "Your Trakt account changed. Review it before syncing."
+                return
+            }
+            try await syncEngine.assignUnlinkedOperations(to: confirmedAccountKey)
+            TraktLinkStore.requiresManualResume = false
+            activateTraktLink(for: confirmedAccountKey)
             await performSync(reason: .userInitiated, allowMaintenance: true)
         } catch {
-            traktLastError = error.localizedDescription
+            traktLastError = UserFacingError.message(for: error, context: .action)
         }
     }
 
@@ -662,24 +680,20 @@ final class AppSession {
 
     func resetLocalTraktSyncCache() async {
         guard pendingTraktAccountKey == nil, let account = TraktLinkStore.activeAccountKey else { return }
-        await replaceLibraryFromTrakt(account: account, linking: false)
+        await replaceLibraryFromTrakt(account: account)
     }
 
-    private func replaceLibraryFromTrakt(account: String, linking: Bool) async {
+    private func replaceLibraryFromTrakt(account: String) async {
         guard !isSyncing, !isMaintainingSync, !isErasingAllData,
               !traktIsConnecting, !isDisconnectingTrakt else { return }
         isMaintainingSync = true
-        syncMaintenanceTitle = linking ? "Importing Library…" : "Rebuilding Library…"
+        syncMaintenanceTitle = "Rebuilding Library…"
         syncMaintenanceMessage = nil
         defer { isMaintainingSync = false; syncMaintenanceTitle = nil }
 
         await syncEngine.beginDataReset()
         do {
             let saveStartedAt = try await syncEngine.replaceLibraryFromTrakt(account: account)
-            if linking {
-                TraktLinkStore.activeAccountKey = account
-                pendingTraktAccountKey = nil
-            }
             lastSyncAt = Date()
             traktLastError = nil
             syncProgress = .complete
@@ -698,55 +712,74 @@ final class AppSession {
     // MARK: Authentication State
 
     func refreshAuthState() async -> Bool {
-        guard !traktIsConnecting, !isDisconnectingTrakt else { return false }
+        guard !traktIsConnecting, !isDisconnectingTrakt, !isErasingAllData else { return false }
         if isReadOnlyPreview { return traktConnected }
+        let revision = traktConnectionRevision
         do {
             let status = try await trakt.sessionStatus()
-            guard !traktIsConnecting, !isDisconnectingTrakt else { return false }
+            guard revision == traktConnectionRevision else { return false }
             traktConnectionInterrupted = false
             switch status {
             case .connected:
-                traktConnected = true
-                guard TraktLinkStore.activeAccountKey != nil else {
-                    BackgroundRefresh.cancelScheduledRefresh()
-                    if pendingTraktAccountKey == nil {
-                        do {
-                            let account = try await trakt.authenticatedAccount().syncKey
-                            guard !traktIsConnecting, !isDisconnectingTrakt,
-                                  TraktLinkStore.activeAccountKey == nil, pendingTraktAccountKey == nil else { return false }
-                            pendingTraktAccountKey = account
-                            traktLastError = nil
-                            syncMaintenanceMessage = "Choose how to link this Trakt account before syncing."
-                        } catch {
-                            traktLastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                        }
-                    }
-                    return false
+                guard TraktLinkStore.activeAccountKey == nil else {
+                    traktConnected = true
+                    BackgroundRefresh.scheduleAppRefresh()
+                    return true
                 }
-                BackgroundRefresh.scheduleAppRefresh()
-                return true
+
+                BackgroundRefresh.cancelScheduledRefresh()
+                guard !isResolvingRestoredTraktLink, !isMaintainingSync else { return false }
+                isResolvingRestoredTraktLink = true
+                defer { isResolvingRestoredTraktLink = false }
+                let account = try await trakt.authenticatedAccount()
+                return await resolveRestoredTraktLink(account, revision: revision)
             case .disconnected:
                 traktConnected = false
+                pendingTraktAccount = nil
                 BackgroundRefresh.cancelScheduledRefresh()
                 return false
             case let .reauthorizationRequired(message):
                 traktConnected = false
-                traktIsConnecting = false
-                pendingOAuthState = nil
-                pendingOAuthVerifier = nil
+                pendingTraktAccount = nil
                 BackgroundRefresh.cancelScheduledRefresh()
                 traktLastError = message
                 return false
             }
         } catch {
             let hasToken = await trakt.currentToken() != nil
-            guard !traktIsConnecting, !isDisconnectingTrakt else { return false }
-            traktConnected = hasToken
+            guard revision == traktConnectionRevision else { return false }
+            traktConnected = hasToken && (TraktLinkStore.activeAccountKey != nil || pendingTraktAccount != nil)
             traktConnectionInterrupted = error is URLError
             BackgroundRefresh.cancelScheduledRefresh()
-            traktLastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            traktLastError = UserFacingError.message(for: error, context: .action)
             return false
         }
+    }
+
+    /// Only the same verified account can inherit a completed library link, and only when
+    /// there is no conflicting account in this library generation. Do not adopt unlinked uploads.
+    private func resolveRestoredTraktLink(_ account: TraktAccount, revision: Int) async -> Bool {
+        let canResume = (try? await syncEngine.canResumeRestoredTraktLink(for: account.syncKey)) == true
+        guard revision == traktConnectionRevision, !isDisconnectingTrakt, !isErasingAllData,
+              !isMaintainingSync, TraktLinkStore.activeAccountKey == nil else { return false }
+        traktConnected = true
+        traktLastError = nil
+        guard canResume, !TraktLinkStore.requiresManualResume else {
+            pendingTraktAccount = account
+            return false
+        }
+        activateTraktLink(for: account.syncKey)
+        // The debounced pass also covers the case where launch auth wins the foreground race.
+        if foregroundActive { scheduleDebouncedSync(reason: .foreground) }
+        return true
+    }
+
+    private func activateTraktLink(for accountKey: String) {
+        TraktLinkStore.activeAccountKey = accountKey
+        pendingTraktAccount = nil
+        traktConnected = true
+        traktLastError = nil
+        BackgroundRefresh.scheduleAppRefresh()
     }
 
     // MARK: Helpers
@@ -829,6 +862,7 @@ final class AppSession {
 
     private func completeTraktOAuth(callbackURL: URL) async {
         guard let state = pendingOAuthState, let verifier = pendingOAuthVerifier else { return }
+        let revision = traktConnectionRevision
         var exchangedToken = false
         defer {
             if pendingOAuthState == state {
@@ -846,10 +880,7 @@ final class AppSession {
             exchangedToken = true
             let account = try await trakt.authenticatedAccount()
             guard pendingOAuthState == state else { return }
-            pendingTraktAccountKey = account.syncKey
-            traktConnected = true
-            traktLastError = nil
-            syncMaintenanceMessage = "Choose how to link this Trakt account before syncing."
+            _ = await resolveRestoredTraktLink(account, revision: revision)
         } catch {
             guard pendingOAuthState == state else { return }
             if exchangedToken {
@@ -857,7 +888,7 @@ final class AppSession {
                 guard pendingOAuthState == state else { return }
             }
             traktConnected = false
-            pendingTraktAccountKey = nil
+            pendingTraktAccount = nil
             BackgroundRefresh.cancelScheduledRefresh()
             traktLastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             await refreshSyncDiagnostics()
