@@ -92,6 +92,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: layout-${{ matrix.device }}
-          path: work/layout-screenshots/
+          path: work/layout-screenshots/*.png
           if-no-files-found: ignore
           retention-days: 7
