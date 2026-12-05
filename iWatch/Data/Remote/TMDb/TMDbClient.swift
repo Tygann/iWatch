@@ -2,19 +2,15 @@ import Foundation
 
 final class TMDbService {
     private let api: APIClient
-    private let apiKey: String
-    private let base = URL(string: "https://api.themoviedb.org/3")!
+    private let base = URL(string: "https://iwatch-api.tylerkeegan.com/tmdb/3")!
 
-    init(apiClient: APIClient, apiKey: String) {
+    init(apiClient: APIClient) {
         self.api = apiClient
-        self.apiKey = apiKey
     }
 
     // MARK: - Routes
     private func route(_ path: String, query: [URLQueryItem] = []) -> APIRoute {
-        var q = query
-        q.append(.init(name: "api_key", value: apiKey))
-        return APIRoute(baseURL: base, path: path, query: q)
+        APIRoute(baseURL: base, path: path, query: query)
     }
 
     // MARK: - Movie

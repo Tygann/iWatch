@@ -46,6 +46,8 @@ jobs:
             options+=(--base "$PUSH_BASE_SHA")
           fi
           python3 -B scripts/check-committed-config.py "${options[@]}"
+      - name: Test TMDB relay contract
+        run: node --test api/src/index.test.mjs
       - name: Test simulator routing
         run: python3 scripts/test-ios-test-selection.py
       - name: Test result guard

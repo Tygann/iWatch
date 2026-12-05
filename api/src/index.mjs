@@ -1,0 +1,108 @@
+const HOST = "iwatch-api.tylerkeegan.com";
+const PREFIX = "/tmdb/3";
+const UPSTREAM = "https://api.themoviedb.org";
+const responseHeaders = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const errors = {
+  400: "invalid_request", 404: "not_found", 405: "method_not_allowed",
+  429: "rate_limited", 502: "upstream_error", 503: "unavailable"
+};
+function reject(status, extra = {}) {
+  return new Response(JSON.stringify({ error: errors[status] }), { status, headers: { ...responseHeaders, ...extra } });
+}
+const id = /^[1-9][0-9]{0,9}$/;
+const region = /^[A-Z]{2}$/;
+const page = /^(?:[1-9]|[1-9][0-9]|[1-4][0-9]{2}|500)$/;
+const movieAppend = "credits,videos,watch/providers,release_dates";
+const showAppend = "credits,videos,watch/providers,content_ratings";
+const exact = (s) => (v) => s === v;
+const optionalAppend = (q, allowed) => q.size === 0 || (q.size === 1 && q.get("append_to_response") === allowed);
+const positive = "[1-9][0-9]{0,9}";
+const season = "(?:0|" + positive + ")";
+const episodePath = new RegExp("^/tv/" + positive + "/season/" + season + "/episode/" + positive + "$");
+const seasonPath = new RegExp("^/tv/" + positive + "/season/" + season + "$");
+const detailPath = new RegExp("^/(movie|tv|person)/" + positive + "$");
+function exactly(q, rules) {
+  return q.size === Object.keys(rules).length &&
+    Object.entries(rules).every(([key, check]) => q.has(key) && check(q.get(key)));
+}
+function rules(path, q) {
+  if (path === "/search/multi") return exactly(q, {
+    query: (v) => v.trim().length > 0 && v.length <= 180 && !/[\u0000-\u001f\u007f]/u.test(v),
+    page: (v) => page.test(v),
+    include_adult: exact("false"),
+  });
+  if (/^\/trending\/(movie|tv|all)\/(day|week)$/.test(path) ||
+      /^\/(movie\/(popular|top_rated|now_playing|upcoming)|tv\/(popular|top_rated|on_the_air))$/.test(path) ||
+      seasonPath.test(path)) return q.size === 0;
+  if (episodePath.test(path)) return optionalAppend(q, "credits,images,videos,external_ids");
+  const kind = path.match(detailPath)?.[1];
+  if (kind) return optionalAppend(q, { movie: movieAppend, tv: showAppend, person: "combined_credits,external_ids" }[kind]);
+  if (/^\/watch\/providers\/(movie|tv)$/.test(path)) return exactly(q, { watch_region: (v) => region.test(v) });
+  if (/^\/discover\/(movie|tv)$/.test(path)) return exactly(q, {
+    include_adult: exact("false"),
+    sort_by: exact("popularity.desc"),
+    watch_region: (v) => region.test(v),
+    with_watch_monetization_types: (v) => /^(flatrate\|free\|ads|rent|buy)$/.test(v),
+    with_watch_providers: (v) => id.test(v),
+  });
+  return null;
+}
+function forwardResponse(response) {
+  if (response.status === 404) return reject(404);
+  if (response.status === 429) return reject(429, { "retry-after": "60" });
+  const type = response.headers.get("content-type") ?? "";
+  if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(type)) return reject(502);
+  return new Response(response.body, { status: 200, headers: responseHeaders });
+}
+async function withinLimits(env, ip) {
+  try {
+    const [client, edge] = await Promise.all([
+      env.CLIENT_LIMIT.limit({ key: ip }), env.EDGE_LIMIT.limit({ key: "tmdb-metadata" })
+    ]);
+    return client.success && edge.success;
+  } catch {
+    return null; // A missing binding must not leave an unrestricted proxy.
+  }
+}
+export function createHandler(upstreamFetch = fetch) {
+  return async (request, env) => {
+    const url = new URL(request.url);
+    if (url.protocol !== "https:" || url.hostname !== HOST) return reject(404);
+    if (request.method !== "GET") return reject(405, { allow: "GET" });
+    if (request.url.length > 2048) return reject(400);
+    if (url.pathname === "/health" && !url.search) {
+      const configured = Boolean(env.TMDB_API_KEY && env.CLIENT_LIMIT && env.EDGE_LIMIT);
+      return new Response(JSON.stringify({ status: configured ? "ok" : "not_configured" }), {
+        status: configured ? 200 : 503, headers: responseHeaders
+      });
+    }
+    if (!url.pathname.startsWith(PREFIX + "/")) return reject(404);
+    const path = url.pathname.slice(PREFIX.length);
+    const input = new Map();
+    for (const [key, value] of url.searchParams) {
+      if (input.has(key)) return reject(400);
+      input.set(key, value);
+    }
+    const valid = rules(path, input);
+    if (valid === null) return reject(404);
+    if (!valid) return reject(400);
+    const ip = request.headers.get("CF-Connecting-IP");
+    const key = env.TMDB_API_KEY;
+    if (!ip || !key) return reject(503);
+    const allowed = await withinLimits(env, ip);
+    if (allowed === null) return reject(503);
+    if (!allowed) return reject(429, { "retry-after": "60" });
+    const out = new URL("/3" + path, UPSTREAM);
+    for (const [k, v] of input) out.searchParams.set(k, v);
+    out.searchParams.set("api_key", key);
+    try {
+      return forwardResponse(await upstreamFetch(out, {
+        method: "GET", redirect: "manual", headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+      }));
+    } catch {
+      return reject(502); // Never expose upstream URL, error body, or credential.
+    }
+  };
+}
+export default { fetch: createHandler() };

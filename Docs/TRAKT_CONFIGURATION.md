@@ -1,23 +1,29 @@
-# TMDb and Trakt build configuration
+# Catalog proxy and Trakt build configuration
 
 Trakt credentials belong to the iWatch Trakt application, not the person signing
 in. Obtain valid credentials from that application's owner. Do not commit them.
 
 For local builds, copy `iWatch/Secrets.example.plist` to the ignored
-`iWatch/Secrets.plist` and replace the placeholder values privately. Xcode's
-synchronized app folder includes the local file as a bundle resource.
+`iWatch/Secrets.plist` and replace the applicable placeholder values privately.
+The app target excludes both source plists from automatic resource copying.
+The Configure Trakt phase constructs the built fallback from allowlisted Trakt
+and optional account values only. It never copies the developer file wholesale.
 
-TMDb supplies movie/show metadata and artwork independently of Trakt. Configure
-`TMDB_API_KEY` with a TMDb v3 API key (not the API Read Access Token).
-Keep it in the ignored local plist for local builds.
+Catalog JSON comes from TMDb through
+`https://iwatch-api.tylerkeegan.com/tmdb/3`. iWatch sends requests without an API
+key and has no direct-TMDb API fallback. Artwork still uses TMDb's image CDN.
+Store the catalog credential only in the Cloudflare Worker configuration.
+Do not set a TMDb key in local app configuration or Xcode Cloud for new builds.
+If an older app release still uses its embedded key, keep that credential
+separate until the migration is deployed and the retirement plan is approved.
 
 For CI and Xcode Cloud, configure private environment variables
-`TMDB_API_KEY`, `TRAKT_CLIENT_ID`, and `TRAKT_REDIRECT_URI` in the build service. Make them available to the archive action. The Configure Trakt phase
-places these values into the app build product without changing the source
-Secrets.plist. Use `main` as the workflow source branch. Local Xcode does not
-inherit Xcode Cloud variables; keep the ignored local file for local builds.
-When a variable is supplied, it overrides the corresponding local value.
-Keep shell tracing disabled and never print these variables.
+`TRAKT_CLIENT_ID` and `TRAKT_REDIRECT_URI` in the build service. Make them
+available to the archive action. The build phase places them into the app
+build product without changing the source plist. Use `main` as the workflow
+source branch. Local Xcode does not inherit Xcode Cloud variables; use the
+ignored local file. Environment values override the corresponding local
+values. Keep shell tracing disabled and never print configuration values.
 
 The HTTPS redirect is `https://tylerkeegan.com/iwatch/oauth/trakt`.
 That value is registered in Trakt and the website association is deployed.
@@ -36,17 +42,20 @@ from both built plists even if older local/CI inputs still contain it, without
 editing the local source file. Remove obsolete CI configuration privately when
 convenient. Never print or commit credentials.
 
-Every Release build and archive validates the effective configuration in the
-built app. Missing, whitespace-only, placeholder, or unresolved values stop the
-build. TMDb is also required and validated for Release builds, preventing a
-missing key from reaching TestFlight. This validates configuration presence,
-not whether the provider has revoked a key. Debug builds can omit remote
-configuration so local library development and unit tests remain available. The phase runs on every build and reconstructs API
-configuration from the current local file and environment, so removed inputs cannot reuse old values
-from an incremental build. API keys in the generated Info.plist are owned by
-this phase; configure them through these two inputs. App-target script
-sandboxing is disabled so it can update build-product configuration using private
-environment variables. This does not change the app's runtime sandbox.
+Every Release build and archive validates the effective Trakt configuration.
+Missing, whitespace-only, placeholder, or unresolved values stop the build.
+Debug builds can omit Trakt configuration so local library development and
+unit tests remain available. The phase runs on every build and reconstructs
+configuration from the current allowlisted inputs so removed settings cannot
+survive an incremental build. It strips legacy catalog and Trakt credentials
+from the generated Info.plist. App-target script sandboxing is disabled so the
+phase can update build-product configuration; this does not change the app's
+runtime sandbox.
+
+Before releasing a build with the TMDb proxy, confirm the public Worker is
+deployed and passes catalog smoke checks. On the candidate build, verify browse,
+search, details, and streaming-provider metadata from a physical device. The
+archive should not contain a TMDb key field in Info.plist or the bundled fallback.
 
 Before publishing, use a clean Release archive with the intended private
 configuration, then verify sign-in, callback, initial import, token refresh, and

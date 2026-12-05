@@ -14,9 +14,35 @@ struct DiscoveryTests {
 
     @Test
     @MainActor
+    func searchUsesFirstPartyProxyAndSendsNoCredentials() async throws {
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.scheme == "https")
+            #expect(url.host == "iwatch-api.tylerkeegan.com")
+            #expect(url.path == "/tmdb/3/search/multi")
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            #expect(components?.queryItems == [
+                URLQueryItem(name: "query", value: "München & TV"),
+                URLQueryItem(name: "page", value: "2"),
+                URLQueryItem(name: "include_adult", value: "false"),
+            ])
+            let data = Data(#"{"results":[]}"#.utf8)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (response, data)
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+
+        let items = try await makeDiscoveryService().search(query: "München & TV", page: 2)
+        #expect(items.isEmpty)
+    }
+
+    @Test
+    @MainActor
     func mixedTrendingPreservesCombinedOrderAndExcludesPeople() async throws {
         MockDiscoveryURLProtocol.handler = { request in
-            #expect(request.url?.path == "/3/trending/all/day")
+            #expect(request.url?.path == "/tmdb/3/trending/all/day")
             let data = #"{"results":[{"media_type":"tv","id":1,"name":"First Show","first_air_date":"2025-01-01"},{"media_type":"person","id":2,"name":"A Person"},{"media_type":"movie","id":3,"title":"Second Movie","release_date":"2026-02-01"}]}"#.data(using: .utf8)!
             return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
         }
@@ -34,9 +60,9 @@ struct DiscoveryTests {
         MockDiscoveryURLProtocol.handler = { request in
             let results: String
             switch request.url?.path {
-            case "/3/watch/providers/movie":
+            case "/tmdb/3/watch/providers/movie":
                 results = #"[{"provider_id":8,"provider_name":"Shared","display_priority":3},{"provider_id":2,"provider_name":"Movies Only","display_priority":2}]"#
-            case "/3/watch/providers/tv":
+            case "/tmdb/3/watch/providers/tv":
                 results = #"[{"provider_id":8,"provider_name":"Shared","display_priority":1},{"provider_id":4,"provider_name":"Shows Only","display_priority":4}]"#
             default:
                 Issue.record("Unexpected provider path: \(request.url?.path ?? "nil")")
@@ -57,7 +83,7 @@ struct DiscoveryTests {
     @MainActor
     func providerCatalogUsesRegionAndSortsByDisplayPriority() async throws {
         MockDiscoveryURLProtocol.handler = { request in
-            #expect(request.url?.path == "/3/watch/providers/movie")
+            #expect(request.url?.path == "/tmdb/3/watch/providers/movie")
             #expect(request.url?.query?.contains("watch_region=GB") == true)
             let data = #"{"results":[{"provider_id":8,"provider_name":"Later","display_priority":3},{"provider_id":2,"provider_name":"First","logo_path":"/first.jpg","display_priority":1}]}"#.data(using: .utf8)!
             return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
@@ -78,7 +104,7 @@ struct DiscoveryTests {
             let query = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).compactMap { item in
                 item.value.map { (item.name, $0) }
             })
-            #expect(request.url?.path == "/3/discover/tv")
+            #expect(request.url?.path == "/tmdb/3/discover/tv")
             #expect(query["watch_region"] == "US")
             #expect(query["with_watch_providers"] == "8")
             #expect(query["with_watch_monetization_types"] == "flatrate|free|ads")
@@ -105,7 +131,7 @@ struct DiscoveryTests {
 private func makeDiscoveryService() -> TMDbService {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [MockDiscoveryURLProtocol.self]
-    return TMDbService(apiClient: APIClient(session: URLSession(configuration: configuration)), apiKey: "test-key")
+    return TMDbService(apiClient: APIClient(session: URLSession(configuration: configuration)))
 }
 
 private final class MockDiscoveryURLProtocol: URLProtocol, @unchecked Sendable {
