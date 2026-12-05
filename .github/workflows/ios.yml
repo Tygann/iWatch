@@ -27,13 +27,25 @@ jobs:
     steps:
       - name: Start preflight timer
         run: echo "PREFLIGHT_START=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - name: Reject committed secrets
+          persist-credentials: false
+      - name: Test committed configuration guard
+        run: python3 -B scripts/test-committed-config.py
+      - name: Reject committed local configuration without logging matches
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
         run: |
-          test ! -f iWatch/Secrets.plist
-          ! git grep -nE '(TRAKT_CLIENT_SECRET|TMDB_API_KEY).*[=:][[:space:]]*[A-Za-z0-9_-]{24,}' -- ':!iWatch/Secrets.example.plist'
+          options=()
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            options+=(--base "$PR_BASE_SHA")
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BASE_SHA" ] && [ "$PUSH_BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            options+=(--base "$PUSH_BASE_SHA")
+          fi
+          python3 -B scripts/check-committed-config.py "${options[@]}"
       - name: Test simulator routing
         run: python3 scripts/test-ios-test-selection.py
       - name: Test result guard
@@ -83,7 +95,9 @@ jobs:
       SIMULATOR_NAME: iPhone 17
       SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Resolve simulator
         run: |
           simulator_id=$(xcrun simctl list devices available -j | python3 -c '
@@ -138,7 +152,7 @@ jobs:
           python3 -B scripts/verify-xcresult-tests.py work/iWatchUITests.xcresult "${tests[@]}"
       - name: Save test failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: iwatch-test-results
           path: |
@@ -146,3 +160,23 @@ jobs:
             work/iWatchUITests.xcresult
           if-no-files-found: ignore
           retention-days: 7
+
+  required-verification:
+    name: iWatch required verification
+    needs: [preflight, verify]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Confirm preflight and the routed simulator checks
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          SIMULATOR_REQUIRED: ${{ needs.preflight.outputs.simulator }}
+          SIMULATOR_RESULT: ${{ needs.verify.result }}
+        run: |
+          test "$PREFLIGHT_RESULT" = success
+          case "$SIMULATOR_REQUIRED:$SIMULATOR_RESULT" in
+            true:success|false:skipped) ;;
+            *) echo "Expected verification did not complete successfully." >&2; exit 1 ;;
+          esac
