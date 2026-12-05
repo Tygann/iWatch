@@ -1,4 +1,4 @@
-• On iPhone Duo, check that show details and cast cards scroll clear of the side controls, folded and unfolded.
+• On iPhone Duo, check that show and episode artwork extends cleanly behind the side controls without a blurry strip, and that the rows still scroll clear of the controls.
 • Please test searching, opening movie and show details, and checking where to watch. iWatch now fetches catalog information through a new service.
 • Refined the Settings row icons for more consistent sizing.
 • iWatch resumes Trakt sync after an iPhone restore when the account matches. If it can’t confirm a match, review the account without replacing your library.
