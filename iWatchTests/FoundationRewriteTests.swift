@@ -1242,7 +1242,7 @@ struct FoundationRewriteTests {
     @Test
     func pendingOperationsKeepTheirAccountAndDeviceOwnership() async throws {
         let persistence = makePersistence()
-        let tmdb = TMDbService(apiClient: APIClient(session: .shared))
+        let tmdb = makeOfflineTMDbService()
         let a = LibraryRepository(persistence: persistence, tmdb: tmdb,
             deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "account-a" })
         let b = LibraryRepository(persistence: persistence, tmdb: tmdb,
@@ -2011,7 +2011,7 @@ struct FoundationRewriteTests {
         let storeA = makePersistence()
         let storeB = makePersistence()
         let movie = MediaID(kind: .movie, id: 42)
-        let tmdb = TMDbService(apiClient: APIClient(session: .shared))
+        let tmdb = makeOfflineTMDbService()
         let deviceA = FixedDeviceIdentityStore(id: "device-a")
         let deviceB = FixedDeviceIdentityStore(id: "device-b")
         let repoA = LibraryRepository(persistence: storeA, tmdb: tmdb,
@@ -2396,8 +2396,7 @@ private func makeLibraryRepository(
     persistence: Persistence,
     resetGate: AppDataResetGate = AppDataResetGate()
 ) -> LibraryRepository {
-    let apiClient = APIClient(session: .shared)
-    let tmdb = TMDbService(apiClient: apiClient)
+    let tmdb = makeOfflineTMDbService()
     return LibraryRepository(persistence: persistence, tmdb: tmdb, resetGate: resetGate,
         deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" })
 }
@@ -2640,6 +2639,23 @@ private actor FakeTraktSyncRemote: TraktSyncing {
             removeHistoryCalls: removeHistoryCalls
         )
     }
+}
+
+// Foundation tests seed their own catalog. The keyless production client can
+// now fetch real rows without a credential, so keep non-fixture requests offline.
+private func makeOfflineTMDbService() -> TMDbService {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [OfflineCatalogURLProtocol.self]
+    return TMDbService(apiClient: APIClient(session: URLSession(configuration: configuration)))
+}
+
+private final class OfflineCatalogURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() {}
 }
 
 private final class ProgressCatalogURLProtocol: URLProtocol, @unchecked Sendable {
