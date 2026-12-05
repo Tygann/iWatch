@@ -592,9 +592,9 @@ private struct EpisodeViewBody: View {
                             .accessibilityHint("Shows details about \(credit.name)")
                         }
                     }
-                    .padding(.horizontal)
                 }
-                .padding(.horizontal, -20)
+                // Respect the detail column when the system tabs sit on the trailing edge.
+                .clipped()
             }
         }
     }
