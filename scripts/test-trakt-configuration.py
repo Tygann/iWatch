@@ -17,6 +17,8 @@ args = sys.argv[1:]
 if args[0] == '-c':
     try: print(plistlib.loads(pathlib.Path(args[2]).read_bytes())[args[1].split(':', 1)[1]])
     except Exception: sys.exit(1)
+elif args[0] == '-lint':
+    plistlib.loads(pathlib.Path(args[1]).read_bytes())
 elif args[0] == '-create':
     assert args[1] == 'xml1'
     pathlib.Path(args[2]).write_bytes(plistlib.dumps({}))
@@ -41,16 +43,15 @@ elif args[0] in ('-replace', '-remove'):
     base = dict(PATH=os.environ['PATH'], SRCROOT=str(root), TARGET_BUILD_DIR=str(root),
                 UNLOCALIZED_RESOURCES_FOLDER_PATH='App.app', INFOPLIST_PATH='App.app/Info.plist',
                 PRODUCT_BUNDLE_IDENTIFIER='com.tyler.iWatch', CONFIGURATION='Release')
-    valid = {'TMDB_API_KEY': 'fixture-tmdb-key', 'TRAKT_CLIENT_ID': 'fixture-id', 'TRAKT_CLIENT_SECRET': 'fixture-secret'}
+    valid = {'TRAKT_CLIENT_ID': 'fixture-id'}
+    obsolete = {'TMDB_API_KEY': 'fixture-tmdb-key', 'TRAKT_CLIENT_SECRET': 'fixture-secret'}
     cases = [
         ('missing', {}, {}, False),
         ('debug missing', {}, {'CONFIGURATION': 'Debug'}, True),
         ('archive missing', {}, {'CONFIGURATION': 'Debug', 'ACTION': 'install'}, False),
         ('local credentials', valid, {}, True),
-        ('missing TMDb key', {k: v for k, v in valid.items() if k != 'TMDB_API_KEY'}, {}, False),
-        ('placeholder TMDb key', dict(valid, TMDB_API_KEY='replace-with-key'), {}, False),
-        ('whitespace TMDb key', dict(valid, TMDB_API_KEY='  '), {}, False),
-        ('PKCE without secret', {k: v for k, v in valid.items() if k != 'TRAKT_CLIENT_SECRET'}, {}, True),
+        ('legacy values in a local plist are not copied', valid | obsolete | {'UNRELATED_CREDENTIAL': 'must-not-copy'}, {}, True),
+        ('legacy environment inputs are no longer needed or used', {}, valid | obsolete, True),
         ('placeholder', dict(valid, TRAKT_CLIENT_ID='replace-with-id'), {}, False),
         ('whitespace', dict(valid, TRAKT_CLIENT_ID='  '), {}, False),
         ('unresolved', dict(valid, TRAKT_CLIENT_ID='$(TRAKT_CLIENT_ID)'), {}, False),
@@ -66,8 +67,8 @@ elif args[0] in ('-replace', '-remove'):
         assert 'fixture-secret' not in result.stdout + result.stderr
         assert 'fixture-tmdb-key' not in result.stdout + result.stderr
     for name, values, extra, expected in cases:
-        info.write_bytes(plistlib.dumps({}))
-        secrets.unlink(missing_ok=True)
+        info.write_bytes(plistlib.dumps(obsolete))
+        secrets.write_bytes(plistlib.dumps(obsolete | {'UNRELATED_CREDENTIAL': 'stale'}))
         local_secrets.unlink(missing_ok=True)
         if values:
             local_secrets.write_bytes(plistlib.dumps(values))
@@ -76,10 +77,11 @@ elif args[0] in ('-replace', '-remove'):
         assert (local_secrets.read_bytes() if local_secrets.exists() else None) == before
         if name.startswith('CI'):
             assert plistlib.loads(info.read_bytes())['TRAKT_CLIENT_ID'] == 'fixture-id'
-            assert plistlib.loads(info.read_bytes())['TMDB_API_KEY'] == 'fixture-tmdb-key'
-        assert 'TRAKT_CLIENT_SECRET' not in plistlib.loads(info.read_bytes())
+        assert not (obsolete.keys() & plistlib.loads(info.read_bytes()).keys())
         if secrets.exists():
-            assert 'TRAKT_CLIENT_SECRET' not in plistlib.loads(secrets.read_bytes())
+            bundled = plistlib.loads(secrets.read_bytes())
+            assert not (obsolete.keys() & bundled.keys())
+            assert 'UNRELATED_CREDENTIAL' not in bundled
         print('PASS:', name)
     local_secrets.unlink(missing_ok=True)
     supabase = {'SUPABASE_URL': 'https://fixture.supabase.co', 'SUPABASE_PUBLISHABLE_KEY': 'sb_publishable_fixture'}

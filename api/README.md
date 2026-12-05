@@ -1,0 +1,8 @@
+# iWatch metadata relay
+The iOS client uses `https://iwatch-api.tylerkeegan.com/tmdb/3`. Artwork URLs still go to TMDB's image CDN. Only the exact read-only routes and query combinations used by iWatch are forwarded. Adding a new route to iOS also requires adding it here and testing it.
+
+- Validate with `node --test api/src/index.test.mjs`, `git diff --check`, and `wrangler deploy --dry-run --config api/wrangler.jsonc` using Wrangler 4.36 or later.
+- Store the TMDB v3 key only in the Cloudflare `TMDB_API_KEY` secret. Never put it in Git, an app bundle, a CLI argument, or chat. A re-usable provider credential is never required on the new client.
+- Confirm the custom domain and both Cloudflare rate-limit namespaces before deploying. The two limits are approximate and scoped per Cloudflare location, not global. Use Cloudflare request/error totals, not per-request analytics: search strings and origin URLs should not be logged. Do not configure forwarding of arbitrary headers or upstream URLs.
+- Verify the health endpoint, then exercise search, movie/show details, streaming providers, and a season in TestFlight. Replay tests use fixtures, not production credentials.
+- Keep the existing key active through the App Store update and the agreed update window. When rotating, change only the Worker secret, verify the public app still resolves metadata, then retire any temporary release config. Before rotating, the safe app rollback is the previous approved app build with the existing credential still active. After rotation, a build that bypasses this Worker is not a safe rollback. Use Cloudflare's deploy history to roll back only to a known-good Worker version, and verify its credential after rollback.

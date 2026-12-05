@@ -107,7 +107,7 @@ final class AppContainer {
         let apiClient = APIClient.makeDefault(cacheService: cacheService)
 
         let imageService = ImageService()
-        let tmdb = TMDbService(apiClient: apiClient, apiKey: config.tmdbKey)
+        let tmdb = TMDbService(apiClient: apiClient)
         let trakt = TraktService(
             apiClient: apiClient,
             clientId: config.traktClientId,
@@ -171,7 +171,7 @@ final class AppContainer {
             inMemory: true,
             cloudKitDatabase: ModelConfiguration.CloudKitDatabase.none
         )
-        let tmdb = TMDbService(apiClient: apiClient, apiKey: config.tmdbKey)
+        let tmdb = TMDbService(apiClient: apiClient)
         let trakt = TraktService(
             apiClient: apiClient,
             clientId: config.traktClientId,
@@ -229,7 +229,7 @@ final class AppContainer {
             inMemory: true,
             cloudKitDatabase: ModelConfiguration.CloudKitDatabase.none
         )
-        let tmdb = TMDbService(apiClient: apiClient, apiKey: config.tmdbKey)
+        let tmdb = TMDbService(apiClient: apiClient)
         let trakt = TraktService(
             apiClient: apiClient,
             clientId: config.traktClientId,
@@ -330,7 +330,7 @@ final class AppContainer {
             inMemory: true,
             cloudKitDatabase: ModelConfiguration.CloudKitDatabase.none
         )
-        let tmdb = TMDbService(apiClient: apiClient, apiKey: config.tmdbKey)
+        let tmdb = TMDbService(apiClient: apiClient)
         let trakt = TraktService(
             apiClient: apiClient,
             clientId: config.traktClientId,

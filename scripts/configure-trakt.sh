@@ -1,5 +1,5 @@
 #!/bin/sh
-# Configures TMDb, Trakt, and optional Supabase settings after Copy Bundle Resources. Never prints values.
+# Configures Trakt and optional Supabase settings after Copy Bundle Resources. Never prints values.
 set -eu
 
 bundle="${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}"
@@ -23,38 +23,42 @@ valid_value() {
     esac
 }
 
-# Rebuild the bundled fallback from the current local source on every run.
-# Never trust credentials left in an incremental build product.
+# The synchronized group excludes the ignored local plist. Rebuild a fresh
+# bundled fallback from allowlisted values only; never copy a plist wholesale.
 local_secrets="${SRCROOT:?}/iWatch/Secrets.plist"
-if [ -f "$local_secrets" ]; then
-    /bin/cp "$local_secrets" "$secrets"
-else
-    /bin/rm -f "$secrets"
-fi
+/bin/rm -f "$secrets"
 for key in TMDB_API_KEY TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET TRAKT_REDIRECT_URI SUPABASE_URL SUPABASE_PUBLISHABLE_KEY; do
     /usr/bin/plutil -remove "$key" "$info" 2>/dev/null || true
 done
 
-# Native OAuth uses PKCE. Never ship the legacy client secret in the app.
-/usr/bin/plutil -remove TRAKT_CLIENT_SECRET "$secrets" 2>/dev/null || true
+# Exit before signing if the generated plist is unreadable or still has a legacy credential.
+/usr/bin/plutil -lint "$info" >/dev/null 2>&1 || fail "Generated Info.plist is invalid."
+for key in TMDB_API_KEY TRAKT_CLIENT_SECRET; do
+    if "$plistbuddy" -c "Print :$key" "$info" >/dev/null 2>&1; then
+        fail "Could not remove a legacy credential from the generated Info.plist."
+    fi
+done
 
-# Environment variables are a private CI input. Write only into the build
-# product, leaving the developer's local Secrets.plist untouched.
-for key in TMDB_API_KEY TRAKT_CLIENT_ID TRAKT_REDIRECT_URI SUPABASE_URL SUPABASE_PUBLISHABLE_KEY; do
+# Environment variables override local configuration. The legacy TMDb key
+# and Trakt client secret are never read from local configuration or CI.
+for key in TRAKT_CLIENT_ID TRAKT_REDIRECT_URI SUPABASE_URL SUPABASE_PUBLISHABLE_KEY; do
     case "$key" in
-        TMDB_API_KEY) value="${TMDB_API_KEY:-}" ;;
         TRAKT_CLIENT_ID) value="${TRAKT_CLIENT_ID:-}" ;;
         TRAKT_REDIRECT_URI) value="${TRAKT_REDIRECT_URI:-}" ;;
         SUPABASE_URL) value="${SUPABASE_URL:-}" ;;
         SUPABASE_PUBLISHABLE_KEY) value="${SUPABASE_PUBLISHABLE_KEY:-}" ;;
     esac
     if [ -n "$value" ]; then
+        # AppConfig prefers Info.plist. Preserve the environment override.
+        /usr/bin/plutil -replace "$key" -string "$value" "$info"
+    else
+        value="$(read_key "$local_secrets" "$key")"
+    fi
+    if [ -n "$value" ]; then
         if [ ! -f "$secrets" ]; then
             /usr/bin/plutil -create xml1 "$secrets"
         fi
         /usr/bin/plutil -replace "$key" -string "$value" "$secrets"
-        # AppConfig prefers Info.plist. Prevent a stale value from masking CI.
-        /usr/bin/plutil -replace "$key" -string "$value" "$info"
     fi
 done
 
@@ -71,7 +75,7 @@ if [ "${CONFIGURATION:-}" != Release ] && [ "${ACTION:-}" != install ]; then
     exit 0
 fi
 
-for key in TMDB_API_KEY TRAKT_CLIENT_ID TRAKT_REDIRECT_URI; do
+for key in TRAKT_CLIENT_ID TRAKT_REDIRECT_URI; do
     value="$(read_key "$info" "$key")"
     if ! valid_value "$value"; then
         # An invalid nonempty Info value would mask the bundled fallback.
@@ -91,7 +95,7 @@ for key in TMDB_API_KEY TRAKT_CLIENT_ID TRAKT_REDIRECT_URI; do
         esac
     fi
 done
-echo "TMDb and Trakt release configuration validated."
+echo "Trakt release configuration validated."
 
 # A cloud archive must not ship a model that Production cannot store.
 case "${CI_XCODE_CLOUD:-}" in

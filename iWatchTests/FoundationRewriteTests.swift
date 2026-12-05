@@ -667,7 +667,7 @@ struct FoundationRewriteTests {
         configuration.protocolClasses = [ProgressCatalogURLProtocol.self]
         let repository = LibraryRepository(
             persistence: persistence,
-            tmdb: TMDbService(apiClient: APIClient(session: URLSession(configuration: configuration)), apiKey: "test-key")
+            tmdb: TMDbService(apiClient: APIClient(session: URLSession(configuration: configuration)))
         )
         let ref = EpisodeRef(showId: 515, season: 1, episode: 1, tmdbID: 101)
         var preview: EpisodeDetails?
@@ -685,7 +685,7 @@ struct FoundationRewriteTests {
         configuration.protocolClasses = [ProgressCatalogURLProtocol.self]
         let repository = LibraryRepository(
             persistence: persistence,
-            tmdb: TMDbService(apiClient: APIClient(session: URLSession(configuration: configuration)), apiKey: "test-key")
+            tmdb: TMDbService(apiClient: APIClient(session: URLSession(configuration: configuration)))
         )
         let context = persistence.makeContext()
         let showID = MediaID(kind: .show, id: 515, traktID: 5150)
@@ -1242,7 +1242,7 @@ struct FoundationRewriteTests {
     @Test
     func pendingOperationsKeepTheirAccountAndDeviceOwnership() async throws {
         let persistence = makePersistence()
-        let tmdb = TMDbService(apiClient: APIClient(session: .shared), apiKey: "fixture")
+        let tmdb = TMDbService(apiClient: APIClient(session: .shared))
         let a = LibraryRepository(persistence: persistence, tmdb: tmdb,
             deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "account-a" })
         let b = LibraryRepository(persistence: persistence, tmdb: tmdb,
@@ -2011,7 +2011,7 @@ struct FoundationRewriteTests {
         let storeA = makePersistence()
         let storeB = makePersistence()
         let movie = MediaID(kind: .movie, id: 42)
-        let tmdb = TMDbService(apiClient: APIClient(session: .shared), apiKey: "fixture")
+        let tmdb = TMDbService(apiClient: APIClient(session: .shared))
         let deviceA = FixedDeviceIdentityStore(id: "device-a")
         let deviceB = FixedDeviceIdentityStore(id: "device-b")
         let repoA = LibraryRepository(persistence: storeA, tmdb: tmdb,
@@ -2397,7 +2397,7 @@ private func makeLibraryRepository(
     resetGate: AppDataResetGate = AppDataResetGate()
 ) -> LibraryRepository {
     let apiClient = APIClient(session: .shared)
-    let tmdb = TMDbService(apiClient: apiClient, apiKey: "test-key")
+    let tmdb = TMDbService(apiClient: apiClient)
     return LibraryRepository(persistence: persistence, tmdb: tmdb, resetGate: resetGate,
         deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" })
 }
@@ -2646,7 +2646,7 @@ private final class ProgressCatalogURLProtocol: URLProtocol, @unchecked Sendable
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        guard request.url?.path == "/3/tv/515/season/1" else {
+        guard request.url?.path == "/tmdb/3/tv/515/season/1" else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
