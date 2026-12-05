@@ -858,8 +858,8 @@ private struct MediaDetailBody: View {
                     }
                     .padding(.vertical, 12)
                 }
-                .contentMargins(.horizontal, Layout.horizontalInset, for: .scrollContent)
-                .padding(.horizontal, -Layout.horizontalInset)
+                // Keep the scrolling viewport inside the detail column, not under the system tab rail.
+                .clipped()
 
                 Divider()
             }
@@ -960,8 +960,7 @@ private struct MediaDetailBody: View {
                             }
                         }
                     }
-                    .contentMargins(.horizontal, Layout.horizontalInset, for: .scrollContent)
-                    .padding(.horizontal, -Layout.horizontalInset)
+                    .clipped()
                 }
             }
         }
@@ -1021,8 +1020,7 @@ private struct MediaDetailBody: View {
                             }
                             .scrollTargetLayout()
                         }
-                        .contentMargins(.horizontal, Layout.horizontalInset, for: .scrollContent)
-                        .padding(.horizontal, -Layout.horizontalInset)
+                        .clipped()
                         .scrollTargetBehavior(.viewAligned)
                         .onAppear {
                             if let seasonNumber = model.expandedSeason {
@@ -1142,8 +1140,7 @@ private struct MediaDetailBody: View {
                         }
                     }
                 }
-                .contentMargins(.horizontal, Layout.horizontalInset, for: .scrollContent)
-                .padding(.horizontal, -Layout.horizontalInset)
+                .clipped()
             }
         }
     }
