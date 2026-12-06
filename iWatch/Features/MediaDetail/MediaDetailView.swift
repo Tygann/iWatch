@@ -780,95 +780,88 @@ private struct MediaDetailBody: View {
             || !details.genres.isEmpty
 
         if hasMetadata {
-            let edge = rail.peekEdge
-            let extensionWidth = rail.peekWidth(detailInset: Layout.horizontalInset)
-            VStack(spacing: 0) {
-                Divider()
-                    .padding(edge, -extensionWidth)
-
-                DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
-                    HStack(alignment: .top, spacing: 0) {
-                        if let rating = details.rating {
-                            VStack(spacing: 4) {
-                                HStack(spacing: 3) {
-                                    if let ratingCount = details.ratingCount {
-                                        Text(ratingCount, format: .number.notation(.compactName))
-                                    }
-                                    Text("RATINGS")
+            DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
+                HStack(alignment: .center, spacing: 0) {
+                    if let rating = details.rating {
+                        VStack(spacing: 4) {
+                            HStack(spacing: 3) {
+                                if let ratingCount = details.ratingCount {
+                                    Text(ratingCount, format: .number.notation(.compactName))
                                 }
-                                .font(.caption.bold())
-
-                                Text(String(format: "%.1f", rating))
-                                    .font(.title3.bold())
-                                    .fontDesign(.rounded)
-                                    .monospacedDigit()
-
-                                Text("TMDb")
-                                    .font(.caption)
+                                Text("RATINGS")
                             }
-                            .foregroundStyle(.gray)
+                            .font(.caption.bold())
 
-                            if details.releaseDate != nil
-                                || details.movieRuntimeMinutes != nil
-                                || details.showStatusDisplayName != nil
-                                || model.supplementaryDetails?.certification != nil
-                                || !details.genres.isEmpty {
-                                metricDivider
-                            }
+                            Text(String(format: "%.1f", rating))
+                                .font(.title3.bold())
+                                .fontDesign(.rounded)
+                                .monospacedDigit()
+
+                            Text("TMDb")
+                                .font(.caption)
                         }
+                        .foregroundStyle(.gray)
 
-                        if let releaseDate = details.releaseDate {
-                            metric(title: "RELEASE",
-                                   value: releaseDate.formatted(.dateTime.year()),
-                                   caption: releaseDate.formatted(.dateTime.month(.abbreviated).day()))
-                            if details.movieRuntimeMinutes != nil
-                                || details.showStatusDisplayName != nil
-                                || model.supplementaryDetails?.certification != nil
-                                || !details.genres.isEmpty {
-                                metricDivider
-                            }
-                        }
-
-                        if let runtime = details.movieRuntimeMinutes {
-                            metric(title: "RUNTIME", value: "\(runtime)", caption: "Minutes")
-                            if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
-                                metricDivider
-                            }
-                        }
-
-                        if let status = details.showStatusDisplayName {
-                            metric(title: "STATUS", value: status, caption: "Series")
-                            if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
-                                metricDivider
-                            }
-                        }
-
-                        if let certification = model.supplementaryDetails?.certification {
-                            metric(title: "RATING", value: certification, caption: "Content")
-                            if !details.genres.isEmpty {
-                                metricDivider
-                            }
-                        }
-
-                        if !details.genres.isEmpty {
-                            let genres = details.genres
-                            let primary = genres.first ?? ""
-                            let secondary = genres.dropFirst().first ?? ""
-                            let remaining = max(0, genres.count - 2)
-                            metric(
-                                title: "GENRE",
-                                value: primary,
-                                caption: secondary.isEmpty
-                                    ? "—"
-                                    : remaining > 0 ? "\(secondary) + \(remaining) more" : secondary
-                            )
+                        if details.releaseDate != nil
+                            || details.movieRuntimeMinutes != nil
+                            || details.showStatusDisplayName != nil
+                            || model.supplementaryDetails?.certification != nil
+                            || !details.genres.isEmpty {
+                            metricDivider
                         }
                     }
-                    .padding(.vertical, 12)
-                }
 
-                Divider()
-                    .padding(edge, -extensionWidth)
+                    if let releaseDate = details.releaseDate {
+                        metric(title: "RELEASE",
+                               value: releaseDate.formatted(.dateTime.year()),
+                               caption: releaseDate.formatted(.dateTime.month(.abbreviated).day()))
+                        if details.movieRuntimeMinutes != nil
+                            || details.showStatusDisplayName != nil
+                            || model.supplementaryDetails?.certification != nil
+                            || !details.genres.isEmpty {
+                            metricDivider
+                        }
+                    }
+
+                    if let runtime = details.movieRuntimeMinutes {
+                        metric(title: "RUNTIME", value: "\(runtime)", caption: "Minutes")
+                        if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
+                            metricDivider
+                        }
+                    }
+
+                    if let status = details.showStatusDisplayName {
+                        metric(title: "STATUS", value: status, caption: "Series")
+                        if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
+                            metricDivider
+                        }
+                    }
+
+                    if let certification = model.supplementaryDetails?.certification {
+                        metric(title: "RATING", value: certification, caption: "Content")
+                        if !details.genres.isEmpty {
+                            metricDivider
+                        }
+                    }
+
+                    if !details.genres.isEmpty {
+                        let genres = details.genres
+                        let primary = genres.first ?? ""
+                        let secondary = genres.dropFirst().first ?? ""
+                        let remaining = max(0, genres.count - 2)
+                        metric(
+                            title: "GENRE",
+                            value: primary,
+                            caption: secondary.isEmpty
+                                ? "—"
+                                : remaining > 0 ? "\(secondary) + \(remaining) more" : secondary
+                        )
+                    }
+                }
+                .padding(.vertical, 12)
+                // The rules belong to the moving content, not the scroll viewport.
+                .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
+                .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
             }
         }
     }
