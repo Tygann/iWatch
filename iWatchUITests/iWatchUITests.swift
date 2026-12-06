@@ -74,12 +74,18 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForExistence(timeout: 5))
         // The system puts Back in the side controls on an unfolded iPhone Duo.
         let navigationBack = app.navigationBars.buttons["Shows"]
-        let back = navigationBack.isHittable ? navigationBack : app.buttons["BackButton"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
-        XCTAssertTrue(back.isHittable)
-        back.tap()
-        XCTAssertTrue(app.buttons["Continue Watching"].waitForExistence(timeout: 5))
+        if navigationBack.exists {
+            navigationBack.tap()
+        } else {
+            let railBack = app.buttons["BackButton"]
+            XCTAssertTrue(railBack.waitForExistence(timeout: 5))
+            XCTAssertTrue(railBack.isHittable)
+            railBack.tap()
+        }
+        // Continue Watching can be empty after both remaining episodes are watched.
+        XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForNonExistence(timeout: 5))
         XCTAssertFalse(markThird.exists)
+        capture(app, "Return from episode details - \(accessibility)")
         app.terminate()
     }
 

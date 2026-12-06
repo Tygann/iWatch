@@ -57,6 +57,7 @@ jobs:
           ')
           echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
           printf 'Simulator: %s (%s)\n' "$SIMULATOR_NAME" "$simulator_id"
+          printf 'Simulator: **%s** (%s)\n' "$SIMULATOR_NAME" "$simulator_id" >> "$GITHUB_STEP_SUMMARY"
       - name: Build for layout checks
         run: |
           xcodebuild build-for-testing -project iWatch.xcodeproj -scheme iWatch \
