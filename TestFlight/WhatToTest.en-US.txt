@@ -1,3 +1,4 @@
+• On iPhone Duo, check that Movies fits three posters across beside the side controls and that the third poster opens normally.
 • On iPhone Duo, swipe the metadata strip and check that both horizontal dividers move with it and the vertical dividers are centered. Check that the last item scrolls clear of the side controls.
 • On iPhone Duo, check that show and episode artwork extends cleanly behind the side controls without a blurry strip, and that the rows still scroll clear of the controls.
 • Please test searching, opening movie and show details, and checking where to watch. iWatch now fetches catalog information through a new service.

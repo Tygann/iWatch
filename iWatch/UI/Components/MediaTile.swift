@@ -11,6 +11,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     let posterPath: String?
     var showTitle: Bool = false
     var showsWatchlistAction = true
+    let posterWidth: CGFloat
     let transitionID: MediaTileTransitionID
 
     @ViewBuilder var destination: () -> Destination
@@ -24,6 +25,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         posterPath: String?,
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
+        posterWidth: CGFloat = 110,
         transitionID: MediaTileTransitionID,
         @ViewBuilder destination: @escaping () -> Destination,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
@@ -33,6 +35,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         self.posterPath = posterPath
         self.showTitle = showTitle
         self.showsWatchlistAction = showsWatchlistAction
+        self.posterWidth = posterWidth
         self.transitionID = transitionID
         self.destination = destination
         self.extraMenu = extraMenu
@@ -44,7 +47,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
                 .navigationTransition(.zoom(sourceID: transitionID, in: navigation))
         } label: {
             VStack(spacing: 6) {
-                PosterImage(path: posterPath)
+                PosterImage(path: posterPath, width: posterWidth)
                 if showTitle {
                     Text(title)
                         .font(.caption)
@@ -87,6 +90,7 @@ extension MediaTile where Destination == MediaDetailView {
         posterPath: String?,
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
+        posterWidth: CGFloat = 110,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
         self.init(
@@ -95,6 +99,7 @@ extension MediaTile where Destination == MediaDetailView {
             posterPath: posterPath,
             showTitle: showTitle,
             showsWatchlistAction: showsWatchlistAction,
+            posterWidth: posterWidth,
             transitionID: .media(ref),
             destination: { MediaDetailView(ref: ref) },
             extraMenu: extraMenu
