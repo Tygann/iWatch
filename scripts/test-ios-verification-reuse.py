@@ -1,0 +1,135 @@
+"""Fixture-only regressions for the shadow observer (no network or app code)."""
+
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location("observer", Path(__file__).with_name("observe-ios-verification-reuse.py"))
+observer = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(observer)
+REPO = "Tygann/iWatch"
+BASE, HEAD, LANDED, TREE, SYNTHETIC = (letter * 40 for letter in "abcde")
+UNIT = "iWatchTests/iWatchSuite"
+UI = "iWatchUITests/iWatchUITests/testQuickWatchStandard"
+
+
+class ShadowTests(unittest.TestCase):
+    def setUp(self):
+        self.branch = {"protected": True, "protection": {"enabled": True, "required_status_checks": {
+            "enforcement_level": "everyone",
+            "checks": [{"context": observer.REQUIRED, "app_id": observer.ACTIONS_APP_ID}],
+        }}}
+        self.pr = {"number": 27, "state": "closed", "merged": True, "merged_at": "2026-12-01T10:00:00Z",
+                   "merge_commit_sha": LANDED,
+                   "base": {"ref": "main", "repo": {"full_name": REPO}},
+                   "head": {"sha": HEAD, "repo": {"full_name": REPO}}}
+        self.run = {"id": 10, "run_attempt": 1, "workflow_id": 89, "path": observer.WORKFLOW,
+                    "event": "pull_request", "status": "completed", "conclusion": "success", "head_sha": HEAD,
+                    "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
+                    "pull_requests": [], "created_at": "2026-12-01T08:00:00Z",
+                    "updated_at": "2026-12-01T09:05:00Z"}
+        self.latest = self.run.copy()
+        self.runs = [self.run]
+        self.proof_step = observer.marker(27, HEAD, BASE, TREE, observer.scopes_hash(UNIT, UI))
+        self.jobs = [
+            {"name": name, "run_id": 10, "status": "completed", "conclusion": "success",
+             "completed_at": "2026-12-01T09:00:00Z",
+             "steps": [{"name": step, "conclusion": "success"} for step in steps]}
+            for name, steps in (
+                ("verify", [f"iWatch verify tree {TREE}", "Build for testing", "Boot simulator", "Unit tests", "UI tests"]),
+                (observer.REQUIRED, []),
+                (observer.PROOF_JOB, [self.proof_step]),
+            )
+        ]
+
+    def api(self, path):
+        return {
+            "branches/main": self.branch,
+            f"commits/{LANDED}/pulls?per_page=20": [self.pr],
+            "pulls/27": self.pr,
+            "actions/workflows/ios.yml": {"id": 89, "path": observer.WORKFLOW, "state": "active"},
+            f"actions/workflows/89/runs?event=pull_request&head_sha={HEAD}&status=success&per_page=12":
+                {"workflow_runs": self.runs},
+            "actions/runs/10": self.latest,
+            "actions/runs/11": self.latest | {"id": 11},
+            "actions/runs/11/attempts/1/jobs?per_page=30": {"jobs": [j | {"run_id": 11} for j in self.jobs]},
+            "actions/runs/10/attempts/1/jobs?per_page=30": {"jobs": self.jobs},
+        }[path]
+
+    def evaluate(self, *, ref_protected=True, parents=BASE, tree=TREE, unit=UNIT, ui=UI, diff=""):
+        with patch.object(observer, "git", side_effect=[parents, LANDED, diff]):
+            return observer.evaluate(self.api, REPO, BASE, LANDED, tree, unit, ui, ref_protected)
+
+    def test_exact_tree_required(self):
+        self.assertEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(tree="f" * 40), "candidate-match-shadow-only")
+
+    def test_wrong_selectors_refused(self):
+        self.assertNotEqual(self.evaluate(ui="iWatchUITests"), "candidate-match-shadow-only")
+
+    def test_unprotected_or_wrong_required_app_refused(self):
+        self.assertEqual(self.evaluate(ref_protected=False), "branch-not-protected")
+        self.branch["protection"]["required_status_checks"]["checks"][0]["app_id"] = -1
+        self.assertEqual(self.evaluate(), "required-github-check-not-proven")
+
+    def test_merge_boundary_and_workflow_changes_refused(self):
+        self.assertEqual(self.evaluate(parents=f"{BASE} {HEAD}"), "not-an-exact-squash-boundary")
+        self.assertEqual(self.evaluate(diff=observer.WORKFLOW), "verification-implementation-changed")
+
+    def test_foreign_workflow_fork_and_retry_refused(self):
+        for field, wrong in (("workflow_id", 1), ("head_repository", {"full_name": "fork/iWatch"}), ("run_attempt", 2)):
+            good = self.run[field]
+            self.run[field] = wrong
+            self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+            self.run[field] = good
+
+    def test_skipped_verify_step_or_missing_evidence_refused(self):
+        self.jobs[0]["steps"][-1]["conclusion"] = "skipped"
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.jobs[0]["steps"][-1]["conclusion"] = "success"
+        self.jobs[-1]["steps"] = []
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+
+    def test_step_after_merge_is_not_prior_proof(self):
+        self.jobs[0]["completed_at"] = "2026-12-01T11:00:00Z"
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+
+    def test_stale_or_ambiguous_proof_refused(self):
+        self.jobs[0]["completed_at"] = "2026-11-25T09:00:00Z"
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.jobs[0]["completed_at"] = "2026-12-01T09:00:00Z"
+        self.jobs[-1]["steps"].append({"name": self.proof_step, "conclusion": "success"})
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+
+    def test_wrong_pr_base_or_forged_marker_refused(self):
+        self.jobs[-1]["steps"][0]["name"] = observer.marker(27, HEAD, "f" * 40, TREE, observer.scopes_hash(UNIT, UI))
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.jobs[-1]["steps"][0]["name"] = self.proof_step + " suffix"
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+
+    def test_multiple_valid_run_ids_are_ambiguous(self):
+        self.runs.append(self.run | {"id": 11})
+        self.assertEqual(self.evaluate(), "ambiguous-matching-runs")
+
+    def test_rerun_started_after_search_is_refused(self):
+        self.latest["run_attempt"] = 2
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+
+    def test_duplicate_verify_marker_or_stale_proof_is_refused(self):
+        self.jobs[0]["steps"].append(self.jobs[0]["steps"][0].copy())
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.jobs[0]["steps"].pop()
+        self.jobs[-1]["completed_at"] = "2026-12-01T13:00:00Z"
+        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+
+    def test_record_binds_actual_checkout_and_both_parents(self):
+        with patch.object(observer, "git", side_effect=[SYNTHETIC, f"{BASE} {HEAD}", TREE]):
+            self.assertEqual(observer.proof("27", BASE, HEAD, SYNTHETIC, UNIT, UI), self.proof_step)
+        with patch.object(observer, "git", side_effect=[HEAD]):
+            with self.assertRaises(ValueError):
+                observer.proof("27", BASE, HEAD, SYNTHETIC, UNIT, UI)
+
+
+if __name__ == "__main__":
+    unittest.main()

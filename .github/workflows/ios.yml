@@ -50,6 +50,8 @@ jobs:
         run: node --test api/src/index.test.mjs
       - name: Test simulator routing
         run: python3 scripts/test-ios-test-selection.py
+      - name: Test simulator reuse observation
+        run: python3 -B scripts/test-ios-verification-reuse.py
       - name: Test result guard
         run: python3 -B scripts/test-verify-xcresult-tests.py
       - name: Check whitespace and select simulator tests
@@ -100,6 +102,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Inspect verification runner checkout
+        id: verify-tree
+        run: printf 'tree=%s\n' "$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+      - name: iWatch verify tree ${{ steps.verify-tree.outputs.tree }}
+        run: ':'
       - name: Resolve simulator
         run: |
           simulator_id=$(xcrun simctl list devices available -j | python3 -c '
@@ -182,3 +189,58 @@ jobs:
             true:success|false:skipped) ;;
             *) echo "Expected verification did not complete successfully." >&2; exit 1 ;;
           esac
+
+
+  pr-simulator-evidence:
+    name: iWatch PR simulator evidence
+    needs: [preflight, verify]
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && needs.verify.result == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Inspect actual checked-out tree (no app build)
+        id: proof
+        env:
+          MODE: record
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UNIT_SELECTION: ${{ needs.preflight.outputs.unit-selection }}
+          UI_SELECTION: ${{ needs.preflight.outputs.ui-selection }}
+        run: python3 -B scripts/observe-ios-verification-reuse.py
+      - name: ${{ steps.proof.outputs.marker }}
+        run: ':'
+
+  post-merge-reuse-shadow:
+    name: iWatch simulator reuse shadow
+    needs: preflight
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.outputs.simulator == 'true'
+    # An independent observer cannot skip or fail required verification.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare trusted PR evidence (shadow only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          UNIT_SELECTION: ${{ needs.preflight.outputs.unit-selection }}
+          UI_SELECTION: ${{ needs.preflight.outputs.ui-selection }}
+        run: python3 -B scripts/observe-ios-verification-reuse.py

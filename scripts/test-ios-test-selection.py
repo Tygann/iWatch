@@ -105,6 +105,39 @@ class RoutingTests(unittest.TestCase):
             self.assertIn(f"func {method}(", Path(f"{UI}/{suite}.swift").read_text())
         return outputs["simulator"], outputs["unit-tests"], ui
 
+    def test_optional_layout_workflow_runs_relevant_smoke_pair(self):
+        self.update(".github/workflows/iphone-layout.yml")
+        _, _, ui = self.route()
+        self.assertEqual(self.unit_selection, set())
+        self.assertEqual(ui, {
+            f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
+        })
+
+    def test_layout_and_only_quick_watch_fixture_run_relevant_pair(self):
+        self.update(".github/workflows/iphone-layout.yml")
+        source = Path(f"{UI}/{UI}.swift")
+        fixture = source.read_text()
+        self.assertIn("Detail navigation stays on", fixture)
+        self.update(str(source), fixture.replace("Detail navigation stays on", "Fixture detail navigation stays on"))
+        _, _, ui = self.route()
+        self.assertEqual(self.unit_selection, set())
+        self.assertEqual(ui, {
+            f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
+        })
+
+    def test_layout_with_an_unrelated_ui_fixture_change_remains_full(self):
+        self.update(".github/workflows/iphone-layout.yml")
+        source = Path(f"{UI}/{UI}.swift")
+        self.update(str(source), source.read_text().replace("Continue After Failure", "Another behavior") + "\n")
+        _, _, ui = self.route()
+        self.assertEqual(self.unit_selection, {"iWatchTests"})
+        self.assertEqual(ui, {"iWatchUITests"})
+
+    def test_optional_layout_remains_full_on_weekly_or_manual_override(self):
+        self.update(".github/workflows/iphone-layout.yml")
+        self.assertEqual(self.route("--full-ui"), ("true", "true", {"iWatchUITests"}))
+        self.assertEqual(self.unit_selection, {"iWatchTests"})
+
     def test_docs_only(self):
         self.update("AGENTS.md")
         self.update("Docs/DEVELOPMENT_WORKFLOW.md")
