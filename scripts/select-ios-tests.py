@@ -19,7 +19,16 @@ SELECTOR_FILES = {
     TIMING_WRAPPER,
     "scripts/verify-xcresult-tests.py",
     "scripts/test-verify-xcresult-tests.py",
+    "scripts/observe-ios-verification-reuse.py",
+    "scripts/test-ios-verification-reuse.py",
 }
+LAYOUT_WORKFLOW = ".github/workflows/iphone-layout.yml"
+LAYOUT_SMOKE_METHODS = ("testQuickWatchStandard", "testQuickWatchAccessibility")
+QUICK_WATCH_HELPER = re.compile(
+    r"^    private func verifyQuickWatch\(accessibility: Bool\) \{\n(?:(?!^    \}).*\n)+^    \}\n",
+    re.MULTILINE,
+)
+
 SETTINGS_COMPONENTS = "iWatch/DesignSystem/SettingsComponents.swift"
 SETTINGS_VIEW = "iWatch/Features/Settings/SettingsView.swift"
 SETTINGS_SMOKE = (
@@ -149,6 +158,25 @@ def cosmetic_icon_change(base, head, path):
     return before != after and normalize(before) == normalize(after)
 
 
+def quick_watch_fixture_only(base, head):
+    # This one named helper is exercised by both Quick Watch UI checks. Compare
+    # all other text byte-for-byte. Ambiguous structure stays on the full route.
+    def normalized(revision):
+        contents = subprocess.run(
+            ["git", "show", f"{revision}:{UI_SOURCE.as_posix()}"],
+            capture_output=True, text=True, check=False,
+        )
+        if contents.returncode:
+            return None
+        source, count = QUICK_WATCH_HELPER.subn("<quick-watch-fixture>\n", contents.stdout)
+        if count != 1 or not all(f"func {test}(" in source for test in LAYOUT_SMOKE_METHODS):
+            return None
+        return source
+
+    before, after = normalized(base), normalized(head)
+    return before is not None and before == after
+
+
 def documentation(path):
     return path == "AGENTS.md" or path.startswith("Docs/") and path.endswith(".md")
 
@@ -187,12 +215,19 @@ def focused_sync(reason, extra_ui=()):
     )
 
 
-def select(paths, full_ui=False, cosmetic_icons=frozenset(), removed_or_renamed=False):
+def select(paths, full_ui=False, cosmetic_icons=frozenset(), removed_or_renamed=False, quick_watch_only=False):
     if full_ui:
         return Selection((UNIT_TARGET,), (UI_TARGET,), "Full verification requested by a scheduled or manual run.")
 
     substantive = {path for path in paths if not documentation(path) and path not in RELEASE_AUTOMATION_FILES}
     if substantive and not removed_or_renamed:
+        layout_files = {LAYOUT_WORKFLOW, UI_SOURCE.as_posix()}
+        if substantive <= layout_files and (UI_SOURCE.as_posix() not in substantive or quick_watch_only):
+            # Do not infer Duo correctness from this required iPhone runner.
+            source = UI_SOURCE.read_text()
+            if all(f"func {test}(" in source for test in LAYOUT_SMOKE_METHODS):
+                return Selection(ui=tuple(f"{UI_TARGET}/{UI_TARGET}/{test}" for test in LAYOUT_SMOKE_METHODS),
+                                 reason="Only the optional layout workflow or its named Quick Watch fixture changed.")
         if all(map(sync_path, substantive)) and any(not path.startswith(UNIT_TARGET + "/") for path in substantive):
             return focused_sync("The change is confined to Trakt or library sync.")
         # Exercise real focused unit selectors as well as UI selectors on the
@@ -283,7 +318,8 @@ def main():
     deleted = subprocess.check_output(
         ["git", "diff", "--name-only", "--diff-filter=D", "--no-renames", "-z", args.base, args.head, "--"]
     )
-    selection = select(paths, args.full_ui, cosmetic_icons, removed_or_renamed=bool(deleted))
+    selection = select(paths, args.full_ui, cosmetic_icons, removed_or_renamed=bool(deleted),
+                       quick_watch_only=UI_SOURCE.as_posix() in paths and quick_watch_fixture_only(args.base, args.head))
     with args.outputs.open("a") as outputs:
         outputs.write(f"simulator={str(selection.simulator).lower()}\n")
         outputs.write(f"unit-tests={str(bool(selection.unit)).lower()}\n")

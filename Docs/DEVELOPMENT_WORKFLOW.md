@@ -33,6 +33,19 @@ The focused sync route covers dedicated Trakt remote code, the sync repository a
 
 The `xcode-27` runner uses Xcode 27.1 and an iPhone 17 simulator running iOS 27.2. It builds the app and test bundles once. Selected test steps reuse that build, and the workflow uploads available result bundles on failure.
 
+An update limited to the optional iPhone/Duo layout workflow or its named
+Quick Watch fixture runs the standard and accessibility Quick Watch smoke
+checks. Changes outside that narrow fixture retain normal coverage. Use the
+dedicated manual workflow to independently verify Duo layout.
+
+A shadow-only check compares successful, same-repository PR simulator evidence against
+eligible squash merges to protected `main`. It binds the actual tested Git tree
+and exact selected tests, uses GitHub's own workflow/job step metadata, and
+records a decision without changing any verification. Unknown evidence, reruns,
+changes to the verifier, and scope differences all retain the post-merge run.
+A matching result is a candidate, not authorization to reuse it, and does not
+prove that two independently provisioned runners use an identical toolchain.
+
 The full unit and UI suites run weekly. To run both on demand, open **Actions → iOS verification → Run workflow** and select the branch or ref you want to verify.
 
 The Actions run summary shows the selected tier, its reason, the test list, and elapsed times for Linux preflight, build, simulator startup, and test stages. Test timings include app launch and XCTest overhead. Share the run link when waiting for CI.
