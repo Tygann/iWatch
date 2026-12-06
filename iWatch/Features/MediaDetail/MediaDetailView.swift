@@ -490,21 +490,21 @@ private struct MediaDetailBody: View {
                 }
 
             case .loaded(let details):
-                DetailToolbarLayout { railEdge in
+                DetailToolbarLayout { rail in
                     ScrollView {
                         VStack(spacing: 16) {
-                            bannerSection(details, railEdge: railEdge)
+                            bannerSection(details, railEdge: rail.edge)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
 
                             VStack(alignment: .leading, spacing: 16) {
                                 introSection(details)
-                                metadataSection(details)
+                                metadataSection(details, rail: rail)
                                 overviewSection(details)
-                                whereToWatchSection
-                                seasonsSection(details)
-                                creditsSection
+                                whereToWatchSection(rail: rail)
+                                seasonsSection(details, rail: rail)
+                                creditsSection(rail: rail)
                             }
                             .padding(.horizontal, Layout.horizontalInset)
                         }
@@ -512,7 +512,7 @@ private struct MediaDetailBody: View {
                     .navigationTitle(showsNavigationTitle ? details.title : "")
                     .navigationBarTitleDisplayMode(.inline)
                     .ignoresSafeArea(edges: .top)
-                    .scrollClipDisabled(railEdge != nil && details.backdropPath != nil)
+                    .scrollClipDisabled(rail.edge != nil && (details.backdropPath != nil || rail.inset > 0))
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
@@ -771,7 +771,7 @@ private struct MediaDetailBody: View {
 
     // MARK: - Metadata Section
     @ViewBuilder
-    private func metadataSection(_ details: MediaDetails) -> some View {
+    private func metadataSection(_ details: MediaDetails, rail: DetailRailLayout) -> some View {
         let hasMetadata = details.rating != nil
             || details.releaseDate != nil
             || details.movieRuntimeMinutes != nil
@@ -783,7 +783,7 @@ private struct MediaDetailBody: View {
             VStack(spacing: 0) {
                 Divider()
 
-                ScrollView(.horizontal, showsIndicators: false) {
+                DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                     HStack(alignment: .top, spacing: 0) {
                         if let rating = details.rating {
                             VStack(spacing: 4) {
@@ -863,8 +863,6 @@ private struct MediaDetailBody: View {
                     }
                     .padding(.vertical, 12)
                 }
-                // Keep the scrolling viewport inside the detail column, not under the system tab rail.
-                .clipped()
 
                 Divider()
             }
@@ -931,7 +929,7 @@ private struct MediaDetailBody: View {
 
     // MARK: - Where to Watch Section
     @ViewBuilder
-    private var whereToWatchSection: some View {
+    private func whereToWatchSection(rail: DetailRailLayout) -> some View {
         if let availability = model.supplementaryDetails?.watchAvailability {
             let options = availability.stream.map { ($0, "Stream") }
                 + availability.rent.map { ($0, "Rent") }
@@ -955,7 +953,7 @@ private struct MediaDetailBody: View {
                         }
                     }
 
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                         LazyHStack(spacing: 12) {
                             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                                 WatchProviderTile(
@@ -965,7 +963,6 @@ private struct MediaDetailBody: View {
                             }
                         }
                     }
-                    .clipped()
                 }
             }
         }
@@ -973,7 +970,7 @@ private struct MediaDetailBody: View {
 
     // MARK: - Seasons Section
     @ViewBuilder
-    private func seasonsSection(_ details: MediaDetails) -> some View {
+    private func seasonsSection(_ details: MediaDetails, rail: DetailRailLayout) -> some View {
         if case let .show(show) = details {
             let seasons = show.seasons
                 .filter { $0.seasonNumber >= 0 }
@@ -985,7 +982,7 @@ private struct MediaDetailBody: View {
                         .font(.title3.bold())
 
                     ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                             LazyHStack(spacing: 12) {
                                 ForEach(seasons) { season in
                                     Button {
@@ -1025,7 +1022,6 @@ private struct MediaDetailBody: View {
                             }
                             .scrollTargetLayout()
                         }
-                        .clipped()
                         .scrollTargetBehavior(.viewAligned)
                         .onAppear {
                             if let seasonNumber = model.expandedSeason {
@@ -1122,13 +1118,13 @@ private struct MediaDetailBody: View {
 
     // MARK: - Credits Section
     @ViewBuilder
-    private var creditsSection: some View {
+    private func creditsSection(rail: DetailRailLayout) -> some View {
         if let credits = model.supplementaryDetails?.credits, !credits.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Cast & Crew")
                     .font(.title3.bold())
 
-                ScrollView(.horizontal, showsIndicators: false) {
+                DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(credits) { credit in
                             NavigationLink {
@@ -1145,7 +1141,6 @@ private struct MediaDetailBody: View {
                         }
                     }
                 }
-                .clipped()
             }
         }
     }

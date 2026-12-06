@@ -26,13 +26,13 @@ struct BackdropImage: View {
 
 /// A layout value, not a hardware check: a Duo can move its bars back to the top.
 struct DetailToolbarLayout<Content: View>: View {
-    @ViewBuilder let content: (HorizontalEdge?) -> Content
+    @ViewBuilder let content: (DetailRailLayout) -> Content
 
     var body: some View {
         if #available(iOS 27.1, *) {
             VerticalToolbarReader(content: content)
         } else {
-            content(nil)
+            content(.init(edge: nil))
         }
     }
 }
@@ -40,9 +40,53 @@ struct DetailToolbarLayout<Content: View>: View {
 @available(iOS 27.1, *)
 private struct VerticalToolbarReader<Content: View>: View {
     @Environment(\.toolbarVerticalEdge) private var edge
-    let content: (HorizontalEdge?) -> Content
+    @State private var railInset: CGFloat = 0
+    let content: (DetailRailLayout) -> Content
 
-    var body: some View { content(edge) }
+    var body: some View {
+        let activeEdge = edge
+        content(.init(edge: activeEdge, inset: railInset))
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                switch activeEdge {
+                case .leading: geometry.safeAreaInsets.leading
+                case .trailing: geometry.safeAreaInsets.trailing
+                case nil: 0
+                }
+            } action: { railInset = $0 }
+    }
+}
+
+struct DetailRailLayout {
+    let edge: HorizontalEdge?
+    var inset: CGFloat = 0
+
+    var peekEdge: Edge.Set {
+        guard inset > 0 else { return [] }
+        switch edge {
+        case .leading: return .leading
+        case .trailing: return .trailing
+        case nil: return []
+        }
+    }
+}
+
+/// Extend the viewport only. The same inset inside the scroll content keeps
+/// the first and last items clear of the native controls at their resting ends.
+struct DetailRailCarousel<Content: View>: View {
+    let rail: DetailRailLayout
+    let detailInset: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let edge = rail.peekEdge
+        let extensionWidth = edge.isEmpty ? 0 : rail.inset + detailInset
+        ScrollView(.horizontal, showsIndicators: false) {
+            content()
+                .padding(edge, extensionWidth)
+        }
+        .clipped()
+        .padding(edge, -extensionWidth)
+    }
 }
 
 /// Paint the actual artwork under the native rail instead of reflecting a blurred copy.
