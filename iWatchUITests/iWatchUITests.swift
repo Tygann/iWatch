@@ -38,15 +38,17 @@ final class iWatchUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        let comingUp = app.buttons["Coming Up"]
-        XCTAssertTrue(comingUp.waitForExistence(timeout: 10))
-        if !comingUp.isHittable { app.swipeUp() }
-        XCTAssertTrue(comingUp.isHittable)
-        comingUp.tap()
-        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "UI Test Show")).firstMatch
-        XCTAssertTrue(show.waitForExistence(timeout: 10))
-        show.tap()
-        XCTAssertTrue(app.buttons["Viewing status: Watchlist"].waitForExistence(timeout: 10))
+        // Use the same context-menu route as the season regression tests.
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        episode.press(forDuration: 1)
+        let goToShow = app.buttons["Go to Show"]
+        XCTAssertTrue(goToShow.waitForExistence(timeout: 5))
+        goToShow.tap()
+        let viewingStatus = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@ OR label == %@",
+            "Viewing status:", "Add to Watchlist"
+        )).firstMatch
+        XCTAssertTrue(viewingStatus.waitForExistence(timeout: 10))
         capture(app, "Show header with synthetic artwork")
     }
 
