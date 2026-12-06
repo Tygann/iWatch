@@ -780,8 +780,11 @@ private struct MediaDetailBody: View {
             || !details.genres.isEmpty
 
         if hasMetadata {
+            let edge = rail.peekEdge
+            let extensionWidth = rail.peekWidth(detailInset: Layout.horizontalInset)
             VStack(spacing: 0) {
                 Divider()
+                    .padding(edge, -extensionWidth)
 
                 DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                     HStack(alignment: .top, spacing: 0) {
@@ -865,6 +868,7 @@ private struct MediaDetailBody: View {
                 }
 
                 Divider()
+                    .padding(edge, -extensionWidth)
             }
         }
     }

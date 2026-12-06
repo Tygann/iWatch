@@ -1,4 +1,4 @@
-• On iPhone Duo, horizontal detail rows now extend to the edge beside the side controls. Swipe to the end and check that the last item can scroll clear of them.
+• On iPhone Duo, horizontal detail rows and the metadata dividers now extend to the edge beside the side controls. Swipe to the end and check that the last item can scroll clear of them.
 • On iPhone Duo, check that show and episode artwork extends cleanly behind the side controls without a blurry strip, and that the rows still scroll clear of the controls.
 • Please test searching, opening movie and show details, and checking where to watch. iWatch now fetches catalog information through a new service.
 • Refined the Settings row icons for more consistent sizing.

@@ -68,6 +68,10 @@ struct DetailRailLayout {
         case nil: return []
         }
     }
+
+    func peekWidth(detailInset: CGFloat) -> CGFloat {
+        peekEdge.isEmpty ? 0 : inset + detailInset
+    }
 }
 
 /// Extend the viewport only. The same inset inside the scroll content keeps
@@ -79,7 +83,7 @@ struct DetailRailCarousel<Content: View>: View {
 
     var body: some View {
         let edge = rail.peekEdge
-        let extensionWidth = edge.isEmpty ? 0 : rail.inset + detailInset
+        let extensionWidth = rail.peekWidth(detailInset: detailInset)
         ScrollView(.horizontal, showsIndicators: false) {
             content()
                 .padding(edge, extensionWidth)
