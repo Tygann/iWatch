@@ -1,0 +1,98 @@
+name: iPhone layout checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      devices:
+        description: Simulator to check
+        type: choice
+        required: true
+        default: duo
+        options: [regular, duo, both]
+  pull_request:
+    paths:
+      - .github/workflows/iphone-layout.yml
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-layout-${{ github.ref }}-${{ inputs.devices || 'both' }}
+  cancel-in-progress: true
+
+jobs:
+  layout:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    name: Layout smoke (${{ matrix.device }})
+    runs-on: xcode-27
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        device: ${{ fromJSON((inputs.devices == 'regular' && '["iPhone 17"]') || (inputs.devices == 'duo' && '["iPhone Duo"]') || '["iPhone 17", "iPhone Duo"]') }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      SIMULATOR_NAME: ${{ matrix.device }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Resolve simulator
+        run: |
+          xcodebuild -version
+          simulator_id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, os, sys
+          devices = json.load(sys.stdin)["devices"]
+          name = os.environ["SIMULATOR_NAME"]
+          runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-2" + ("-iPhone19-4" if name == "iPhone Duo" else "")
+          matches = [device["udid"] for device in devices.get(runtime, []) if device["name"] == name]
+          if len(matches) != 1:
+              sys.exit(f"Expected one {name} on {runtime}; found {len(matches)}")
+          print(matches[0])
+          ')
+          echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+          printf 'Simulator: %s (%s)\n' "$SIMULATOR_NAME" "$simulator_id"
+          printf 'Simulator: **%s** (%s)\n' "$SIMULATOR_NAME" "$simulator_id" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build for layout checks
+        run: |
+          xcodebuild build-for-testing -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath work/DerivedData CODE_SIGNING_ALLOWED=NO
+      - name: Boot simulator
+        timeout-minutes: 8
+        run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
+      - name: Run layout smoke checks
+        run: |
+          mkdir -p work/layout-screenshots
+          tests=(
+            iWatchUITests/iWatchUITests/testQuickWatchStandard
+            iWatchUITests/iWatchUITests/testQuickWatchAccessibility
+          )
+          arguments=()
+          for test in "${tests[@]}"; do arguments+=("-only-testing:$test"); done
+          xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath work/DerivedData -parallel-testing-enabled NO \
+            -resultBundlePath work/Layout.xcresult "${arguments[@]}"
+          python3 -B scripts/verify-xcresult-tests.py work/Layout.xcresult "${tests[@]}"
+      - name: Export UI test attachments
+        if: ${{ !cancelled() && hashFiles('work/Layout.xcresult/Info.plist') != '' }}
+        run: |
+          xcrun xcresulttool export attachments --path work/Layout.xcresult --output-path work/layout-screenshots
+          if ! find work/layout-screenshots -type f -iname '*.png' -print -quit | grep -q .; then
+            echo "::error::No layout screenshots were recorded."
+            exit 1
+          fi
+      - name: Upload layout screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: layout-${{ matrix.device }}
+          path: work/layout-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
