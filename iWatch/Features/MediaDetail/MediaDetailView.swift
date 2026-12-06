@@ -490,31 +490,34 @@ private struct MediaDetailBody: View {
                 }
 
             case .loaded(let details):
-                ScrollView {
-                    VStack(spacing: 16) {
-                        bannerSection(details)
-                        if let message = model.operationError {
-                            RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
-                        }
+                DetailToolbarLayout { railEdge in
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            bannerSection(details, railEdge: railEdge)
+                            if let message = model.operationError {
+                                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
+                            }
 
-                        VStack(alignment: .leading, spacing: 16) {
-                            introSection(details)
-                            metadataSection(details)
-                            overviewSection(details)
-                            whereToWatchSection
-                            seasonsSection(details)
-                            creditsSection
+                            VStack(alignment: .leading, spacing: 16) {
+                                introSection(details)
+                                metadataSection(details)
+                                overviewSection(details)
+                                whereToWatchSection
+                                seasonsSection(details)
+                                creditsSection
+                            }
+                            .padding(.horizontal, Layout.horizontalInset)
                         }
-                        .padding(.horizontal, Layout.horizontalInset)
                     }
+                    .navigationTitle(showsNavigationTitle ? details.title : "")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .ignoresSafeArea(edges: .top)
+                    .scrollClipDisabled(railEdge != nil && details.backdropPath != nil)
+                    .scrollIndicators(.hidden)
+                    .scrollContentBackground(.hidden)
+                    .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
+                    .task { await model.loadSupplementaryDetails() }
                 }
-                .navigationTitle(showsNavigationTitle ? details.title : "")
-                .navigationBarTitleDisplayMode(.inline)
-                .ignoresSafeArea(edges: .top)
-                .scrollIndicators(.hidden)
-                .scrollContentBackground(.hidden)
-                .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
-                .task { await model.loadSupplementaryDetails() }
             }
         }
         .task(id: session.libraryRevision) {
@@ -549,8 +552,10 @@ private struct MediaDetailBody: View {
 
     // MARK: - Banner Section
     @ViewBuilder
-    private func bannerSection(_ details: MediaDetails) -> some View {
-        if let backdropPath = details.backdropPath {
+    private func bannerSection(_ details: MediaDetails, railEdge: HorizontalEdge?) -> some View {
+        if let backdropPath = details.backdropPath, let railEdge {
+            DetailRailBackdrop(path: backdropPath, edge: railEdge)
+        } else if let backdropPath = details.backdropPath {
             BackdropImage(path: backdropPath)
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
