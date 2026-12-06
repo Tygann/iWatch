@@ -70,8 +70,7 @@ jobs:
         run: |
           mkdir -p work/layout-screenshots
           tests=(
-            iWatchUITests/iWatchUITests/testQuickWatchStandard
-            iWatchUITests/iWatchUITests/testQuickWatchAccessibility
+            iWatchUITests/iWatchUITests/testDetailHeaderArtworkCapture
           )
           arguments=()
           for test in "${tests[@]}"; do arguments+=("-only-testing:$test"); done

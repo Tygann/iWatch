@@ -23,6 +23,34 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testDetailHeaderArtworkCapture() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_QUICK_WATCH", "UITEST_HEADER_ARTWORK"]
+
+        app.launch()
+        let episode = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        episode.tap()
+        let episodeTitle = app.staticTexts["S1 E2 • Second Look"]
+        XCTAssertTrue(episodeTitle.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Mark Watched"].waitForExistence(timeout: 5))
+        capture(app, "Episode header with synthetic artwork")
+
+        app.terminate()
+        app.launch()
+        let comingUp = app.buttons["Coming Up"]
+        XCTAssertTrue(comingUp.waitForExistence(timeout: 10))
+        if !comingUp.isHittable { app.swipeUp() }
+        XCTAssertTrue(comingUp.isHittable)
+        comingUp.tap()
+        let show = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "UI Test Show")).firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        show.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watchlist"].waitForExistence(timeout: 10))
+        capture(app, "Show header with synthetic artwork")
+    }
+
+    @MainActor
     func testQuickWatchStandard() throws { verifyQuickWatch(accessibility: false) }
 
     @MainActor
