@@ -123,7 +123,7 @@ struct SearchView: View {
                 get: { model?.query ?? "" },
                 set: { model?.updateQuery($0) }
             ),
-            placement: .navigationBarDrawer,
+            placement: .navigationBarDrawer(displayMode: .always),
             prompt: "Movies and TV Shows"
         )
         .task {

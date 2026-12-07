@@ -313,28 +313,31 @@ private struct EpisodeViewBody: View {
                 }
 
             case .loaded(let details):
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        bannerSection(details)
-                        if let message = model.operationError {
-                            RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
-                        }
+                DetailToolbarLayout { rail in
+                    ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            metadataSection(details)
-                            actionsSection
-                            overviewSection(details)
-                            creditsSection(details)
+                            bannerSection(details, railEdge: rail.edge)
+                            if let message = model.operationError {
+                                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
+                            }
+                            VStack(alignment: .leading, spacing: 16) {
+                                metadataSection(details)
+                                actionsSection
+                                overviewSection(details)
+                                creditsSection(details, rail: rail)
+                            }
+                            .padding(.horizontal, 20)
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.bottom, 28)
                     }
-                    .padding(.bottom, 28)
+                    .navigationTitle(showsNavigationTitle ? model.episodeTitle : "")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .ignoresSafeArea(edges: details.stillPath == nil ? [] : .top)
+                    .scrollClipDisabled(rail.edge != nil && (details.stillPath != nil || rail.inset > 0))
+                    .scrollIndicators(.hidden)
+                    .scrollContentBackground(.hidden)
+                    .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
                 }
-                .navigationTitle(showsNavigationTitle ? model.episodeTitle : "")
-                .navigationBarTitleDisplayMode(.inline)
-                .ignoresSafeArea(edges: details.stillPath == nil ? [] : .top)
-                .scrollIndicators(.hidden)
-                .scrollContentBackground(.hidden)
-                .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
             }
         }
         .task(id: session.libraryRevision) {
@@ -368,8 +371,10 @@ private struct EpisodeViewBody: View {
 
     // MARK: - Banner Section
     @ViewBuilder
-    private func bannerSection(_ details: EpisodeDetails) -> some View {
-        if let stillPath = details.stillPath {
+    private func bannerSection(_ details: EpisodeDetails, railEdge: HorizontalEdge?) -> some View {
+        if let stillPath = details.stillPath, let railEdge {
+            DetailRailBackdrop(path: stillPath, edge: railEdge)
+        } else if let stillPath = details.stillPath {
             BackdropImage(path: stillPath)
                 .frame(height: 220)
                 .clipShape(bannerShape)
@@ -569,14 +574,14 @@ private struct EpisodeViewBody: View {
 
     // MARK: - Credits Section
     @ViewBuilder
-    private func creditsSection(_ details: EpisodeDetails) -> some View {
+    private func creditsSection(_ details: EpisodeDetails, rail: DetailRailLayout) -> some View {
         let credits = mergedCredits(from: details.extras)
         if !credits.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Cast & Crew")
                     .font(.title3.bold())
 
-                ScrollView(.horizontal, showsIndicators: false) {
+                DetailRailCarousel(rail: rail, detailInset: 20) {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(credits, id: \.id) { credit in
                             NavigationLink {
@@ -593,8 +598,6 @@ private struct EpisodeViewBody: View {
                         }
                     }
                 }
-                // Respect the detail column when the system tabs sit on the trailing edge.
-                .clipped()
             }
         }
     }

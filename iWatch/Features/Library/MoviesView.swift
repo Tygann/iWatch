@@ -259,8 +259,6 @@ private struct MoviesViewBody: View {
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
 
-    private let cols = [GridItem(.adaptive(minimum: 110), spacing: 12)]
-
     private var sortedWatchlistItems: [LibraryMovieItem] {
         MovieLibrarySorter.sort(
             model.watchlistItems,
@@ -363,12 +361,11 @@ private struct MoviesViewBody: View {
                 )
                 .frame(maxWidth: .infinity, minHeight: 220)
             } else {
-                LazyVGrid(columns: cols, spacing: 12) {
+                MoviePosterGrid { posterWidth in
                     ForEach(sortedWatchlistItems) { item in
-                        movieTile(item, showTitle: true)
+                        movieTile(item, showTitle: true, posterWidth: posterWidth)
                     }
                 }
-                .padding(.horizontal, 12)
             }
         }
         .padding(.top, 12)
@@ -393,13 +390,14 @@ private struct MoviesViewBody: View {
         }
     }
 
-    private func movieTile(_ item: LibraryMovieItem, showTitle: Bool) -> some View {
+    private func movieTile(_ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110) -> some View {
         MediaTile(
             ref: item.mediaID,
             title: item.title,
             posterPath: item.posterPath,
             showTitle: showTitle,
             showsWatchlistAction: !item.isWatched,
+            posterWidth: posterWidth,
             extraMenu: {
                 if item.isWatched {
                     Button {
@@ -437,7 +435,7 @@ private struct MoviesViewBody: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(width: 110)
+        .frame(width: posterWidth)
     }
 }
 
@@ -492,11 +490,9 @@ private struct MovieCollectionView: View {
     let showsReleaseYear: Bool
     let markUnwatched: (LibraryMovieItem) async -> Void
 
-    private let cols = [GridItem(.adaptive(minimum: 110), spacing: 12)]
-
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: cols, spacing: 12) {
+            MoviePosterGrid { posterWidth in
                 ForEach(items) { item in
                     MediaTile(
                         ref: item.mediaID,
@@ -504,6 +500,7 @@ private struct MovieCollectionView: View {
                         posterPath: item.posterPath,
                         showTitle: true,
                         showsWatchlistAction: false,
+                        posterWidth: posterWidth,
                         extraMenu: {
                             Button(role: .destructive) {
                                 Haptics.notification(.success)
@@ -525,14 +522,78 @@ private struct MovieCollectionView: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .frame(width: 110)
+                    .frame(width: posterWidth)
                 }
             }
-            .padding(.horizontal, 12)
             .padding(.top, 12)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Movie Poster Grid
+
+private struct MoviePosterGrid<Content: View>: View {
+    private static var standardWidth: CGFloat { 110 }
+    private static var spacing: CGFloat { 12 }
+
+    @ViewBuilder let content: (CGFloat) -> Content
+
+    var body: some View {
+        Group {
+            if #available(iOS 27.1, *) {
+                SideToolbarMoviePosterGrid(
+                    standardWidth: Self.standardWidth,
+                    spacing: Self.spacing,
+                    content: content
+                )
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: Self.standardWidth), spacing: Self.spacing)],
+                    spacing: Self.spacing
+                ) {
+                    content(Self.standardWidth)
+                }
+            }
+        }
+        .padding(.horizontal, Self.spacing)
+    }
+}
+
+@available(iOS 27.1, *)
+private struct SideToolbarMoviePosterGrid<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var toolbarEdge
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var availableWidth: CGFloat = 0
+
+    let standardWidth: CGFloat
+    let spacing: CGFloat
+    let content: (CGFloat) -> Content
+
+    private var compactWidth: CGFloat? {
+        guard toolbarEdge != nil, !textSize.isAccessibilitySize else { return nil }
+        // Use the grid's proposed width, already inset from the system side toolbar.
+        let threeUpWidth = floor((availableWidth - 2 * spacing) / 3)
+        guard (88..<standardWidth).contains(threeUpWidth) else { return nil }
+        return threeUpWidth
+    }
+
+    var body: some View {
+        let width = compactWidth
+        let columns = width.map { width in
+            Array(repeating: GridItem(.fixed(width), spacing: spacing), count: 3)
+        } ?? [GridItem(.adaptive(minimum: standardWidth), spacing: spacing)]
+
+        LazyVGrid(columns: columns, spacing: spacing) {
+            content(width ?? standardWidth)
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            floor(proxy.size.width)
+        } action: { width in
+            availableWidth = width
+        }
     }
 }
 
