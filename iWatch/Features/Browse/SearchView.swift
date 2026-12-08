@@ -164,7 +164,15 @@ private struct SearchViewBody: View {
             if model.query.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        trendingSection
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Search")
+                                .font(.largeTitle.bold())
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityIdentifier("search-browse-heading")
+                                .padding(.horizontal)
+
+                            trendingSection
+                        }
 
                         providerSection
 
@@ -184,8 +192,7 @@ private struct SearchViewBody: View {
                 resultsSection
             }
         }
-        .navigationTitle("Search")
-        .toolbarTitleDisplayMode(.large)
+        .toolbarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { router.isShowingSettings = true } label: {

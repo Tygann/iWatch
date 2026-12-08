@@ -332,7 +332,13 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["UI Test Show"].waitForExistence(timeout: 5))
 
         searchTab.tap()
-        XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
+        let browseHeading = app.scrollViews.staticTexts["search-browse-heading"]
+        XCTAssertTrue(browseHeading.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Search"].exists, "The browse heading must not be a pinned navigation title.")
+        let searchField = app.searchFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        XCTAssertTrue(searchField.isHittable)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
     }
 
     @MainActor
