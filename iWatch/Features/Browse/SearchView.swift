@@ -185,7 +185,7 @@ private struct SearchViewBody: View {
             }
         }
         .navigationTitle("Search")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .toolbarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { router.isShowingSettings = true } label: {
