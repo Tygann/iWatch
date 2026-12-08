@@ -15,7 +15,9 @@ SELECTOR = ROOT / "scripts/select-ios-tests.py"
 COMPONENTS = "iWatch/DesignSystem/SettingsComponents.swift"
 SETTINGS = "iWatch/Features/Settings/SettingsView.swift"
 ROUTING = "scripts/select-ios-tests.py"
+SEARCH = "iWatch/Features/Browse/SearchView.swift"
 UI = "iWatchUITests"
+SEARCH_UI = f"{UI}/{UI}/testLaunchTabsAndMovieDetail"
 SYNC_SOURCE = "iWatch/Data/Repositories/SyncRepository.swift"
 SYNC_UNIT = {
     "iWatchTests/ContentRecoveryTests", "iWatchTests/FoundationRewriteTests",
@@ -69,6 +71,8 @@ class RoutingTests(unittest.TestCase):
         self.icon = (ROOT / COMPONENTS).read_text()
         self.update(COMPONENTS, self.icon)
         self.update(SETTINGS, SETTINGS_BEFORE)
+        self.search = (ROOT / SEARCH).read_text()
+        self.update(SEARCH, self.search)
         for source in (ROOT / UI).glob("*.swift"):
             self.update(f"{UI}/{source.name}", source.read_text())
         for identifier in SYNC_UNIT:
@@ -104,6 +108,57 @@ class RoutingTests(unittest.TestCase):
             _, suite, method = identifier.split("/")
             self.assertIn(f"func {method}(", Path(f"{UI}/{suite}.swift").read_text())
         return outputs["simulator"], outputs["unit-tests"], ui
+
+    def set_search_heading_style(self):
+        marker = 'Text("Search")\n                                .font(.largeTitle.bold())'
+        self.assertIn(marker, self.search)
+        self.update(SEARCH, self.search.replace(marker, marker.replace(".largeTitle", ".title2"), 1))
+
+    def add_search_layout_assertion(self):
+        path = Path(f"{UI}/{UI}.swift")
+        source = path.read_text()
+        marker = "        XCTAssertTrue(browseHeading.waitForExistence(timeout: 5))\n"
+        self.assertIn(marker, source)
+        self.update(str(path), source.replace(marker, marker + "        XCTAssertTrue(browseHeading.isHittable)\n", 1))
+
+    def test_small_search_heading_style_runs_search_smoke_only(self):
+        self.set_search_heading_style()
+        self.assertEqual(self.route(), ("true", "false", {SEARCH_UI}))
+
+    def test_search_heading_and_matching_layout_assertion_run_search_smoke_only(self):
+        self.set_search_heading_style()
+        self.add_search_layout_assertion()
+        self.assertEqual(self.route(), ("true", "false", {SEARCH_UI}))
+
+    def test_only_matching_search_layout_assertion_runs_search_smoke(self):
+        self.add_search_layout_assertion()
+        self.assertEqual(self.route(), ("true", "false", {SEARCH_UI}))
+
+    def test_search_behavior_is_not_treated_as_visual_only(self):
+        self.update(SEARCH, self.search.replace("if model.query.isEmpty {", "if !model.query.isEmpty {", 1))
+        self.assertEqual(self.route(), ("true", "true", {UI}))
+
+    def test_search_heading_accessibility_is_not_treated_as_cosmetic(self):
+        self.update(SEARCH, self.search.replace('accessibilityIdentifier("search-browse-heading")',
+                                                'accessibilityIdentifier("other-heading")', 1))
+        self.assertEqual(self.route(), ("true", "true", {UI}))
+
+    def test_search_heading_with_unrelated_mapped_edit_still_runs_full_suite(self):
+        self.set_search_heading_style()
+        self.update("iWatch/Features/MediaDetail/Unrelated.swift")
+        self.assertEqual(self.route(), ("true", "true", {UI}))
+
+    def test_changing_an_existing_search_assertion_does_not_narrow_tests(self):
+        path = Path(f"{UI}/{UI}.swift")
+        source = path.read_text()
+        self.assertIn("        XCTAssertTrue(searchField.isHittable)\n", source)
+        self.update(str(path), source.replace("        XCTAssertTrue(searchField.isHittable)\n", "", 1))
+        self.assertEqual(self.route(), ("true", "true", {UI}))
+
+    def test_manual_or_weekly_full_override_keeps_full_suite_for_search(self):
+        self.set_search_heading_style()
+        self.add_search_layout_assertion()
+        self.assertEqual(self.route("--full-ui"), ("true", "true", {UI}))
 
     def test_optional_layout_workflow_runs_relevant_smoke_pair(self):
         self.update(".github/workflows/iphone-layout.yml")
