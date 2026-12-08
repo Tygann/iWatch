@@ -2,6 +2,7 @@
 """Select iWatch simulator verification from the paths in a Git diff."""
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -26,6 +27,33 @@ LAYOUT_WORKFLOW = ".github/workflows/iphone-layout.yml"
 LAYOUT_SMOKE_METHODS = ("testQuickWatchStandard", "testQuickWatchAccessibility")
 QUICK_WATCH_HELPER = re.compile(
     r"^    private func verifyQuickWatch\(accessibility: Bool\) \{\n(?:(?!^    \}).*\n)+^    \}\n",
+    re.MULTILINE,
+)
+
+SEARCH_VIEW = "iWatch/Features/Browse/SearchView.swift"
+SEARCH_SMOKE_METHOD = "testLaunchTabsAndMovieDetail"
+SEARCH_HEADING = re.compile(
+    r'^                            Text\("Search"\)\n'
+    r'                                \.font\(\.(?:largeTitle|title|title2|title3)\.bold\(\)\)\n'
+    r'                                \.accessibilityAddTraits\(\.isHeader\)\n'
+    r'                                \.accessibilityIdentifier\("search-browse-heading"\)\n'
+    r'                                \.padding\(\.horizontal(?:, [0-9]{1,2})?\)\n',
+    re.MULTILINE,
+)
+SEARCH_SMOKE = re.compile(
+    r"^    func testLaunchTabsAndMovieDetail\(\) throws \{\n"
+    r"(?:(?!^    \}).*\n)*?"
+    r"^        searchTab\.tap\(\)\n"
+    r"(?P<checks>(?:(?!^    \}).*\n)+)"
+    r"^    \}\n",
+    re.MULTILINE,
+)
+# Only optional layout diagnostics/assertions may be added or removed. Keep
+# the rest of this shared test, including the existing Search assertions,
+# unchanged. Significant test changes remain on the full route.
+SEARCH_LAYOUT_ASSERTIONS = re.compile(
+    r'^        (?:capture\(app, "Search layout [A-Za-z0-9 -]+"\)'
+    r'|XCTAssertTrue\(browseHeading\.isHittable\))\n',
     re.MULTILINE,
 )
 
@@ -177,6 +205,32 @@ def quick_watch_fixture_only(base, head):
     return before is not None and before == after
 
 
+def normalize_search_heading(source):
+    normalized, count = SEARCH_HEADING.subn("<search-heading-visuals>\n", source)
+    return normalized if count == 1 else None
+
+
+def normalize_search_smoke(source):
+    matches = list(SEARCH_SMOKE.finditer(source))
+    if len(matches) != 1:
+        return None
+    checks = matches[0]
+    start, end = checks.span("checks")
+    return source[:start] + SEARCH_LAYOUT_ASSERTIONS.sub("", checks["checks"]) + source[end:]
+
+
+def exact_visual_diff(base, head, path, normalize: Callable[[str], str | None]):
+    revisions = [
+        subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True, check=False)
+        for ref in (base, head)
+    ]
+    if any(revision.returncode for revision in revisions):
+        return False
+    before, after = (revision.stdout for revision in revisions)
+    normalized = normalize(before)
+    return before != after and normalized is not None and normalized == normalize(after)
+
+
 def documentation(path):
     return path == "AGENTS.md" or path.startswith("Docs/") and path.endswith(".md")
 
@@ -215,7 +269,8 @@ def focused_sync(reason, extra_ui=()):
     )
 
 
-def select(paths, full_ui=False, cosmetic_icons=frozenset(), removed_or_renamed=False, quick_watch_only=False):
+def select(paths, full_ui=False, cosmetic_icons=frozenset(), removed_or_renamed=False, quick_watch_only=False,
+           search_visual_files=frozenset()):
     if full_ui:
         return Selection((UNIT_TARGET,), (UI_TARGET,), "Full verification requested by a scheduled or manual run.")
 
@@ -228,12 +283,20 @@ def select(paths, full_ui=False, cosmetic_icons=frozenset(), removed_or_renamed=
             if all(f"func {test}(" in source for test in LAYOUT_SMOKE_METHODS):
                 return Selection(ui=tuple(f"{UI_TARGET}/{UI_TARGET}/{test}" for test in LAYOUT_SMOKE_METHODS),
                                  reason="Only the optional layout workflow or its named Quick Watch fixture changed.")
+        if substantive <= search_visual_files:
+            return Selection(
+                ui=(f"{UI_TARGET}/{UI_TARGET}/{SEARCH_SMOKE_METHOD}",),
+                reason="Only allowlisted Search heading styles or its matching layout assertions changed.",
+            )
         if all(map(sync_path, substantive)) and any(not path.startswith(UNIT_TARGET + "/") for path in substantive):
             return focused_sync("The change is confined to Trakt or library sync.")
         # Exercise real focused unit selectors as well as UI selectors on the
         # workflow change that connects them. Later selector-only edits still smoke-test.
         if ROUTING_EXECUTION_FILES <= substantive <= SELECTOR_FILES:
             return focused_sync("Verification routing and its runner changed; exercise focused selectors and the smoke pair.", SETTINGS_SMOKE)
+
+    if SEARCH_VIEW in substantive:
+        return Selection((UNIT_TARGET,), (UI_TARGET,), "The Search diff is not a standalone allowlisted visual change.")
 
     unit = ()
     ui = set()
@@ -318,8 +381,16 @@ def main():
     deleted = subprocess.check_output(
         ["git", "diff", "--name-only", "--diff-filter=D", "--no-renames", "-z", args.base, args.head, "--"]
     )
+    search_visual_files = {
+        path for path, normalize in (
+            (SEARCH_VIEW, normalize_search_heading),
+            (UI_SOURCE.as_posix(), normalize_search_smoke),
+        )
+        if path in paths and exact_visual_diff(args.base, args.head, path, normalize)
+    }
     selection = select(paths, args.full_ui, cosmetic_icons, removed_or_renamed=bool(deleted),
-                       quick_watch_only=UI_SOURCE.as_posix() in paths and quick_watch_fixture_only(args.base, args.head))
+                       quick_watch_only=UI_SOURCE.as_posix() in paths and quick_watch_fixture_only(args.base, args.head),
+                       search_visual_files=search_visual_files)
     with args.outputs.open("a") as outputs:
         outputs.write(f"simulator={str(selection.simulator).lower()}\n")
         outputs.write(f"unit-tests={str(bool(selection.unit)).lower()}\n")
