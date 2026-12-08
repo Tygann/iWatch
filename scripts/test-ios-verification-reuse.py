@@ -1,6 +1,9 @@
-"""Fixture-only regressions for the shadow observer (no network or app code)."""
+"""Fixture-only regressions for simulator reuse (no network or app code)."""
 
 import importlib.util
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -14,7 +17,7 @@ UNIT = "iWatchTests/iWatchSuite"
 UI = "iWatchUITests/iWatchUITests/testQuickWatchStandard"
 
 
-class ShadowTests(unittest.TestCase):
+class EvidenceTests(unittest.TestCase):
     def setUp(self):
         self.branch = {"protected": True, "protection": {"enabled": True, "required_status_checks": {
             "enforcement_level": "everyone",
@@ -62,11 +65,11 @@ class ShadowTests(unittest.TestCase):
             return observer.evaluate(self.api, REPO, BASE, LANDED, tree, unit, ui, ref_protected)
 
     def test_exact_tree_required(self):
-        self.assertEqual(self.evaluate(), "candidate-match-shadow-only")
-        self.assertNotEqual(self.evaluate(tree="f" * 40), "candidate-match-shadow-only")
+        self.assertEqual(self.evaluate(), observer.VERIFIED)
+        self.assertNotEqual(self.evaluate(tree="f" * 40), observer.VERIFIED)
 
     def test_wrong_selectors_refused(self):
-        self.assertNotEqual(self.evaluate(ui="iWatchUITests"), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(ui="iWatchUITests"), observer.VERIFIED)
 
     def test_unprotected_or_wrong_required_app_refused(self):
         self.assertEqual(self.evaluate(ref_protected=False), "branch-not-protected")
@@ -81,32 +84,32 @@ class ShadowTests(unittest.TestCase):
         for field, wrong in (("workflow_id", 1), ("head_repository", {"full_name": "fork/iWatch"}), ("run_attempt", 2)):
             good = self.run[field]
             self.run[field] = wrong
-            self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+            self.assertNotEqual(self.evaluate(), observer.VERIFIED)
             self.run[field] = good
 
     def test_skipped_verify_step_or_missing_evidence_refused(self):
         self.jobs[0]["steps"][-1]["conclusion"] = "skipped"
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
         self.jobs[0]["steps"][-1]["conclusion"] = "success"
         self.jobs[-1]["steps"] = []
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
 
     def test_step_after_merge_is_not_prior_proof(self):
         self.jobs[0]["completed_at"] = "2026-12-01T11:00:00Z"
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
 
     def test_stale_or_ambiguous_proof_refused(self):
         self.jobs[0]["completed_at"] = "2026-11-25T09:00:00Z"
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
         self.jobs[0]["completed_at"] = "2026-12-01T09:00:00Z"
         self.jobs[-1]["steps"].append({"name": self.proof_step, "conclusion": "success"})
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
 
     def test_wrong_pr_base_or_forged_marker_refused(self):
         self.jobs[-1]["steps"][0]["name"] = observer.marker(27, HEAD, "f" * 40, TREE, observer.scopes_hash(UNIT, UI))
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
         self.jobs[-1]["steps"][0]["name"] = self.proof_step + " suffix"
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
 
     def test_multiple_valid_run_ids_are_ambiguous(self):
         self.runs.append(self.run | {"id": 11})
@@ -114,14 +117,14 @@ class ShadowTests(unittest.TestCase):
 
     def test_rerun_started_after_search_is_refused(self):
         self.latest["run_attempt"] = 2
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
 
     def test_duplicate_verify_marker_or_stale_proof_is_refused(self):
         self.jobs[0]["steps"].append(self.jobs[0]["steps"][0].copy())
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
         self.jobs[0]["steps"].pop()
         self.jobs[-1]["completed_at"] = "2026-12-01T13:00:00Z"
-        self.assertNotEqual(self.evaluate(), "candidate-match-shadow-only")
+        self.assertNotEqual(self.evaluate(), observer.VERIFIED)
 
     def test_record_binds_actual_checkout_and_both_parents(self):
         with patch.object(observer, "git", side_effect=[SYNTHETIC, f"{BASE} {HEAD}", TREE]):
@@ -129,6 +132,52 @@ class ShadowTests(unittest.TestCase):
         with patch.object(observer, "git", side_effect=[HEAD]):
             with self.assertRaises(ValueError):
                 observer.proof("27", BASE, HEAD, SYNTHETIC, UNIT, UI)
+
+
+class WorkflowGateTests(unittest.TestCase):
+    def test_only_a_protected_main_push_can_use_proof(self):
+        good = dict(PREFLIGHT_RESULT="success", SIMULATOR_REQUIRED="true",
+                    SIMULATOR_RESULT="skipped", EVENT_NAME="push", REF_NAME="refs/heads/main",
+                    REF_PROTECTED="true", RUN_ATTEMPT="1", REUSE_RESULT="success", REUSE_PROVEN="true")
+        gate = Path(__file__).with_name("require-ios-verification.sh")
+        cases = [
+            ({}, True),
+            ({"SIMULATOR_RESULT": "success", "REUSE_RESULT": "failure", "REUSE_PROVEN": ""}, True),
+            ({"SIMULATOR_REQUIRED": "false", "REUSE_PROVEN": ""}, True),
+            ({"SIMULATOR_RESULT": "failure"}, False),
+            ({"SIMULATOR_RESULT": "cancelled"}, False),
+            ({"EVENT_NAME": "pull_request"}, False),
+            ({"EVENT_NAME": "workflow_dispatch"}, False),
+            ({"EVENT_NAME": "schedule"}, False),
+            ({"REF_NAME": "refs/heads/another"}, False),
+            ({"REF_PROTECTED": "false"}, False),
+            ({"RUN_ATTEMPT": "2"}, False),
+            ({"PREFLIGHT_RESULT": "failure"}, False),
+            ({"REUSE_RESULT": "skipped"}, False),
+            ({"REUSE_RESULT": "failure"}, False),
+            ({"REUSE_PROVEN": ""}, False),
+            ({"REUSE_PROVEN": "True"}, False),
+        ]
+        for overrides, expected in cases:
+            with self.subTest(overrides=overrides):
+                result = subprocess.run(["bash", str(gate)], env=os.environ | good | overrides,
+                                        capture_output=True, check=False)
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+
+    def test_api_failure_cannot_emit_a_positive_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            summary = Path(tmp) / "summary"
+            env = dict(GITHUB_REPOSITORY=REPO, GH_TOKEN="fixture", PUSH_BASE_SHA=BASE,
+                       GITHUB_SHA=LANDED, REF_PROTECTED="true", GITHUB_OUTPUT=str(output),
+                       GITHUB_STEP_SUMMARY=str(summary))
+            with patch.dict(os.environ, env, clear=True), patch.object(observer, "git", return_value=TREE):
+                with patch.object(observer, "api_client", side_effect=OSError):
+                    observer.main()
+                self.assertFalse(output.exists())
+                with patch.object(observer, "evaluate", return_value=observer.VERIFIED):
+                    observer.main()
+                self.assertEqual(output.read_text(), "reuse=true\n")
 
 
 if __name__ == "__main__":
