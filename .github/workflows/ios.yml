@@ -50,7 +50,7 @@ jobs:
         run: node --test api/src/index.test.mjs
       - name: Test simulator routing
         run: python3 scripts/test-ios-test-selection.py
-      - name: Test simulator reuse observation
+      - name: Test simulator reuse and fresh-check fallback
         run: python3 -B scripts/test-ios-verification-reuse.py
       - name: Test result guard
         run: python3 -B scripts/test-verify-xcresult-tests.py
@@ -90,8 +90,13 @@ jobs:
           printf '### Linux preflight\n\n**%s** · %d min %02d s\n\n' "${{ job.status }}" "$((elapsed / 60))" "$((elapsed % 60))" >> "$GITHUB_STEP_SUMMARY"
 
   verify:
-    needs: preflight
-    if: needs.preflight.outputs.simulator == 'true'
+    needs: [preflight, post-merge-reuse]
+    if: >-
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.preflight.outputs.simulator == 'true' &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
+        github.run_attempt == 1 && needs.post-merge-reuse.result == 'success' && needs.post-merge-reuse.outputs.reuse == 'true')
     runs-on: xcode-27
     timeout-minutes: 65
     env:
@@ -172,23 +177,28 @@ jobs:
 
   required-verification:
     name: iWatch required verification
-    needs: [preflight, verify]
+    needs: [preflight, post-merge-reuse, verify]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Confirm preflight and the routed simulator checks
         env:
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           SIMULATOR_REQUIRED: ${{ needs.preflight.outputs.simulator }}
           SIMULATOR_RESULT: ${{ needs.verify.result }}
-        run: |
-          test "$PREFLIGHT_RESULT" = success
-          case "$SIMULATOR_REQUIRED:$SIMULATOR_RESULT" in
-            true:success|false:skipped) ;;
-            *) echo "Expected verification did not complete successfully." >&2; exit 1 ;;
-          esac
+          REUSE_RESULT: ${{ needs.post-merge-reuse.result }}
+          REUSE_PROVEN: ${{ needs.post-merge-reuse.outputs.reuse }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash scripts/require-ios-verification.sh
 
 
   pr-simulator-evidence:
@@ -219,12 +229,17 @@ jobs:
       - name: ${{ steps.proof.outputs.marker }}
         run: ':'
 
-  post-merge-reuse-shadow:
-    name: iWatch simulator reuse shadow
+  post-merge-reuse:
+    name: iWatch post-merge simulator reuse
     needs: preflight
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.preflight.outputs.simulator == 'true'
-    # An independent observer cannot skip or fail required verification.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1 &&
+      needs.preflight.outputs.simulator == 'true'
+    # Unavailable evidence never blocks the normal simulator job.
     continue-on-error: true
+    outputs:
+      reuse: ${{ steps.decision.outputs.reuse }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -236,7 +251,8 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Compare trusted PR evidence (shadow only)
+      - name: Compare trusted PR evidence
+        id: decision
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_BASE_SHA: ${{ github.event.before }}

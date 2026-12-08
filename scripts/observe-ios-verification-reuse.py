@@ -1,4 +1,4 @@
-"""Read-only shadow decision; no output here can skip simulator verification."""
+"""Verify same-tree, same-scope PR evidence for a protected main squash."""
 
 from datetime import datetime, timedelta
 import hashlib
@@ -12,12 +12,14 @@ WORKFLOW = ".github/workflows/ios.yml"
 REQUIRED = "iWatch required verification"
 PROOF_JOB = "iWatch PR simulator evidence"
 ACTIONS_APP_ID = 15368
+VERIFIED = "candidate-match"
 NO_CHANGE = (
     WORKFLOW,
     "scripts/select-ios-tests.py",
     "scripts/observe-ios-verification-reuse.py",
     "scripts/verify-xcresult-tests.py",
     "scripts/time-ios-stage.sh",
+    "scripts/require-ios-verification.sh",
 )
 HEX = re.compile(r"[a-f0-9]{40}")
 
@@ -142,7 +144,7 @@ def evaluate(api, repo, before, landed, requested_tree, unit, ui, ref_protected)
         if len(proof_steps) == 1 and proof_steps[0].get("name") == expected and proof_steps[0].get("conclusion") == "success":
             matches.add(run["id"])
     if len(matches) == 1:
-        return "candidate-match-shadow-only"
+        return VERIFIED
     if len(matches) > 1:
         return "ambiguous-matching-runs"
     return "same-tree-and-scope-evidence-not-found"
@@ -188,11 +190,16 @@ def main():
                 unit, ui, env.get("REF_PROTECTED") == "true",
             )
     except Exception:
-        # A failed/missing/malformed API response is ordinary in shadow mode.
+        # Missing, malformed, or unavailable evidence requires fresh tests.
         pass
+    reuse = result == VERIFIED
     with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-        summary.write(f"## Simulator reuse shadow\n\n{result}. Simulator verification remains enabled.\n")
+        outcome = "Reusing verified PR simulator results." if reuse else "Running fresh simulator verification."
+        summary.write(f"## Post-merge simulator verification\n\n{result}. {outcome}\n")
     print(result)
+    if reuse:
+        with open(env["GITHUB_OUTPUT"], "a") as output:
+            output.write("reuse=true\n")
 
 
 if __name__ == "__main__":
