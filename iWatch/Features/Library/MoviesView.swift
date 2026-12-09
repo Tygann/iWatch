@@ -361,7 +361,7 @@ private struct MoviesViewBody: View {
                 )
                 .frame(maxWidth: .infinity, minHeight: 220)
             } else {
-                MoviePosterGrid { posterWidth in
+                MediaPosterGrid { posterWidth in
                     ForEach(sortedWatchlistItems) { item in
                         movieTile(item, showTitle: true, posterWidth: posterWidth)
                     }
@@ -492,7 +492,7 @@ private struct MovieCollectionView: View {
 
     var body: some View {
         ScrollView {
-            MoviePosterGrid { posterWidth in
+            MediaPosterGrid { posterWidth in
                 ForEach(items) { item in
                     MediaTile(
                         ref: item.mediaID,
@@ -529,71 +529,6 @@ private struct MovieCollectionView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - Movie Poster Grid
-
-private struct MoviePosterGrid<Content: View>: View {
-    private static var standardWidth: CGFloat { 110 }
-    private static var spacing: CGFloat { 12 }
-
-    @ViewBuilder let content: (CGFloat) -> Content
-
-    var body: some View {
-        Group {
-            if #available(iOS 27.1, *) {
-                SideToolbarMoviePosterGrid(
-                    standardWidth: Self.standardWidth,
-                    spacing: Self.spacing,
-                    content: content
-                )
-            } else {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: Self.standardWidth), spacing: Self.spacing)],
-                    spacing: Self.spacing
-                ) {
-                    content(Self.standardWidth)
-                }
-            }
-        }
-        .padding(.horizontal, Self.spacing)
-    }
-}
-
-@available(iOS 27.1, *)
-private struct SideToolbarMoviePosterGrid<Content: View>: View {
-    @Environment(\.toolbarVerticalEdge) private var toolbarEdge
-    @Environment(\.dynamicTypeSize) private var textSize
-    @State private var availableWidth: CGFloat = 0
-
-    let standardWidth: CGFloat
-    let spacing: CGFloat
-    let content: (CGFloat) -> Content
-
-    private var compactWidth: CGFloat? {
-        guard toolbarEdge != nil, !textSize.isAccessibilitySize else { return nil }
-        // Use the grid's proposed width, already inset from the system side toolbar.
-        let threeUpWidth = floor((availableWidth - 2 * spacing) / 3)
-        guard (88..<standardWidth).contains(threeUpWidth) else { return nil }
-        return threeUpWidth
-    }
-
-    var body: some View {
-        let width = compactWidth
-        let columns = width.map { width in
-            Array(repeating: GridItem(.fixed(width), spacing: spacing), count: 3)
-        } ?? [GridItem(.adaptive(minimum: standardWidth), spacing: spacing)]
-
-        LazyVGrid(columns: columns, spacing: spacing) {
-            content(width ?? standardWidth)
-        }
-        .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            floor(proxy.size.width)
-        } action: { width in
-            availableWidth = width
-        }
     }
 }
 

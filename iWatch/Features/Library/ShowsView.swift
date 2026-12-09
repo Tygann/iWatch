@@ -515,8 +515,6 @@ private struct ShowCollectionView: View {
     let items: KeyPath<ShowLibrarySnapshot, [LibraryShowItem]>
     let secondaryText: (LibraryShowItem) -> String?
 
-    private let cols = [GridItem(.adaptive(minimum: 110), spacing: 12)]
-
     init(
         title: String,
         model: ShowsScreenModel,
@@ -531,7 +529,7 @@ private struct ShowCollectionView: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: cols, spacing: 12) {
+            MediaPosterGrid { posterWidth in
                 ForEach(model.snapshot[keyPath: items]) { item in
 //                    VStack(spacing: 6) {
                         MediaTile(
@@ -539,7 +537,8 @@ private struct ShowCollectionView: View {
                             title: item.title,
                             posterPath: item.posterPath,
                             showTitle: true,
-                            showsWatchlistAction: false
+                            showsWatchlistAction: false,
+                            posterWidth: posterWidth
                         )
 
 //                        if let text = secondaryText(item) {
@@ -561,10 +560,9 @@ private struct ShowCollectionView: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .frame(width: 110)
+                    .frame(width: posterWidth)
                 }
             }
-            .padding(.horizontal, 12)
             .padding(.top, 12)
         }
         .task(id: session.libraryRevision) {

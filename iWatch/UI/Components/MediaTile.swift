@@ -113,7 +113,8 @@ extension MediaTile where Destination == MediaDetailView, ExtraMenu == EmptyView
         title: String,
         posterPath: String?,
         showTitle: Bool = false,
-        showsWatchlistAction: Bool = true
+        showsWatchlistAction: Bool = true,
+        posterWidth: CGFloat = 110
     ) {
         self.init(
             ref: ref,
@@ -121,6 +122,7 @@ extension MediaTile where Destination == MediaDetailView, ExtraMenu == EmptyView
             posterPath: posterPath,
             showTitle: showTitle,
             showsWatchlistAction: showsWatchlistAction,
+            posterWidth: posterWidth,
             extraMenu: { EmptyView() }
         )
     }
