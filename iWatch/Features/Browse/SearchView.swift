@@ -319,16 +319,16 @@ private struct SearchViewBody: View {
                             description: Text("Try another filter or search.")
                         )
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
+                        MediaPosterGrid { posterWidth in
                             ForEach(model.filteredResults) { item in
                                 DiscoveryPosterTile(
                                     item: item,
                                     showTitle: true,
-                                    showKindBadge: model.selectedFilter == .all
+                                    showKindBadge: model.selectedFilter == .all,
+                                    posterWidth: posterWidth
                                 )
                             }
                         }
-                        .padding(.horizontal, 12)
                     }
                 }
                 .padding(.top, 4)
@@ -357,7 +357,6 @@ private struct ScopedDiscoveryGrid: View {
     let items: [SearchItem]
 
     @State private var scope: SearchMediaScope = .all
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
 
     var body: some View {
         ScrollView {
@@ -368,16 +367,16 @@ private struct ScopedDiscoveryGrid: View {
                     }
                 }
 
-                LazyVGrid(columns: columns, spacing: 12) {
+                MediaPosterGrid { posterWidth in
                     ForEach(scope.filter(items)) { item in
                         DiscoveryPosterTile(
                             item: item,
                             showTitle: true,
-                            showKindBadge: scope == .all
+                            showKindBadge: scope == .all,
+                            posterWidth: posterWidth
                         )
                     }
                 }
-                .padding(.horizontal, 12)
             }
             .padding(.top, 4)
         }
@@ -390,22 +389,21 @@ struct SearchCollectionView: View {
     let title: String
     let items: [SearchItem]
 
-    private let cols = [GridItem(.adaptive(minimum: 110), spacing: 12)]
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: cols, spacing: 12) {
+            MediaPosterGrid { posterWidth in
                 ForEach(items) { item in
                     MediaTile(
                         ref: item.mediaID,
                         title: item.title,
                         posterPath: item.posterPath,
-                        showTitle: true
+                        showTitle: true,
+                        posterWidth: posterWidth
                     )
-                    .frame(width: 110)
+                    .frame(width: posterWidth)
                 }
             }
-            .padding(.horizontal, 12)
             .padding(.top, 12)
         }
         .navigationTitle(title)

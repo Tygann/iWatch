@@ -181,8 +181,6 @@ private struct WatchlistBody: View {
     @Bindable var model: WatchlistScreenModel
     @Environment(AppSession.self) private var session
 
-    private let cols = [GridItem(.adaptive(minimum: 110), spacing: 12)]
-
     var body: some View {
         ScrollView {
             if model.isLoading {
@@ -208,7 +206,7 @@ private struct WatchlistBody: View {
                 .frame(maxWidth: .infinity, minHeight: 300)
                 .padding(.top, 40)
             } else {
-                LazyVGrid(columns: cols, spacing: 12) {
+                MediaPosterGrid { posterWidth in
                     if model.kind == .movie {
                         ForEach(model.movieItems) { item in
                             MediaTile(
@@ -216,6 +214,7 @@ private struct WatchlistBody: View {
                                 title: item.title,
                                 posterPath: item.posterPath,
                                 showTitle: true,
+                                posterWidth: posterWidth,
                                 extraMenu: {
                                     Button {
                                         Haptics.notification(.success)
@@ -225,11 +224,11 @@ private struct WatchlistBody: View {
                                     }
                                 }
                             )
-                            .frame(width: 110)
+                            .frame(width: posterWidth)
                         }
                     } else {
                         ForEach(model.showItems) { item in
-                            continueWatchingTile(item)
+                            continueWatchingTile(item, posterWidth: posterWidth)
                             .accessibilityLabel(
                                 item.progress.nextEpisode.map { "\(item.title), Season \($0.season) Episode \($0.episode), Continue Watching" }
                                     ?? item.title
@@ -249,20 +248,19 @@ private struct WatchlistBody: View {
                                         .offset(x: 8, y: -8)
                                 }
                             }
-                            .frame(width: 110)
+                            .frame(width: posterWidth)
                             .overlay(alignment: .topTrailing) {
                                 if let next = item.progress.nextEpisode {
                                     QuickEpisodeWatchButton(showTitle: item.title, season: next.season,
                                         episode: next.episode, isWorking: model.markingShowIDs.contains(item.id)) { onSaved in
                                             await model.markNextEpisodeWatched(for: item, showsFeedback: true, onSaved: onSaved)
                                         }
-                                        .padding(.top, 110 / PosterImage.aspectRatio - 44)
+                                        .padding(.top, posterWidth / PosterImage.aspectRatio - 44)
                                 }
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 12)
                 .padding(.top, 12)
             }
         }
@@ -276,7 +274,7 @@ private struct WatchlistBody: View {
     // MARK: Show Actions
 
     @ViewBuilder
-    private func continueWatchingTile(_ item: LibraryShowItem) -> some View {
+    private func continueWatchingTile(_ item: LibraryShowItem, posterWidth: CGFloat) -> some View {
         if let next = item.progress.nextEpisode {
             let episodeRef = EpisodeRef(
                 showId: item.mediaID.tmdbID,
@@ -293,6 +291,7 @@ private struct WatchlistBody: View {
                 posterPath: item.posterPath,
                 showTitle: true,
                 showsWatchlistAction: false,
+                posterWidth: posterWidth,
                 transitionID: .episode(episodeRef),
                 destination: { EpisodeView(ref: episodeRef) },
                 extraMenu: { continueWatchingMenu(for: item) }
@@ -304,6 +303,7 @@ private struct WatchlistBody: View {
                 posterPath: item.posterPath,
                 showTitle: true,
                 showsWatchlistAction: false,
+                posterWidth: posterWidth,
                 extraMenu: { continueWatchingMenu(for: item) }
             )
         }

@@ -260,7 +260,6 @@ struct ProviderResultsView: View {
 private struct ProviderResultsBody: View {
     @Bindable var model: ProviderResultsModel
     let regionCode: String
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
 
     var body: some View {
         Group {
@@ -272,12 +271,13 @@ private struct ProviderResultsBody: View {
                 ContentUnavailableView("No Titles", systemImage: "play.tv", description: Text("No \(model.offerType.title.lowercased()) titles were found for this service in \(regionCode)."))
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 16) {
+                    MediaPosterGrid(horizontalPadding: 0, rowSpacing: 16) { posterWidth in
                         ForEach(model.items, id: \.mediaID) { item in
                             DiscoveryPosterTile(
                                 item: item,
                                 showTitle: true,
-                                showKindBadge: model.mediaScope == .all
+                                showKindBadge: model.mediaScope == .all,
+                                posterWidth: posterWidth
                             )
                         }
                     }
