@@ -302,8 +302,6 @@ private struct PersonFilmographyView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var filter: Filter = .all
 
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
-
     private var filteredCredits: [PersonDetails.Credit] {
         person.credits.filter { credit in
             switch filter {
@@ -347,14 +345,15 @@ private struct PersonFilmographyView: View {
                                 }
                             }
                         } else {
-                            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                            MediaPosterGrid(horizontalPadding: 0, alignment: .leading) { posterWidth in
                                 ForEach(group.credits) { credit in
                                     DiscoveryPosterTile(
                                         item: credit.media,
                                         showTitle: true,
                                         showKindBadge: filter == .all,
                                         subtitle: credit.role ?? credit.departments.first,
-                                        showYearBadge: false
+                                        showYearBadge: false,
+                                        posterWidth: posterWidth
                                     )
                                 }
                             }

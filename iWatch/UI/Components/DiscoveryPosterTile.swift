@@ -6,6 +6,7 @@ struct DiscoveryPosterTile: View {
     let showKindBadge: Bool
     var subtitle: String? = nil
     var showYearBadge = true
+    var posterWidth: CGFloat = 110
 
     var body: some View {
         VStack(spacing: 6) {
@@ -13,7 +14,8 @@ struct DiscoveryPosterTile: View {
                 ref: item.mediaID,
                 title: item.title,
                 posterPath: item.posterPath,
-                showTitle: showTitle
+                showTitle: showTitle,
+                posterWidth: posterWidth
             )
 
             if let subtitle, !subtitle.isEmpty {
@@ -51,7 +53,7 @@ struct DiscoveryPosterTile: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(width: 110)
+        .frame(width: posterWidth)
     }
 
     private var accessibilityLabel: String {
