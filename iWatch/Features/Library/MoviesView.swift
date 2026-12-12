@@ -279,61 +279,89 @@ private struct MoviesViewBody: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if model.isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if model.items.isEmpty, let errorText = model.errorText {
-                    RetryUnavailableView(title: "Unable to Load Movies", message: errorText) {
-                        Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
-                    }
-                } else if model.items.isEmpty {
-                    ContentUnavailableView(
-                        "No movies yet",
-                        systemImage: "film",
-                        description: Text("Add movies to your Watchlist from Search.")
-                    )
+            if #available(iOS 27.1, *) {
+                MoviesToolbarEdgeReader { edge in
+                    moviesContent(usesSideToolbar: edge != nil)
+                }
+            } else {
+                moviesContent(usesSideToolbar: false)
+            }
+        }
+    }
+
+    private func moviesContent(usesSideToolbar: Bool) -> some View {
+        Group {
+            if model.isLoading {
+                ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        if let errorText = model.errorText {
-                            RecoveryNotice(message: errorText) {
-                                Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
-                            }
+            } else if model.items.isEmpty, let errorText = model.errorText {
+                RetryUnavailableView(title: "Unable to Load Movies", message: errorText) {
+                    Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
+                }
+            } else if model.items.isEmpty {
+                ContentUnavailableView(
+                    "No movies yet",
+                    systemImage: "film",
+                    description: Text("Add movies to your Watchlist from Search.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    if let errorText = model.errorText {
+                        RecoveryNotice(message: errorText) {
+                            Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
                         }
-                        toWatchSection
-                        watchedSection
                     }
+                    toWatchSection
+                    watchedSection
                 }
             }
-            .navigationTitle("Movies")
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
+        }
+        .navigationTitle("Movies")
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .toolbar {
+            if #available(iOS 27.1, *), usesSideToolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    sortMenu
+                }
+                .axisBehavior(.verticalPreferred)
+
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+
+                ToolbarItem(placement: .topBarPinnedTrailing) {
+                    settingsButton
+                }
+                .axisBehavior(.verticalPreferred)
+            } else {
                 ToolbarItem(placement: .topBarTrailing) {
                     sortMenu
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { router.isShowingSettings = true } label: {
-                        Image(systemName: "person.crop.circle.fill")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.primary, .clear)
-                            .scaleEffect(1.5)
-                    }
-                    .accessibilityLabel("Settings")
+                    settingsButton
                 }
-            }
-            .task(id: session.libraryRevision) {
-                await model.load(revision: session.libraryRevision)
-                await model.enrichMissingMetadata()
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
-                   ProcessInfo.processInfo.arguments.contains("UITEST_RETAINED_LIBRARY_ERROR") {
-                    model.errorText = UserFacingError.message(for: URLError(.notConnectedToInternet))
-                }
-                #endif
             }
         }
+        .task(id: session.libraryRevision) {
+            await model.load(revision: session.libraryRevision)
+            await model.enrichMissingMetadata()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+               ProcessInfo.processInfo.arguments.contains("UITEST_RETAINED_LIBRARY_ERROR") {
+                model.errorText = UserFacingError.message(for: URLError(.notConnectedToInternet))
+            }
+            #endif
+        }
+    }
+
+    private var settingsButton: some View {
+        Button { router.isShowingSettings = true } label: {
+            Image(systemName: "person.crop.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.primary, .clear)
+                .scaleEffect(1.5)
+        }
+        .accessibilityLabel("Settings")
     }
 
     @ViewBuilder
@@ -437,6 +465,14 @@ private struct MoviesViewBody: View {
         }
         .frame(width: posterWidth)
     }
+}
+
+@available(iOS 27.1, *)
+private struct MoviesToolbarEdgeReader<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    @ViewBuilder let content: (HorizontalEdge?) -> Content
+
+    var body: some View { content(edge) }
 }
 
 private struct NativeMovieSortMenu: UIViewRepresentable {
