@@ -189,10 +189,7 @@ private struct SearchViewBody: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { router.isShowingSettings = true } label: {
-                    Image(systemName: "person.crop.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.primary, .clear)
-                        .scaleEffect(1.5)
+                    AccountSettingsToolbarLabel()
                 }
                 .accessibilityLabel("Settings")
             }

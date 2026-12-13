@@ -33,3 +33,25 @@ struct AccountAvatar: View {
             .foregroundStyle(.secondary)
     }
 }
+
+/// The Settings toolbar keeps its original symbol until the account has a usable photo.
+struct AccountSettingsToolbarLabel: View {
+    @Environment(AppContainer.self) private var container
+
+    var body: some View {
+        if let photo = container.account.photo, let image = UIImage(data: photo) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 26, height: 26)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.primary, .clear)
+                .scaleEffect(1.5)
+                .accessibilityHidden(true)
+        }
+    }
+}
