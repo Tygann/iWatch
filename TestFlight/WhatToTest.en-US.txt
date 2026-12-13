@@ -1,3 +1,4 @@
+• Titles without a banner now start below the toolbar with a compact header. Check a movie or show with and without a banner.
 • Your profile photo now appears on the Settings button in Movies, Shows, and Search. Add or remove it in Settings → Account to check that it updates.
 • On iPhone Duo, check that Movies fits three posters across beside the side controls and that the third poster opens normally.
 • On iPhone Duo, swipe the metadata strip and check that both horizontal dividers move with it and the vertical dividers are centered. Check that the last item scrolls clear of the side controls.
