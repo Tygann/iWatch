@@ -1,3 +1,4 @@
+• Your profile photo now fills the Settings button in Movies, Shows, and Search.
 • The details strip omits missing ratings and runtimes, and spaces out the remaining stats.
 • The Account row in Settings now uses the native row spacing.
 • On iPhone Duo, check that Movies fits three posters across beside the side controls and that the third poster opens normally.

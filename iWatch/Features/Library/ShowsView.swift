@@ -224,7 +224,6 @@ struct ShowsView: View {
 private struct ShowsViewBody: View {
     @Bindable var model: ShowsScreenModel
     @Environment(AppSession.self) private var session
-    @Environment(AppRouter.self) private var router
 
     var body: some View {
         NavigationStack {
@@ -262,10 +261,7 @@ private struct ShowsViewBody: View {
             .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { router.isShowingSettings = true } label: {
-                        AccountSettingsToolbarLabel()
-                    }
-                    .accessibilityLabel("Settings")
+                    AccountSettingsToolbarButton()
                 }
             }
             .task(id: session.libraryRevision) {
