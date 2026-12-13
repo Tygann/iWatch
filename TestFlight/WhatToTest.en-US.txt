@@ -1,3 +1,4 @@
+• The Account row in Settings now uses the native row spacing.
 • On iPhone Duo, check that Sort sits below Settings on the Movies side toolbar and that the sort options still work.
 • On iPhone Duo, check that Movies fits three posters across beside the side controls and that the third poster opens normally.
 • On iPhone Duo, swipe the metadata strip and check that both horizontal dividers move with it and the vertical dividers are centered. Check that the last item scrolls clear of the side controls.
