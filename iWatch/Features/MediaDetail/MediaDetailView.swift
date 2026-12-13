@@ -814,6 +814,7 @@ private struct MediaDetailBody: View {
         return metrics
     }
 
+    @ViewBuilder
     private func metadataSection(_ details: MediaDetails, rail: DetailRailLayout) -> some View {
         let metrics = detailMetrics(for: details)
         // Keep the same scroll view and rules. A few items can share the usable
@@ -824,27 +825,22 @@ private struct MediaDetailBody: View {
             ? max(0, availableWidth) / CGFloat(max(1, metrics.count))
             : 0
 
-        return DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
-            HStack(alignment: .center, spacing: 0) {
-                if metrics.isEmpty {
-                    Text("Metadata not yet available")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: columnWidth)
-                } else {
+        if !metrics.isEmpty {
+            DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
+                HStack(alignment: .center, spacing: 0) {
                     ForEach(metrics.indices, id: \.self) { index in
                         if index > 0 { metricDivider }
                         detailMetric(metrics[index])
                             .frame(minWidth: columnWidth)
                     }
                 }
+                .padding(.vertical, 12)
+                // The rules belong to the moving content, not the scroll viewport.
+                .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
+                .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
             }
-            .padding(.vertical, 12)
-            // The rules belong to the moving content, not the scroll viewport.
-            .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
-            .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataWidth = $0 }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataWidth = $0 }
     }
 
     @ViewBuilder
