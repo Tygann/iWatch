@@ -462,6 +462,7 @@ struct MediaDetailView: View {
 private struct MediaDetailBody: View {
     private enum Layout {
         static let horizontalInset: CGFloat = 14
+        static let compactHeaderTopInset: CGFloat = 16
     }
 
     @Bindable var model: MediaDetailScreenModel
@@ -473,6 +474,7 @@ private struct MediaDetailBody: View {
 
     @State private var showsNavigationTitle = false
     @State private var overviewFullLines = 0
+    @State private var metadataWidth: CGFloat = 0
     @State private var observedLibraryRevision: Int?
     @State private var seasonRetry = 0
 
@@ -490,10 +492,13 @@ private struct MediaDetailBody: View {
                 }
 
             case .loaded(let details):
+                let backdropPath = details.backdropPath.flatMap { $0.isEmpty ? nil : $0 }
+                let hasBackdrop = backdropPath != nil
+
                 DetailToolbarLayout { rail in
                     ScrollView {
                         VStack(spacing: 16) {
-                            bannerSection(details, railEdge: rail.edge)
+                            bannerSection(backdropPath: backdropPath, railEdge: rail.edge)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -508,11 +513,12 @@ private struct MediaDetailBody: View {
                             }
                             .padding(.horizontal, Layout.horizontalInset)
                         }
+                        .padding(.top, hasBackdrop ? 0 : Layout.compactHeaderTopInset)
                     }
                     .navigationTitle(showsNavigationTitle ? details.title : "")
                     .navigationBarTitleDisplayMode(.inline)
-                    .ignoresSafeArea(edges: .top)
-                    .scrollClipDisabled(rail.edge != nil && (details.backdropPath != nil || rail.inset > 0))
+                    .ignoresSafeArea(edges: hasBackdrop ? .top : [])
+                    .scrollClipDisabled(rail.edge != nil && (hasBackdrop || rail.inset > 0))
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
@@ -552,10 +558,10 @@ private struct MediaDetailBody: View {
 
     // MARK: - Banner Section
     @ViewBuilder
-    private func bannerSection(_ details: MediaDetails, railEdge: HorizontalEdge?) -> some View {
-        if let backdropPath = details.backdropPath, let railEdge {
+    private func bannerSection(backdropPath: String?, railEdge: HorizontalEdge?) -> some View {
+        if let backdropPath, let railEdge {
             DetailRailBackdrop(path: backdropPath, edge: railEdge)
-        } else if let backdropPath = details.backdropPath {
+        } else if let backdropPath {
             BackdropImage(path: backdropPath)
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
@@ -770,99 +776,110 @@ private struct MediaDetailBody: View {
     }
 
     // MARK: - Metadata Section
-    @ViewBuilder
+    private enum DetailMetric {
+        case audienceRating(value: Double, count: Int?)
+        case text(title: String, value: String, caption: String?)
+    }
+
+    private func detailMetrics(for details: MediaDetails) -> [DetailMetric] {
+        var metrics: [DetailMetric] = []
+
+        if let rating = details.rating, rating.isFinite, rating > 0,
+           details.ratingCount.map({ $0 > 0 }) ?? true {
+            metrics.append(.audienceRating(value: rating, count: details.ratingCount))
+        }
+
+        if let date = details.releaseDate {
+            metrics.append(.text(title: "RELEASE",
+                                 value: date.formatted(.dateTime.year()),
+                                 caption: date.formatted(.dateTime.month(.abbreviated).day())))
+        }
+
+        if let runtime = details.movieRuntimeMinutes, runtime > 0 {
+            metrics.append(.text(title: "RUNTIME", value: "\(runtime)", caption: "Minutes"))
+        }
+
+        if let status = details.showStatusDisplayName, !status.isEmpty {
+            metrics.append(.text(title: "STATUS", value: status, caption: "Series"))
+        }
+
+        if let certification = model.supplementaryDetails?.certification, !certification.isEmpty {
+            metrics.append(.text(title: "RATING", value: certification, caption: "Content"))
+        }
+
+        let genres = details.genres.filter { !$0.isEmpty }
+        if let primary = genres.first {
+            let remaining = genres.count - 2
+            let caption = genres.dropFirst().first.map { secondary in
+                remaining > 0 ? "\(secondary) + \(remaining) more" : secondary
+            }
+            metrics.append(.text(title: "GENRE", value: primary, caption: caption))
+        }
+
+        return metrics
+    }
+
     private func metadataSection(_ details: MediaDetails, rail: DetailRailLayout) -> some View {
-        let hasMetadata = details.rating != nil
-            || details.releaseDate != nil
-            || details.movieRuntimeMinutes != nil
-            || details.showStatusDisplayName != nil
-            || model.supplementaryDetails?.certification != nil
-            || !details.genres.isEmpty
+        let metrics = detailMetrics(for: details)
+        // Keep the same scroll view and rules. A few items can share the usable
+        // width, while long text and larger type can still scroll at natural size.
+        let dividerWidth: CGFloat = 25
+        let availableWidth = metadataWidth - CGFloat(max(0, metrics.count - 1)) * dividerWidth
+        let columnWidth = metrics.count <= 3 && !dynamicTypeSize.isAccessibilitySize
+            ? max(0, availableWidth) / CGFloat(max(1, metrics.count))
+            : 0
 
-        if hasMetadata {
-            DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
-                HStack(alignment: .center, spacing: 0) {
-                    if let rating = details.rating {
-                        VStack(spacing: 4) {
-                            HStack(spacing: 3) {
-                                if let ratingCount = details.ratingCount {
-                                    Text(ratingCount, format: .number.notation(.compactName))
-                                }
-                                Text("RATINGS")
-                            }
-                            .font(.caption.bold())
-
-                            Text(String(format: "%.1f", rating))
-                                .font(.title3.bold())
-                                .fontDesign(.rounded)
-                                .monospacedDigit()
-
-                            Text("TMDb")
-                                .font(.caption)
-                        }
-                        .foregroundStyle(.gray)
-
-                        if details.releaseDate != nil
-                            || details.movieRuntimeMinutes != nil
-                            || details.showStatusDisplayName != nil
-                            || model.supplementaryDetails?.certification != nil
-                            || !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if let releaseDate = details.releaseDate {
-                        metric(title: "RELEASE",
-                               value: releaseDate.formatted(.dateTime.year()),
-                               caption: releaseDate.formatted(.dateTime.month(.abbreviated).day()))
-                        if details.movieRuntimeMinutes != nil
-                            || details.showStatusDisplayName != nil
-                            || model.supplementaryDetails?.certification != nil
-                            || !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if let runtime = details.movieRuntimeMinutes {
-                        metric(title: "RUNTIME", value: "\(runtime)", caption: "Minutes")
-                        if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if let status = details.showStatusDisplayName {
-                        metric(title: "STATUS", value: status, caption: "Series")
-                        if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if let certification = model.supplementaryDetails?.certification {
-                        metric(title: "RATING", value: certification, caption: "Content")
-                        if !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if !details.genres.isEmpty {
-                        let genres = details.genres
-                        let primary = genres.first ?? ""
-                        let secondary = genres.dropFirst().first ?? ""
-                        let remaining = max(0, genres.count - 2)
-                        metric(
-                            title: "GENRE",
-                            value: primary,
-                            caption: secondary.isEmpty
-                                ? "—"
-                                : remaining > 0 ? "\(secondary) + \(remaining) more" : secondary
-                        )
+        return DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
+            HStack(alignment: .center, spacing: 0) {
+                if metrics.isEmpty {
+                    Text("Metadata not yet available")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: columnWidth)
+                } else {
+                    ForEach(metrics.indices, id: \.self) { index in
+                        if index > 0 { metricDivider }
+                        detailMetric(metrics[index])
+                            .frame(minWidth: columnWidth)
                     }
                 }
-                .padding(.vertical, 12)
-                // The rules belong to the moving content, not the scroll viewport.
-                .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
-                .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
             }
+            .padding(.vertical, 12)
+            // The rules belong to the moving content, not the scroll viewport.
+            .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
+            .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataWidth = $0 }
+    }
+
+    @ViewBuilder
+    private func detailMetric(_ entry: DetailMetric) -> some View {
+        switch entry {
+        case let .audienceRating(rating, ratingCount):
+            VStack(spacing: 4) {
+                HStack(spacing: 3) {
+                    if let ratingCount {
+                        Text(ratingCount, format: .number.notation(.compactName))
+                        Text("RATINGS")
+                    } else {
+                        Text("RATING")
+                    }
+                }
+                .font(.caption.bold())
+
+                Text(String(format: "%.1f", rating))
+                    .font(.title3.bold())
+                    .fontDesign(.rounded)
+                    .monospacedDigit()
+
+                Text("TMDb")
+                    .font(.caption)
+            }
+            .foregroundStyle(.gray)
+            .fixedSize(horizontal: true, vertical: false)
+
+        case let .text(title, value, caption):
+            metric(title: title, value: value, caption: caption)
         }
     }
 
@@ -1180,7 +1197,7 @@ private struct MediaDetailBody: View {
             .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 20 : 12)
     }
 
-    private func metric(title: String, value: String, caption: String) -> some View {
+    private func metric(title: String, value: String, caption: String?) -> some View {
         VStack(spacing: 4) {
             Text(title)
                 .font(.caption.bold())
@@ -1189,10 +1206,12 @@ private struct MediaDetailBody: View {
                 .font(.title3.bold())
                 .fontDesign(.rounded)
                 .lineLimit(1)
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if let caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: true, vertical: false)
