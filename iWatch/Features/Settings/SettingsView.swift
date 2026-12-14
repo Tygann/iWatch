@@ -66,7 +66,6 @@ struct SettingsView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, AppSpacing.small)
                 .accessibilityElement(children: .combine)
             }
             .accessibilityIdentifier("settings-account")
