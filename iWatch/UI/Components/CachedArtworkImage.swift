@@ -4,20 +4,24 @@ import UIKit
 struct CachedArtworkImage<Content: View, Placeholder: View>: View {
     let url: URL?
     let targetSize: CGSize
+    let fadesIn: Bool
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @State private var loaded: (key: String, image: UIImage)?
 
     init(
         url: URL?,
         targetSize: CGSize,
+        fadesIn: Bool = false,
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder placeholder: @escaping () -> Placeholder
     ) {
         self.url = url
         self.targetSize = targetSize
+        self.fadesIn = fadesIn
         self.content = content
         self.placeholder = placeholder
     }
@@ -26,8 +30,10 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
         Group {
             if let displayedImage {
                 content(Image(uiImage: displayedImage))
+                    .transition(fadesIn && !reduceMotion ? .opacity : .identity)
             } else {
                 placeholder()
+                    .transition(.identity)
             }
         }
         .task(id: loadID) {
@@ -45,7 +51,11 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
                 displayScale: displayScale
             )
             guard !Task.isCancelled, loadID == requestedID, let image else { return }
-            loaded = (requestedID, image)
+            if fadesIn && !reduceMotion {
+                withAnimation(.easeOut(duration: 0.20)) { loaded = (requestedID, image) }
+            } else {
+                loaded = (requestedID, image)
+            }
         }
     }
 

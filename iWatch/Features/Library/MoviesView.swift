@@ -256,7 +256,10 @@ private struct MoviesViewBody: View {
     @Environment(AppSession.self) private var session
 
     @State private var detailRoute: MoviePosterRoute?
-    @State private var stationaryDetail: MoviePosterRoute?
+    @State private var pushBridge = MoviePushBridge()
+    @Environment(AppContainer.self) private var container
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
@@ -280,41 +283,20 @@ private struct MoviesViewBody: View {
     }
 
     var body: some View {
-        ZStack {
-            NavigationStack {
-                if #available(iOS 27.1, *) {
-                    MoviesToolbarEdgeReader { edge in
-                        moviesContent(usesSideToolbar: edge != nil)
-                    }
-                } else {
-                    moviesContent(usesSideToolbar: false)
+        NavigationStack {
+            if #available(iOS 27.1, *) {
+                MoviesToolbarEdgeReader { edge in
+                    moviesContent(usesSideToolbar: edge != nil)
                 }
-            }
-            .opacity(stationaryDetail == nil ? 1 : 0)
-            .allowsHitTesting(stationaryDetail == nil)
-            .accessibilityHidden(stationaryDetail != nil)
-
-            if let stationaryDetail {
-                NavigationStack {
-                    MediaDetailView(ref: stationaryDetail.ref, posterFlight: stationaryDetail.flight)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button(action: closeStationaryDetail) {
-                                    Label("Movies", systemImage: "chevron.backward")
-                                        .labelStyle(.iconOnly)
-                                }
-                                .accessibilityHint("Returns to the Movies list")
-                            }
-                        }
-                        .accessibilityAction(.escape, closeStationaryDetail)
-                }
-                .transition(.identity)
+            } else {
+                moviesContent(usesSideToolbar: false)
             }
         }
     }
 
-    private func closeStationaryDetail() {
-        stationaryDetail = nil
+    // Warm a bounded set near the top of the grid from local metadata only.
+    private var bannerCandidates: [MediaID] {
+        (sortedWatchlistItems.prefix(6) + sortedWatchedItems.prefix(2)).map(\.mediaID)
     }
 
     private func moviesContent(usesSideToolbar: Bool) -> some View {
@@ -346,7 +328,19 @@ private struct MoviesViewBody: View {
             }
         }
         .navigationDestination(item: $detailRoute) { route in
-            MediaDetailView(ref: route.ref)
+            MediaDetailView(ref: route.ref, posterFlight: route.flight)
+        }
+        .background {
+            MoviePushBridgeReader(bridge: pushBridge)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .task(id: bannerCandidates) {
+            for id in bannerCandidates {
+                guard !Task.isCancelled else { return }
+                guard let path = try? await container.contentRepository.cachedBackdropPath(for: id) else { continue }
+                await BackdropImage.warm(path: path, displayScale: displayScale)
+            }
         }
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
@@ -452,14 +446,16 @@ private struct MoviesViewBody: View {
             showsWatchlistAction: !item.isWatched,
             posterWidth: posterWidth,
             onOpenPoster: { flight in
-                let route = MoviePosterRoute(ref: item.mediaID, flight: flight)
-                if flight != nil {
-                    // The native push can slide even with a disabled SwiftUI transaction.
-                    // Keep the grid mounted underneath a stationary detail scene instead.
-                    stationaryDetail = route
-                } else {
-                    detailRoute = route
+                let animatedPoster = reduceMotion ? nil : flight
+                var useInstantPush = animatedPoster != nil
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+                   ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_INSTANT_PUSH") {
+                    useInstantPush = true
                 }
+                #endif
+                if useInstantPush { pushBridge.arm() }
+                detailRoute = MoviePosterRoute(ref: item.mediaID, flight: animatedPoster)
             },
             extraMenu: {
                 if item.isWatched {

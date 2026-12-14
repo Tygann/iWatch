@@ -4,13 +4,26 @@ import SwiftUI
 struct BackdropImage: View {
     let path: String?
     var height: CGFloat = 220
+    var fadesIn: Bool = false
+
+    private static func decodeSize(height: CGFloat) -> CGSize {
+        CGSize(width: 780.0 / 3.0, height: height)
+    }
+
+    static func warm(path: String, displayScale: CGFloat) async {
+        guard let url = ImageURLBuilder.make(path, size: .backdrop) else { return }
+        _ = await ArtworkLoader.shared.image(
+            for: url, targetSize: decodeSize(height: 220), displayScale: displayScale
+        )
+    }
 
     var body: some View {
         let url = ImageURLBuilder.make(path, size: .backdrop)
 
         CachedArtworkImage(
             url: url,
-            targetSize: CGSize(width: 780.0 / 3.0, height: height)
+            targetSize: Self.decodeSize(height: height),
+            fadesIn: fadesIn
         ) { image in
             image
                 .resizable()
@@ -98,13 +111,14 @@ struct DetailRailCarousel<Content: View>: View {
 struct DetailRailBackdrop: View {
     let path: String
     let edge: HorizontalEdge
+    var fadesIn: Bool = false
 
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: 220)
             .background {
-                BackdropImage(path: path)
+                BackdropImage(path: path, fadesIn: fadesIn)
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: edge == .leading ? .leading : .trailing) {
                         LinearGradient(

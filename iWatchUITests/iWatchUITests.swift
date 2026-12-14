@@ -292,7 +292,7 @@ final class iWatchUITests: XCTestCase {
     @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
-        app.launchArguments.append("UITEST_MODE")
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]
         app.launch()
 
         let moviesTab = app.tabBars.buttons["Movies"]
@@ -317,6 +317,14 @@ final class iWatchUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         app.navigationBars.buttons["Movies"].tap()
         XCTAssertTrue(movieTile.waitForExistence(timeout: 5))
+
+        movieTile.tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        let leadingEdge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
+        let swipeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.48))
+        leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        XCTAssertTrue(movieTile.waitForExistence(timeout: 5))
+        XCTAssertFalse(status.exists)
 
         movieTile.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Mark as Watched"].waitForExistence(timeout: 5))

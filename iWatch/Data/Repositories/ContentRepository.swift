@@ -12,6 +12,10 @@ final class ContentRepository {
         try await library.mediaDetails(for: ref, forceRefresh: forceRefresh)
     }
 
+    func cachedBackdropPath(for ref: MediaID) async throws -> String? {
+        try await library.cachedBackdropPath(for: ref)
+    }
+
     func cachedEpisodes(for showID: MediaID, seasonNumber: Int) async throws -> [EpisodeDetails] {
         try await library.cachedEpisodes(for: showID, seasonNumber: seasonNumber)
     }

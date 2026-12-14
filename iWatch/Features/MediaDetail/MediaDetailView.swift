@@ -596,9 +596,9 @@ private struct MediaDetailBody: View {
     @ViewBuilder
     private func bannerSection(backdropPath: String?, railEdge: HorizontalEdge?) -> some View {
         if let backdropPath, let railEdge {
-            DetailRailBackdrop(path: backdropPath, edge: railEdge)
+            DetailRailBackdrop(path: backdropPath, edge: railEdge, fadesIn: posterFlight != nil)
         } else if let backdropPath {
-            BackdropImage(path: backdropPath)
+            BackdropImage(path: backdropPath, fadesIn: posterFlight != nil)
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
                     EmptyView()
