@@ -18,6 +18,10 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     @ViewBuilder var extraMenu: () -> ExtraMenu
 
     @Namespace private var navigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @State private var posterFrame: CGRect = .zero
+    private let onOpenPoster: ((MoviePosterFlight?) -> Void)?
 
     init(
         ref: MediaRef,
@@ -27,6 +31,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
         transitionID: MediaTileTransitionID,
+        onOpenPoster: ((MoviePosterFlight?) -> Void)? = nil,
         @ViewBuilder destination: @escaping () -> Destination,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
@@ -37,26 +42,28 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         self.showsWatchlistAction = showsWatchlistAction
         self.posterWidth = posterWidth
         self.transitionID = transitionID
+        self.onOpenPoster = onOpenPoster
         self.destination = destination
         self.extraMenu = extraMenu
     }
 
     var body: some View {
-        NavigationLink {
-            destination()
-                .navigationTransition(.zoom(sourceID: transitionID, in: navigation))
-        } label: {
-            VStack(spacing: 6) {
-                PosterImage(path: posterPath, width: posterWidth)
-                if showTitle {
-                    Text(title)
-                        .font(.caption)
-                        .lineLimit(2, reservesSpace: true)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, alignment: .top)
+        Group {
+            if let onOpenPoster {
+                Button {
+                    onOpenPoster(makePosterFlight())
+                } label: {
+                    tileLabel(measuresPoster: true)
+                }
+            } else {
+                NavigationLink {
+                    destination()
+                        .navigationTransition(.zoom(sourceID: transitionID, in: navigation))
+                } label: {
+                    tileLabel(measuresPoster: false)
+                        .matchedTransitionSource(id: transitionID, in: navigation)
                 }
             }
-            .matchedTransitionSource(id: transitionID, in: navigation)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -71,6 +78,33 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
                 WatchlistMenu(ref: ref, title: title, posterPath: posterPath)
             }
         }
+    }
+
+    private func tileLabel(measuresPoster: Bool) -> some View {
+        VStack(spacing: 6) {
+            if measuresPoster {
+                PosterImage(path: posterPath, width: posterWidth)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        posterFrame = $0
+                    }
+            } else {
+                PosterImage(path: posterPath, width: posterWidth)
+            }
+            if showTitle {
+                Text(title)
+                    .font(.caption)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
+    }
+
+    private func makePosterFlight() -> MoviePosterFlight? {
+        guard !reduceMotion, !posterFrame.isEmpty, let posterPath,
+              let artwork = PosterImage.cachedTileArtwork(path: posterPath, width: posterWidth, scale: displayScale)
+        else { return nil }
+        return MoviePosterFlight(path: posterPath, artwork: artwork, source: posterFrame)
     }
 
     private var contextMenuDestinationTitle: String {
@@ -91,6 +125,7 @@ extension MediaTile where Destination == MediaDetailView {
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
+        onOpenPoster: ((MoviePosterFlight?) -> Void)? = nil,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
         self.init(
@@ -101,6 +136,7 @@ extension MediaTile where Destination == MediaDetailView {
             showsWatchlistAction: showsWatchlistAction,
             posterWidth: posterWidth,
             transitionID: .media(ref),
+            onOpenPoster: onOpenPoster,
             destination: { MediaDetailView(ref: ref) },
             extraMenu: extraMenu
         )
