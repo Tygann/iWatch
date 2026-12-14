@@ -71,6 +71,9 @@ final class MediaDetailScreenModel {
         self.contentRepository = contentRepository
         self.libraryRepository = libraryRepository
         self.session = session
+        self.supplementaryDetails = contentRepository.cachedSupplementaryDetails(
+            for: ref, regionCode: ContentRepository.currentRegion
+        )
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         var failFirstSeasonLoad = arguments.contains("UITEST_MODE") && arguments.contains("UITEST_FAIL_FIRST_SEASON_LOAD")
@@ -155,14 +158,16 @@ final class MediaDetailScreenModel {
 
     func loadSupplementaryDetails() async {
         guard supplementaryDetails == nil else { return }
-        let regionCode = Locale.current.region?.identifier ?? "US"
+        let regionCode = ContentRepository.currentRegion
         do {
             let details = try await contentRepository.supplementaryDetails(
                 for: ref,
                 regionCode: regionCode
             )
             try Task.checkCancellation()
-            supplementaryDetails = details
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { supplementaryDetails = details }
         } catch {
             // Core details remain useful offline or when optional TMDb blocks fail.
             guard !error.isCancelled else { return }
@@ -842,9 +847,16 @@ private struct MediaDetailBody: View {
     }
 
     // MARK: - Metadata Section
-    private enum DetailMetric {
+    private enum DetailMetric: Identifiable {
         case audienceRating(value: Double, count: Int?)
         case text(title: String, value: String, caption: String?)
+
+        var id: String {
+            switch self {
+            case .audienceRating: "AUDIENCE"
+            case let .text(title, _, _): title
+            }
+        }
     }
 
     private func detailMetrics(for details: MediaDetails) -> [DetailMetric] {
@@ -869,10 +881,6 @@ private struct MediaDetailBody: View {
             metrics.append(.text(title: "STATUS", value: status, caption: "Series"))
         }
 
-        if let certification = model.supplementaryDetails?.certification, !certification.isEmpty {
-            metrics.append(.text(title: "RATING", value: certification, caption: "Content"))
-        }
-
         let genres = details.genres.filter { !$0.isEmpty }
         if let primary = genres.first {
             let remaining = genres.count - 2
@@ -887,21 +895,25 @@ private struct MediaDetailBody: View {
 
     @ViewBuilder
     private func metadataSection(_ details: MediaDetails, rail: DetailRailLayout) -> some View {
-        let metrics = detailMetrics(for: details)
-        // Keep the same scroll view and rules. A few items can share the usable
-        // width, while long text and larger type can still scroll at natural size.
+        let primaryMetrics = detailMetrics(for: details)
+        let rating = model.supplementaryDetails?.certification
+        let certification = rating.flatMap {
+            $0.isEmpty ? nil : DetailMetric.text(title: "RATING", value: $0, caption: "Content")
+        }
+        let metrics = primaryMetrics + (certification.map { [$0] } ?? [])
+        // The optional rating stays at the end and never changes existing column widths.
         let dividerWidth: CGFloat = 25
-        let availableWidth = metadataWidth - CGFloat(max(0, metrics.count - 1)) * dividerWidth
-        let columnWidth = metrics.count <= 3 && !dynamicTypeSize.isAccessibilitySize
-            ? max(0, availableWidth) / CGFloat(max(1, metrics.count))
+        let availableWidth = metadataWidth - CGFloat(max(0, primaryMetrics.count - 1)) * dividerWidth
+        let columnWidth = primaryMetrics.count < 3 && !dynamicTypeSize.isAccessibilitySize
+            ? max(0, availableWidth) / CGFloat(max(1, primaryMetrics.count))
             : 0
 
         if !metrics.isEmpty {
             DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                 HStack(alignment: .center, spacing: 0) {
-                    ForEach(metrics.indices, id: \.self) { index in
-                        if index > 0 { metricDivider }
-                        detailMetric(metrics[index])
+                    ForEach(metrics) { metric in
+                        if metric.id != metrics.first?.id { metricDivider }
+                        detailMetric(metric)
                             .frame(minWidth: columnWidth)
                     }
                 }

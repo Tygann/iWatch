@@ -343,6 +343,15 @@ private struct MoviesViewBody: View {
                 await BackdropImage.warm(path: path, displayScale: displayScale)
             }
         }
+        .task(id: visibleMovies) {
+            // Warm a few visible titles once scrolling pauses; artwork does not wait for network.
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            let region = ContentRepository.currentRegion
+            for id in visibleMovies.sorted(by: { $0.tmdbID < $1.tmdbID }).prefix(3) {
+                guard !Task.isCancelled else { return }
+                await container.contentRepository.warmSupplementaryDetails(for: id, regionCode: region)
+            }
+        }
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {

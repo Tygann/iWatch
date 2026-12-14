@@ -1,3 +1,4 @@
+• Open a movie with a content rating, such as Voltron. The existing detail stats should stay put if the rating arrives late.
 • In Movies, open a title from the top and another after scrolling. Details should open immediately; a late banner and the text should not compete with the moving poster. Try a complete and a canceled edge swipe back.
 • Your profile photo now fills the Settings button in Movies, Shows, and Search.
 • On iPhone Duo, the Shows Settings button now sits on the right edge.
