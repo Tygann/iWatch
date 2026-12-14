@@ -256,6 +256,7 @@ private struct MoviesViewBody: View {
     @Environment(AppSession.self) private var session
 
     @State private var detailRoute: MoviePosterRoute?
+    @State private var stationaryDetail: MoviePosterRoute?
 
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
@@ -279,15 +280,41 @@ private struct MoviesViewBody: View {
     }
 
     var body: some View {
-        NavigationStack {
-            if #available(iOS 27.1, *) {
-                MoviesToolbarEdgeReader { edge in
-                    moviesContent(usesSideToolbar: edge != nil)
+        ZStack {
+            NavigationStack {
+                if #available(iOS 27.1, *) {
+                    MoviesToolbarEdgeReader { edge in
+                        moviesContent(usesSideToolbar: edge != nil)
+                    }
+                } else {
+                    moviesContent(usesSideToolbar: false)
                 }
-            } else {
-                moviesContent(usesSideToolbar: false)
+            }
+            .opacity(stationaryDetail == nil ? 1 : 0)
+            .allowsHitTesting(stationaryDetail == nil)
+            .accessibilityHidden(stationaryDetail != nil)
+
+            if let stationaryDetail {
+                NavigationStack {
+                    MediaDetailView(ref: stationaryDetail.ref, posterFlight: stationaryDetail.flight)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(action: closeStationaryDetail) {
+                                    Label("Movies", systemImage: "chevron.backward")
+                                        .labelStyle(.iconOnly)
+                                }
+                                .accessibilityHint("Returns to the Movies list")
+                            }
+                        }
+                        .accessibilityAction(.escape, closeStationaryDetail)
+                }
+                .transition(.identity)
             }
         }
+    }
+
+    private func closeStationaryDetail() {
+        stationaryDetail = nil
     }
 
     private func moviesContent(usesSideToolbar: Bool) -> some View {
@@ -319,7 +346,7 @@ private struct MoviesViewBody: View {
             }
         }
         .navigationDestination(item: $detailRoute) { route in
-            MediaDetailView(ref: route.ref, posterFlight: route.flight)
+            MediaDetailView(ref: route.ref)
         }
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
@@ -427,9 +454,9 @@ private struct MoviesViewBody: View {
             onOpenPoster: { flight in
                 let route = MoviePosterRoute(ref: item.mediaID, flight: flight)
                 if flight != nil {
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { detailRoute = route }
+                    // The native push can slide even with a disabled SwiftUI transaction.
+                    // Keep the grid mounted underneath a stationary detail scene instead.
+                    stationaryDetail = route
                 } else {
                     detailRoute = route
                 }

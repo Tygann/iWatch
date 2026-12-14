@@ -1,4 +1,4 @@
-• In Movies, tap a poster with artwork already loaded. The poster should glide into the detail header while the rest of the page stays still.
+• In Movies, the detail screen appears in place without sliding; only the tapped poster moves into its header.
 • Your profile photo now fills the Settings button in Movies, Shows, and Search.
 • On iPhone Duo, the Shows Settings button now sits on the right edge.
 • The details strip omits missing ratings and runtimes, and spaces out the remaining stats.
