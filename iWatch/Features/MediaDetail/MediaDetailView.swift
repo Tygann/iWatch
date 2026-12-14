@@ -502,20 +502,18 @@ private struct MediaDetailBody: View {
             case .loaded(let details):
                 let backdropPath = details.backdropPath.flatMap { $0.isEmpty ? nil : $0 }
                 let hasBackdrop = backdropPath != nil
-                let waitsForPoster = shouldWaitForPoster(details)
 
                 DetailToolbarLayout { rail in
                     ScrollView {
                         VStack(spacing: 16) {
-                            bannerSection(backdropPath: backdropPath, railEdge: rail.edge, waitsForReveal: waitsForPoster)
+                            bannerSection(backdropPath: backdropPath, railEdge: rail.edge)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
 
                             VStack(alignment: .leading, spacing: 16) {
-                                introSection(details, waitsForPoster: waitsForPoster)
+                                introSection(details)
                                 metadataSection(details, rail: rail)
-                                    .modifier(PosterFlightReveal(waiting: waitsForPoster))
                                 overviewSection(details)
                                 whereToWatchSection(rail: rail)
                                 seasonsSection(details, rail: rail)
@@ -554,7 +552,7 @@ private struct MediaDetailBody: View {
         }
         .task {
             guard posterFlight != nil, !reduceMotion else { return }
-            // If the destination never lays out in time, never leave its content hidden.
+            // Fall back to the static poster if its destination never lays out in time.
             do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
             if posterTarget.isEmpty { posterFlightFinished = true }
         }
@@ -602,16 +600,11 @@ private struct MediaDetailBody: View {
 
     // MARK: - Banner Section
     @ViewBuilder
-    private func bannerSection(
-        backdropPath: String?, railEdge: HorizontalEdge?, waitsForReveal: Bool
-    ) -> some View {
+    private func bannerSection(backdropPath: String?, railEdge: HorizontalEdge?) -> some View {
         if let backdropPath, let railEdge {
-            DetailRailBackdrop(
-                path: backdropPath, edge: railEdge,
-                fadesIn: posterFlight != nil, waitsForReveal: waitsForReveal
-            )
+            DetailRailBackdrop(path: backdropPath, edge: railEdge)
         } else if let backdropPath {
-            BackdropImage(path: backdropPath, fadesIn: posterFlight != nil, waitsForReveal: waitsForReveal)
+            BackdropImage(path: backdropPath)
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
                     EmptyView()
@@ -624,7 +617,7 @@ private struct MediaDetailBody: View {
 
     // MARK: - Intro Section
     @ViewBuilder
-    private func introSection(_ details: MediaDetails, waitsForPoster: Bool) -> some View {
+    private func introSection(_ details: MediaDetails) -> some View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 16) {
                 poster(for: details)
@@ -634,7 +627,6 @@ private struct MediaDetailBody: View {
                     detailActions
                         .frame(maxWidth: .infinity)
                 }
-                .modifier(PosterFlightReveal(waiting: waitsForPoster))
             }
         } else {
             HStack(alignment: .top, spacing: 16) {
@@ -646,15 +638,8 @@ private struct MediaDetailBody: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 9)
-                .modifier(PosterFlightReveal(waiting: waitsForPoster))
             }
         }
-    }
-
-    private func shouldWaitForPoster(_ details: MediaDetails) -> Bool {
-        guard let posterFlight, details.posterPath == posterFlight.path,
-              !reduceMotion, !posterFlightFinished else { return false }
-        return !posterTarget.isEmpty || posterFlight.canStart
     }
 
     private var showsMovingPoster: Bool {
@@ -1376,16 +1361,3 @@ private struct MediaDetailBody: View {
 // Iron Man: 1726
 // Superman: 1061474
 // How to Train Your Dragon: 1087192
-
-/// Keep the header and metadata at their final size while the poster moves.
-private struct PosterFlightReveal: ViewModifier {
-    let waiting: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(waiting ? 0 : 1)
-            .allowsHitTesting(!waiting)
-            .accessibilityHidden(waiting)
-            .animation(.easeOut(duration: 0.15), value: waiting)
-    }
-}
