@@ -227,53 +227,70 @@ private struct ShowsViewBody: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if model.isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if model.snapshot.all.isEmpty, let errorText = model.errorText {
-                    RetryUnavailableView(title: "Unable to Load Shows", message: errorText) {
-                        Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
-                    }
-                } else if model.snapshot.all.isEmpty {
-                    ContentUnavailableView(
-                        "No shows yet",
-                        systemImage: "tv",
-                        description: Text("Add shows to your Watchlist from Search.")
-                    )
+            if #available(iOS 27.1, *) {
+                ShowsToolbarEdgeReader { edge in
+                    showsContent(usesSideToolbar: edge != nil)
+                }
+            } else {
+                showsContent(usesSideToolbar: false)
+            }
+        }
+    }
+
+    private func showsContent(usesSideToolbar: Bool) -> some View {
+        Group {
+            if model.isLoading {
+                ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        if let errorText = model.errorText {
-                            RecoveryNotice(message: errorText) {
-                                Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
-                            }
+            } else if model.snapshot.all.isEmpty, let errorText = model.errorText {
+                RetryUnavailableView(title: "Unable to Load Shows", message: errorText) {
+                    Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
+                }
+            } else if model.snapshot.all.isEmpty {
+                ContentUnavailableView(
+                    "No shows yet",
+                    systemImage: "tv",
+                    description: Text("Add shows to your Watchlist from Search.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    if let errorText = model.errorText {
+                        RecoveryNotice(message: errorText) {
+                            Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
                         }
-                        continueWatchingEpisodeSection
-                        comingUpSection
-                        librarySection(title: "Not Started", items: \.watchlist)
-                        librarySection(title: "Caught Up", items: \.caughtUp)
-                        completedSection
                     }
+                    continueWatchingEpisodeSection
+                    comingUpSection
+                    librarySection(title: "Not Started", items: \.watchlist)
+                    librarySection(title: "Caught Up", items: \.caughtUp)
+                    completedSection
                 }
             }
-            .navigationTitle("Shows")
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
+        }
+        .navigationTitle("Shows")
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .toolbar {
+            if #available(iOS 27.1, *), usesSideToolbar {
+                ToolbarItem(placement: .topBarPinnedTrailing) {
+                    AccountSettingsToolbarButton()
+                }
+                .axisBehavior(.verticalPreferred)
+            } else {
                 ToolbarItem(placement: .primaryAction) {
                     AccountSettingsToolbarButton()
                 }
             }
-            .task(id: session.libraryRevision) {
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
-                   ProcessInfo.processInfo.arguments.contains("UITEST_DELAY_LIBRARY_REFRESH") {
-                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
-                }
-                #endif
-                await model.load(revision: session.libraryRevision)
-                await model.enrichLibrary()
+        }
+        .task(id: session.libraryRevision) {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+               ProcessInfo.processInfo.arguments.contains("UITEST_DELAY_LIBRARY_REFRESH") {
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
             }
+            #endif
+            await model.load(revision: session.libraryRevision)
+            await model.enrichLibrary()
         }
     }
 
@@ -632,4 +649,12 @@ private struct ContinueWatchingCard<ExtraMenu: View>: View {
             }
         }
     }
+}
+
+@available(iOS 27.1, *)
+private struct ShowsToolbarEdgeReader<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    @ViewBuilder let content: (HorizontalEdge?) -> Content
+
+    var body: some View { content(edge) }
 }
