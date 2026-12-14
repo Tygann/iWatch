@@ -5,6 +5,8 @@ struct BackdropImage: View {
     let path: String?
     var height: CGFloat = 220
     var fadesIn: Bool = false
+    var waitsForReveal: Bool = false
+    @Environment(\.displayScale) private var displayScale
 
     private static func decodeSize(height: CGFloat) -> CGSize {
         CGSize(width: 780.0 / 3.0, height: height)
@@ -19,11 +21,18 @@ struct BackdropImage: View {
 
     var body: some View {
         let url = ImageURLBuilder.make(path, size: .backdrop)
+        let size = Self.decodeSize(height: height)
+        let initiallyCached = url.map {
+            let pixels = ArtworkLoader.pixelSize(for: size, displayScale: displayScale)
+            return ArtworkMemoryCache.shared.image(forKey: ArtworkLoader.cacheKey(url: $0, pixelSize: pixels)) != nil
+        } ?? false
 
         CachedArtworkImage(
             url: url,
-            targetSize: Self.decodeSize(height: height),
-            fadesIn: fadesIn
+            targetSize: size,
+            fadesIn: fadesIn,
+            waitsForReveal: waitsForReveal,
+            initiallyCached: initiallyCached
         ) { image in
             image
                 .resizable()
@@ -31,6 +40,7 @@ struct BackdropImage: View {
         } placeholder: {
             Rectangle().fill(.gray.opacity(0.12))
         }
+        .id(url)
         .frame(height: height)
         .clipped()
         .accessibilityHidden(true)
@@ -112,13 +122,14 @@ struct DetailRailBackdrop: View {
     let path: String
     let edge: HorizontalEdge
     var fadesIn: Bool = false
+    var waitsForReveal: Bool = false
 
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: 220)
             .background {
-                BackdropImage(path: path, fadesIn: fadesIn)
+                BackdropImage(path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal)
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: edge == .leading ? .leading : .trailing) {
                         LinearGradient(

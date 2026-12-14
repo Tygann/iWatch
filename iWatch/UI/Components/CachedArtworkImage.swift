@@ -5,6 +5,8 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
     let url: URL?
     let targetSize: CGSize
     let fadesIn: Bool
+    let waitsForReveal: Bool
+    @State private var wasInitiallyCached: Bool
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
 
@@ -16,12 +18,16 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
         url: URL?,
         targetSize: CGSize,
         fadesIn: Bool = false,
+        waitsForReveal: Bool = false,
+        initiallyCached: Bool = false,
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder placeholder: @escaping () -> Placeholder
     ) {
         self.url = url
         self.targetSize = targetSize
         self.fadesIn = fadesIn
+        self.waitsForReveal = waitsForReveal
+        _wasInitiallyCached = State(initialValue: initiallyCached)
         self.content = content
         self.placeholder = placeholder
     }
@@ -36,6 +42,7 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
                     .transition(.identity)
             }
         }
+        .animation(fadesIn && !reduceMotion ? .easeOut(duration: 0.16) : nil, value: waitsForReveal)
         .task(id: loadID) {
             let requestedID = loadID
             if let image = ArtworkMemoryCache.shared.image(forKey: requestedID) {
@@ -60,6 +67,8 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
     }
 
     private var displayedImage: UIImage? {
+        // The loader can finish during the poster flight; only show first-frame cache hits then.
+        guard !waitsForReveal || wasInitiallyCached || reduceMotion else { return nil }
         if let loaded, loaded.key == loadID {
             return loaded.image
         }

@@ -1,4 +1,4 @@
-• In Movies, check that only the poster moves when opening details, that banner art doesn’t flash in, and that swiping from the leading edge takes you back.
+• In Movies, open a title from the top and another after scrolling. Details should open immediately; a late banner and the text should not compete with the moving poster. Try a complete and a canceled edge swipe back.
 • Your profile photo now fills the Settings button in Movies, Shows, and Search.
 • On iPhone Duo, the Shows Settings button now sits on the right edge.
 • The details strip omits missing ratings and runtimes, and spaces out the remaining stats.

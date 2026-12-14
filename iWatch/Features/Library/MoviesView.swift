@@ -257,6 +257,7 @@ private struct MoviesViewBody: View {
 
     @State private var detailRoute: MoviePosterRoute?
     @State private var pushBridge = MoviePushBridge()
+    @State private var visibleMovies: Set<MediaID> = []
     @Environment(AppContainer.self) private var container
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -292,11 +293,6 @@ private struct MoviesViewBody: View {
                 moviesContent(usesSideToolbar: false)
             }
         }
-    }
-
-    // Warm a bounded set near the top of the grid from local metadata only.
-    private var bannerCandidates: [MediaID] {
-        (sortedWatchlistItems.prefix(6) + sortedWatchedItems.prefix(2)).map(\.mediaID)
     }
 
     private func moviesContent(usesSideToolbar: Bool) -> some View {
@@ -335,10 +331,15 @@ private struct MoviesViewBody: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .task(id: bannerCandidates) {
-            for id in bannerCandidates {
+        .task(id: visibleMovies) {
+            let candidates = visibleMovies.sorted { $0.tmdbID < $1.tmdbID }.prefix(12)
+            guard !candidates.isEmpty else { return }
+            // Debounce fast scrolling; decode at most one backdrop at a time.
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            for id in candidates {
                 guard !Task.isCancelled else { return }
-                guard let path = try? await container.contentRepository.cachedBackdropPath(for: id) else { continue }
+                guard let path = try? await container.contentRepository.cachedBackdropPath(for: id),
+                      !Task.isCancelled else { continue }
                 await BackdropImage.warm(path: path, displayScale: displayScale)
             }
         }
@@ -495,6 +496,14 @@ private struct MoviesViewBody: View {
             }
         }
         .frame(width: posterWidth)
+        .onScrollVisibilityChange(threshold: 0.20) { visible in
+            if visible {
+                visibleMovies.insert(item.mediaID)
+            } else {
+                visibleMovies.remove(item.mediaID)
+            }
+        }
+        .onDisappear { visibleMovies.remove(item.mediaID) }
     }
 }
 
