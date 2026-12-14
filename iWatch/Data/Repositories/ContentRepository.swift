@@ -2,11 +2,16 @@ import Foundation
 
 @MainActor
 final class ContentRepository {
+    typealias SupplementaryLoader = @MainActor (MediaID, String) async throws -> MediaSupplementaryDetails
+
     private let library: LibraryRepository
+    private let loadSupplementary: SupplementaryLoader
     private static let supplementaryLifetime: TimeInterval = 600
     private static let supplementaryLimit = 24
+    static let supplementaryWarmLimit = 4
     private var lastSupplementaryWarm: [Date] = []
     private var recentSupplementary: [String: (details: MediaSupplementaryDetails, expires: Date)] = [:]
+    private var supplementaryRequests: [String: Task<MediaSupplementaryDetails, Error>] = [:]
 
     static var currentRegion: String { Locale.current.region?.identifier ?? "US" }
 
@@ -20,8 +25,11 @@ final class ContentRepository {
         return entry.details
     }
 
-    init(library: LibraryRepository) {
+    init(library: LibraryRepository, loadSupplementary: SupplementaryLoader? = nil) {
         self.library = library
+        self.loadSupplementary = loadSupplementary ?? { ref, regionCode in
+            try await library.supplementaryDetails(for: ref, regionCode: regionCode)
+        }
     }
 
     func details(for ref: MediaID, forceRefresh: Bool = false) async throws -> MediaDetails {
@@ -49,18 +57,27 @@ final class ContentRepository {
     }
 
     func warmSupplementaryDetails(for ref: MediaID, regionCode: String) async {
-        guard cachedSupplementaryDetails(for: ref, regionCode: regionCode) == nil else { return }
+        let key = supplementaryKey(for: ref, regionCode: regionCode)
+        guard !Task.isCancelled,
+              cachedSupplementaryDetails(for: ref, regionCode: regionCode) == nil,
+              supplementaryRequests[key] == nil else { return }
         let now = Date()
         lastSupplementaryWarm.removeAll { now.timeIntervalSince($0) >= 10 }
-        guard lastSupplementaryWarm.count < 3 else { return }
+        guard lastSupplementaryWarm.count < Self.supplementaryWarmLimit else { return }
         lastSupplementaryWarm.append(now)
         _ = try? await supplementaryDetails(for: ref, regionCode: regionCode)
     }
 
     func supplementaryDetails(for ref: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
         if let cached = cachedSupplementaryDetails(for: ref, regionCode: regionCode) { return cached }
-        let details = try await library.supplementaryDetails(for: ref, regionCode: regionCode)
         let key = supplementaryKey(for: ref, regionCode: regionCode)
+        if let pending = supplementaryRequests[key] { return try await pending.value }
+
+        // A scrolling tile can disappear while the detail view joins the same request.
+        let request = Task { try await loadSupplementary(ref, regionCode) }
+        supplementaryRequests[key] = request
+        defer { supplementaryRequests.removeValue(forKey: key) }
+        let details = try await request.value
         if recentSupplementary.count >= Self.supplementaryLimit,
            let oldest = recentSupplementary.min(by: { $0.value.expires < $1.value.expires })?.key {
             recentSupplementary.removeValue(forKey: oldest)

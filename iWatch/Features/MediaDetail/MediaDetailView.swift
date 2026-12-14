@@ -429,7 +429,11 @@ struct MediaDetailView: View {
                     session: session
                 )
             }
-            await model?.load()
+            guard let model else { return }
+            // Fetch the content rating alongside core details without gating navigation.
+            async let supplementary: Void = model.loadSupplementaryDetails()
+            await model.load()
+            await supplementary
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -535,7 +539,6 @@ private struct MediaDetailBody: View {
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
-                    .task { await model.loadSupplementaryDetails() }
                 }
             }
         }
