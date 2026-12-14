@@ -462,6 +462,7 @@ struct MediaDetailView: View {
 private struct MediaDetailBody: View {
     private enum Layout {
         static let horizontalInset: CGFloat = 14
+        static let compactHeaderTopInset: CGFloat = 16
     }
 
     @Bindable var model: MediaDetailScreenModel
@@ -490,10 +491,13 @@ private struct MediaDetailBody: View {
                 }
 
             case .loaded(let details):
+                let backdropPath = details.backdropPath.flatMap { $0.isEmpty ? nil : $0 }
+                let hasBackdrop = backdropPath != nil
+
                 DetailToolbarLayout { rail in
                     ScrollView {
                         VStack(spacing: 16) {
-                            bannerSection(details, railEdge: rail.edge)
+                            bannerSection(backdropPath: backdropPath, railEdge: rail.edge)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -508,11 +512,12 @@ private struct MediaDetailBody: View {
                             }
                             .padding(.horizontal, Layout.horizontalInset)
                         }
+                        .padding(.top, hasBackdrop ? 0 : Layout.compactHeaderTopInset)
                     }
                     .navigationTitle(showsNavigationTitle ? details.title : "")
                     .navigationBarTitleDisplayMode(.inline)
-                    .ignoresSafeArea(edges: .top)
-                    .scrollClipDisabled(rail.edge != nil && (details.backdropPath != nil || rail.inset > 0))
+                    .ignoresSafeArea(edges: hasBackdrop ? .top : [])
+                    .scrollClipDisabled(rail.edge != nil && (hasBackdrop || rail.inset > 0))
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
@@ -552,10 +557,10 @@ private struct MediaDetailBody: View {
 
     // MARK: - Banner Section
     @ViewBuilder
-    private func bannerSection(_ details: MediaDetails, railEdge: HorizontalEdge?) -> some View {
-        if let backdropPath = details.backdropPath, let railEdge {
+    private func bannerSection(backdropPath: String?, railEdge: HorizontalEdge?) -> some View {
+        if let backdropPath, let railEdge {
             DetailRailBackdrop(path: backdropPath, edge: railEdge)
-        } else if let backdropPath = details.backdropPath {
+        } else if let backdropPath {
             BackdropImage(path: backdropPath)
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
