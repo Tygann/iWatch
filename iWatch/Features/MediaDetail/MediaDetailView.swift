@@ -388,6 +388,7 @@ final class MediaDetailScreenModel {
 struct MediaDetailView: View {
     let ref: MediaRef
     let onClose: (() -> Void)?
+    private let posterFlight: MoviePosterFlight?
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSession.self) private var session
@@ -400,15 +401,16 @@ struct MediaDetailView: View {
         return URL(string: "https://www.themoviedb.org/\(mediaPath)/\(ref.tmdbID)")!
     }
 
-    init(ref: MediaRef, onClose: (() -> Void)? = nil) {
+    init(ref: MediaRef, onClose: (() -> Void)? = nil, posterFlight: MoviePosterFlight? = nil) {
         self.ref = ref
         self.onClose = onClose
+        self.posterFlight = posterFlight
     }
 
     var body: some View {
         Group {
             if let model {
-                MediaDetailBody(model: model, onClose: onClose)
+                MediaDetailBody(model: model, onClose: onClose, posterFlight: posterFlight)
             } else {
                 ProgressView()
             }
@@ -467,6 +469,12 @@ private struct MediaDetailBody: View {
 
     @Bindable var model: MediaDetailScreenModel
     let onClose: (() -> Void)?
+    let posterFlight: MoviePosterFlight?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var posterTarget: CGRect = .zero
+    @State private var posterArrived = false
+    @State private var posterFlightFinished = false
+
     @Environment(AppSession.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var seasonIndicatorNamespace
@@ -524,6 +532,34 @@ private struct MediaDetailBody: View {
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
                     .task { await model.loadSupplementaryDetails() }
                 }
+            }
+        }
+        .overlay {
+            if let posterFlight, showsMovingPoster {
+                GeometryReader { geometry in
+                    let origin = geometry.frame(in: .global).origin
+                    let rect = posterArrived ? posterTarget : posterFlight.source
+                    Image(uiImage: posterFlight.artwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: rect.width, height: rect.height)
+                        .clipShape(.rect(cornerRadius: PosterImage.defaultCornerRadius))
+                        .offset(x: rect.minX - origin.x, y: rect.minY - origin.y)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .task(id: posterTarget) {
+            guard showsMovingPoster else { return }
+            // Render the first frame at the tile before advancing to the header.
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+                withAnimation(.easeInOut(duration: 0.27)) { posterArrived = true }
+                try await Task.sleep(for: .milliseconds(290))
+                posterFlightFinished = true
+            } catch {
+                // The detail disappeared or its layout moved during the animation.
             }
         }
         .task(id: session.libraryRevision) {
@@ -598,10 +634,32 @@ private struct MediaDetailBody: View {
         }
     }
 
+    private var showsMovingPoster: Bool {
+        !reduceMotion && !posterTarget.isEmpty && !posterFlightFinished
+    }
+
+    @ViewBuilder
     private func poster(for details: MediaDetails) -> some View {
-        PosterImage(path: details.posterPath)
-            .frame(height: 180)
-            .shadow(radius: 6)
+        if let posterFlight, details.posterPath == posterFlight.path {
+            PosterImage(path: details.posterPath, fallbackArtwork: posterFlight.artwork)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    guard !reduceMotion, !posterFlightFinished else { return }
+                    if !posterTarget.isEmpty {
+                        if frame.integral != posterTarget.integral { posterFlightFinished = true }
+                    } else if !frame.isEmpty, posterFlight.canStart {
+                        posterTarget = frame
+                    } else {
+                        posterFlightFinished = true
+                    }
+                }
+                .opacity(showsMovingPoster ? 0 : 1)
+                .frame(height: 180)
+                .shadow(radius: 6)
+        } else {
+            PosterImage(path: details.posterPath)
+                .frame(height: 180)
+                .shadow(radius: 6)
+        }
     }
 
     private func introText(for details: MediaDetails) -> some View {
