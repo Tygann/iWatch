@@ -33,3 +33,42 @@ struct AccountAvatar: View {
             .foregroundStyle(.secondary)
     }
 }
+
+/// Match the surrounding toolbar circle when the account has a saved photo.
+struct AccountSettingsToolbarButton: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        if let photo = container.account.photo, let image = UIImage(data: photo) {
+            settingsButton {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 44, height: 44)
+                    .clipShape(Circle())
+                    // Offset the native toolbar inset, as in Homestead.
+                    .padding(-6)
+                    .accessibilityHidden(true)
+            }
+            .buttonStyle(.plain)
+        } else {
+            settingsButton {
+                Image(systemName: "person.crop.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.primary, .clear)
+                    .scaleEffect(1.5)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func settingsButton<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        Button {
+            router.isShowingSettings = true
+        } label: {
+            label()
+        }
+        .accessibilityLabel("Settings")
+    }
+}

@@ -1,3 +1,6 @@
+• Your profile photo now fills the Settings button in Movies, Shows, and Search.
+• On iPhone Duo, the Shows Settings button now sits on the right edge.
+• The Account row in Settings now uses the native row spacing.
 • Titles without a banner now start below the toolbar with a compact header. Check a movie or show with and without a banner.
 • On iPhone Duo, check that Sort sits below Settings on the Movies side toolbar and that the sort options still work.
 • On iPhone Duo, check that Movies fits three posters across beside the side controls and that the third poster opens normally.

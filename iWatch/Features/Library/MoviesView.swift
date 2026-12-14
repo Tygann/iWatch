@@ -254,7 +254,6 @@ struct MoviesView: View {
 private struct MoviesViewBody: View {
     @Bindable var model: MoviesScreenModel
     @Environment(AppSession.self) private var session
-    @Environment(AppRouter.self) private var router
 
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
@@ -355,13 +354,7 @@ private struct MoviesViewBody: View {
     }
 
     private var settingsButton: some View {
-        Button { router.isShowingSettings = true } label: {
-            Image(systemName: "person.crop.circle.fill")
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.primary, .clear)
-                .scaleEffect(1.5)
-        }
-        .accessibilityLabel("Settings")
+        AccountSettingsToolbarButton()
     }
 
     @ViewBuilder

@@ -142,7 +142,6 @@ struct SearchView: View {
 
 private struct SearchViewBody: View {
     @Bindable var model: SearchScreenModel
-    @Environment(AppRouter.self) private var router
 
     private let featuredStreamingProviderIDs: [Int] = [
         8,    // Netflix
@@ -188,13 +187,7 @@ private struct SearchViewBody: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { router.isShowingSettings = true } label: {
-                    Image(systemName: "person.crop.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.primary, .clear)
-                        .scaleEffect(1.5)
-                }
-                .accessibilityLabel("Settings")
+                AccountSettingsToolbarButton()
             }
         }
     }
