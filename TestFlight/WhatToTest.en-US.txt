@@ -1,3 +1,4 @@
+• In Movies, tap a poster with artwork already loaded. The poster should glide into the detail header while the rest of the page stays still.
 • Titles without a banner now start below the toolbar with a compact header. Check a movie or show with and without a banner.
 • On iPhone Duo, check that Sort sits below Settings on the Movies side toolbar and that the sort options still work.
 • On iPhone Duo, check that Movies fits three posters across beside the side controls and that the third poster opens normally.

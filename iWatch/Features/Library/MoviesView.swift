@@ -256,6 +256,8 @@ private struct MoviesViewBody: View {
     @Environment(AppSession.self) private var session
     @Environment(AppRouter.self) private var router
 
+    @State private var detailRoute: MoviePosterRoute?
+
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
 
@@ -316,6 +318,9 @@ private struct MoviesViewBody: View {
                     watchedSection
                 }
             }
+        }
+        .navigationDestination(item: $detailRoute) { route in
+            MediaDetailView(ref: route.ref, posterFlight: route.flight)
         }
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
@@ -426,6 +431,16 @@ private struct MoviesViewBody: View {
             showTitle: showTitle,
             showsWatchlistAction: !item.isWatched,
             posterWidth: posterWidth,
+            onOpenPoster: { flight in
+                let route = MoviePosterRoute(ref: item.mediaID, flight: flight)
+                if flight != nil {
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { detailRoute = route }
+                } else {
+                    detailRoute = route
+                }
+            },
             extraMenu: {
                 if item.isWatched {
                     Button {
@@ -465,6 +480,15 @@ private struct MoviesViewBody: View {
         }
         .frame(width: posterWidth)
     }
+}
+
+private struct MoviePosterRoute: Hashable {
+    let id = UUID()
+    let ref: MediaRef
+    let flight: MoviePosterFlight?
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 @available(iOS 27.1, *)
