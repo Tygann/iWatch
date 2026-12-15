@@ -1,2 +1,2 @@
-• If Library Sync is stuck, tap Sync Now once, then check Sync Error Details or share the diagnostic report from Settings → About → Contact Support. The report names the failed step without exposing account or library details.
-• During a Watchlist server outage, a manual retry can confirm and send eligible watched changes for an already-verified library. Watchlist changes stay queued until their download works. Keep your existing Trakt connection.
+• In Settings → Library Sync, keep Trakt connected and tap Sync Now once. Share Sync Error Details or the support report.
+• This internal diagnostic checks account identity only. It never uploads or downloads library changes, changes the linked account, or prints raw IDs.

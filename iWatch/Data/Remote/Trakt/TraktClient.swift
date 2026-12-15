@@ -7,15 +7,23 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     private let api: APIClient
     private let clientId: String
     private let authStore: TraktAuthStore
+    private let accountIdentityDiagnosticOnly: Bool
     private let base = URL(string: "https://api.trakt.tv")!
     private let authBase = URL(string: "https://auth.trakt.tv")!
     private let encoder: JSONEncoder
     private let refreshCoordinator = TokenRefreshCoordinator()
 
-    init(apiClient: APIClient, clientId: String, clientSecret _: String, authStore: TraktAuthStore = KeychainTraktAuthStore()) {
+    init(
+        apiClient: APIClient,
+        clientId: String,
+        clientSecret _: String,
+        authStore: TraktAuthStore = KeychainTraktAuthStore(),
+        accountIdentityDiagnosticOnly: Bool = true
+    ) {
         self.api = apiClient
         self.clientId = clientId
         self.authStore = authStore
+        self.accountIdentityDiagnosticOnly = accountIdentityDiagnosticOnly
         self.encoder = JSONEncoder()
         self.encoder.dateEncodingStrategy = .iso8601
     }
@@ -33,6 +41,17 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     func authorizeSync(accountKey: String?) async throws -> TraktSyncSession? {
         guard let accountKey else { throw TraktSyncAccountCheck.notLinked }
         let verified = try await verifiedSession()
+        // Temporary internal diagnostic: never grant a sync session, even on a match.
+        if accountIdentityDiagnosticOnly {
+            let account = verified.account
+            if account.syncKey == accountKey {
+                throw TraktSyncAccountCheck.diagnosticCurrentIDMatches
+            }
+            if !account.ids.uuid.isEmpty, accountKey == "trakt:uuid:\(account.ids.uuid.lowercased())" {
+                throw TraktSyncAccountCheck.diagnosticAlternateIDMatches
+            }
+            throw TraktSyncAccountCheck.diagnosticNoIDMatches
+        }
         guard verified.account.syncKey == accountKey else { throw TraktSyncAccountCheck.differentAccount }
         return verified.session
     }
