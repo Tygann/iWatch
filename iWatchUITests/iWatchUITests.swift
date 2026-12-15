@@ -335,6 +335,54 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_PROVIDER_HEADER"]
+        app.launch()
+
+        let movieTile = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movieTile.waitForExistence(timeout: 10))
+        movieTile.tap()
+        let status = app.buttons["Viewing status: Watchlist"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        verifyArtworkReturn(in: app, destination: status, source: movieTile, backLabel: "Movies")
+
+        app.tabBars.buttons["Search"].tap()
+        let provider = app.buttons["Fixture Service"]
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        let header = app.staticTexts["provider-header-name"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Filters"].exists)
+        verifyArtworkReturn(in: app, destination: header, source: provider, backLabel: "Search")
+    }
+
+    @MainActor
+    private func verifyArtworkReturn(
+        in app: XCUIApplication, destination: XCUIElement, source: XCUIElement, backLabel: String
+    ) {
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.48))
+        edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.48))
+        edge.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
+
+        source.tap()
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        // Native back items can omit the previous screen name in some size classes.
+        let labeledBack = app.navigationBars.buttons[backLabel]
+        let back = labeledBack.exists ? labeledBack : app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.exists)
+        back.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]

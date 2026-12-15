@@ -150,6 +150,7 @@ struct SearchView: View {
 
 private struct SearchViewBody: View {
     @Bindable var model: SearchScreenModel
+    @State private var previewsProviderMotion = false
 
     private let featuredStreamingProviderIDs: [Int] = [
         8,    // Netflix
@@ -191,6 +192,7 @@ private struct SearchViewBody: View {
                 resultsSection
             }
         }
+        .task { previewsProviderMotion = await TransitionLabView.routeExperimentsAvailable() }
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -267,7 +269,10 @@ private struct SearchViewBody: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
                         ForEach(previewProviders) { provider in
-                            ProviderArtworkLink(provider: provider, regionCode: model.regionCode, size: 64, showsCaption: false)
+                            ProviderArtworkLink(
+                                provider: provider, regionCode: model.regionCode, size: 64, showsCaption: false,
+                                previewsProviderMotion: previewsProviderMotion
+                            )
                         }
                     }
                     .padding(.horizontal)

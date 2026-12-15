@@ -38,6 +38,16 @@ struct TransitionLabView: View {
         #endif
     }
 
+    static func routeExperimentsAvailable() async -> Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("UITEST_MODE") {
+            return arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW")
+        }
+        #endif
+        return await isAvailable()
+    }
+
     var body: some View {
         Form {
             Section {

@@ -395,6 +395,7 @@ struct MediaDetailView: View {
     let onClose: (() -> Void)?
     private let posterFlight: MoviePosterFlight?
     private let fadesInFromPoster: Bool
+    private let previewsBlurEntrance: Bool
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSession.self) private var session
@@ -411,12 +412,14 @@ struct MediaDetailView: View {
         ref: MediaRef,
         onClose: (() -> Void)? = nil,
         posterFlight: MoviePosterFlight? = nil,
-        fadesInFromPoster: Bool = false
+        fadesInFromPoster: Bool = false,
+        previewsBlurEntrance: Bool = false
     ) {
         self.ref = ref
         self.onClose = onClose
         self.posterFlight = posterFlight
         self.fadesInFromPoster = fadesInFromPoster
+        self.previewsBlurEntrance = previewsBlurEntrance
     }
 
     var body: some View {
@@ -426,7 +429,8 @@ struct MediaDetailView: View {
                     model: model,
                     onClose: onClose,
                     posterFlight: posterFlight,
-                    fadesInFromPoster: fadesInFromPoster
+                    fadesInFromPoster: fadesInFromPoster,
+                    previewsBlurEntrance: previewsBlurEntrance
                 )
             } else {
                 ProgressView()
@@ -480,6 +484,23 @@ struct MediaDetailView: View {
     }
 }
 
+// Soften the incoming content without fading or replacing the detail content’s identity.
+private struct DetailEntranceAppearance: ViewModifier {
+    let opacity: Double
+    let softensIn: Bool
+    let isSoftened: Bool
+
+    func body(content: Content) -> some View {
+        if softensIn {
+            content
+                .blur(radius: isSoftened ? 8 : 0)
+                .scaleEffect(isSoftened ? 0.99 : 1)
+        } else {
+            content.opacity(opacity)
+        }
+    }
+}
+
 // MARK: - Media Detail Content
 
 private struct MediaDetailBody: View {
@@ -493,6 +514,7 @@ private struct MediaDetailBody: View {
     let onClose: (() -> Void)?
     let posterFlight: MoviePosterFlight?
     let fadesInFromPoster: Bool
+    let previewsBlurEntrance: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
@@ -531,7 +553,7 @@ private struct MediaDetailBody: View {
                     ScrollView {
                         VStack(spacing: 16) {
                             bannerSection(backdropPath: backdropPath, railEdge: rail.edge)
-                                .opacity(detailEntranceOpacity)
+                                .modifier(detailEntranceAppearance)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -539,15 +561,15 @@ private struct MediaDetailBody: View {
                             VStack(alignment: .leading, spacing: 16) {
                                 introSection(details)
                                 metadataSection(details, rail: rail)
-                                    .opacity(detailEntranceOpacity)
+                                    .modifier(detailEntranceAppearance)
                                 overviewSection(details)
-                                    .opacity(detailEntranceOpacity)
+                                    .modifier(detailEntranceAppearance)
                                 whereToWatchSection(rail: rail)
-                                    .opacity(detailEntranceOpacity)
+                                    .modifier(detailEntranceAppearance)
                                 seasonsSection(details, rail: rail)
-                                    .opacity(detailEntranceOpacity)
+                                    .modifier(detailEntranceAppearance)
                                 creditsSection(rail: rail)
-                                    .opacity(detailEntranceOpacity)
+                                    .modifier(detailEntranceAppearance)
                             }
                             .padding(.horizontal, Layout.horizontalInset)
                         }
@@ -561,10 +583,10 @@ private struct MediaDetailBody: View {
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
                     .task {
-                        guard fadesInFromPoster, !reduceMotion, !detailEntranceStarted else { return }
-                        // Render one frame at the starting opacity without delaying navigation.
+                        guard fadesInFromPoster || previewsBlurEntrance, !reduceMotion, !detailEntranceStarted else { return }
+                        // Give the incoming content one frame at its initial appearance.
                         do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-                        withAnimation(.easeOut(duration: Layout.entranceFadeDuration)) {
+                        withAnimation(.easeOut(duration: previewsBlurEntrance ? 0.27 : Layout.entranceFadeDuration)) {
                             detailEntranceStarted = true
                         }
                     }
@@ -664,7 +686,7 @@ private struct MediaDetailBody: View {
                     detailActions
                         .frame(maxWidth: .infinity)
                 }
-                .opacity(detailEntranceOpacity)
+                .modifier(detailEntranceAppearance)
             }
         } else {
             HStack(alignment: .top, spacing: 16) {
@@ -676,13 +698,18 @@ private struct MediaDetailBody: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 9)
-                .opacity(detailEntranceOpacity)
+                .modifier(detailEntranceAppearance)
             }
         }
     }
 
-    private var detailEntranceOpacity: Double {
-        fadesInFromPoster && !reduceMotion && !detailEntranceStarted ? 0.25 : 1
+    private var detailEntranceAppearance: DetailEntranceAppearance {
+        let startsSoft = !reduceMotion && !detailEntranceStarted
+        return DetailEntranceAppearance(
+            opacity: fadesInFromPoster && startsSoft ? 0.25 : 1,
+            softensIn: previewsBlurEntrance && !reduceMotion,
+            isSoftened: previewsBlurEntrance && startsSoft
+        )
     }
 
     private var showsMovingPoster: Bool {

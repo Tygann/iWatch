@@ -1,5 +1,3 @@
-• On Duo, open Apple TV from Search and scroll past the centered logo. The compact provider name should stay at the top of the results until you scroll back. On a regular iPhone the name stays in the toolbar while scrolled. Check that the logo slide and Filters are unchanged.
-• Let a few movie and show posters sit onscreen briefly in Shows, Search, Watchlist, or Browse, then open one. Check that the banner and content rating are ready without slowing the tap. On a cold load, late artwork should fade in rather than flash.
-• Under Shows → Continue Watching, check that the episode banner still moves into its header. Reduce Motion should skip artwork motion, and the native back gesture should still work.
-• Tap the account avatar, then Settings → Internal Preview → Transition Lab. Select an effect and tap Replay. The baseline is a mock of iWatch’s current timing; the lab does not change real navigation.
-• Open Stick or another rated title from Shows or Search. A rating still loading appears immediately when available, without a separate fade. Check that the detail view does not wait on the network.
+• In the Movies tab, open the first To Watch poster with artwork (or the first Watched poster if To Watch has none). Look for the softer detail entrance instead of the quick fade.
+• On that same title, try the back arrow, a completed swipe, and a swipe you cancel halfway. The transition uses iOS’s native zoom to return toward the tapped poster. Other tiles are unchanged so you can compare.
+• Open a provider from the Services row in Search or the full Services grid. Check the Blur Replace effect as its titles load, and try returning to the logo with the arrow and by swiping. Filters and the scrolling title should behave as before.
