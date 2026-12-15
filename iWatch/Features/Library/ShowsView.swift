@@ -268,7 +268,7 @@ private struct ShowsViewBody: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
             if #available(iOS 27.1, *) {
-                ShowsAxisToolbar()
+                AxisAwareAccountToolbar()
             } else {
                 ToolbarItem(placement: .primaryAction) {
                     AccountSettingsToolbarButton()
@@ -646,7 +646,7 @@ private struct ContinueWatchingCard<ExtraMenu: View>: View {
 }
 
 @available(iOS 27.1, *)
-private struct ShowsAxisToolbar: ToolbarContent {
+struct AxisAwareAccountToolbar: ToolbarContent {
     @Environment(\.toolbarVerticalEdge) private var edge
 
     var body: some ToolbarContent {

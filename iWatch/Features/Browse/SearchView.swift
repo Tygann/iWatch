@@ -196,8 +196,12 @@ private struct SearchViewBody: View {
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                AccountSettingsToolbarButton()
+            if #available(iOS 27.1, *) {
+                AxisAwareAccountToolbar()
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    AccountSettingsToolbarButton()
+                }
             }
         }
     }
