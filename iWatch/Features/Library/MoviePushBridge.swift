@@ -115,6 +115,7 @@ private final class InstantMoviePush: NSObject, UIViewControllerAnimatedTransiti
 enum ArtworkDetailDestination {
     case media(MediaRef)
     case episode(EpisodeRef)
+    case provider(DiscoveryProvider, regionCode: String)
 }
 
 struct ArtworkDetailRoute: Hashable {
@@ -158,6 +159,8 @@ private struct ArtworkDetailNavigation: ViewModifier {
                     MediaDetailView(ref: ref, posterFlight: route.flight, fadesInFromPoster: true)
                 case let .episode(ref):
                     EpisodeView(ref: ref, bannerFlight: route.flight, fadesInFromArtwork: true)
+                case let .provider(provider, regionCode):
+                    ProviderResultsView(provider: provider, regionCode: regionCode, logoFlight: route.flight, fadesInFromLogo: true)
                 }
             }
             .background {

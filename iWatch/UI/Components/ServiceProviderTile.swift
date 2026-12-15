@@ -7,12 +7,14 @@ struct ServiceProviderTile: View {
     let caption: String?
     var captionLineLimit = 2
     var captionWeight: Font.Weight = .semibold
+    var onLogoFrameChange: ((CGRect) -> Void)? = nil
 
     private var cornerRadius: CGFloat {
         max(10, size * 0.22)
     }
 
     var body: some View {
+        let measuresLogoFrame = onLogoFrameChange != nil
         VStack(spacing: 6) {
             CachedArtworkImage(
                 url: ImageURLBuilder.make(logoPath, size: .profile),
@@ -32,6 +34,11 @@ struct ServiceProviderTile: View {
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+            .onGeometryChange(for: CGRect.self) { geometry in
+                measuresLogoFrame ? geometry.frame(in: .global) : .zero
+            } action: { frame in
+                onLogoFrameChange?(frame)
+            }
 
             if let caption {
                 Text(caption)

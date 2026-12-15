@@ -260,15 +260,7 @@ private struct SearchViewBody: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
                         ForEach(previewProviders) { provider in
-                            NavigationLink {
-                                ProviderResultsView(
-                                    provider: provider,
-                                    regionCode: model.regionCode
-                                )
-                            } label: {
-                                CompactProviderLogo(provider: provider)
-                            }
-                            .buttonStyle(.plain)
+                            ProviderArtworkLink(provider: provider, regionCode: model.regionCode, size: 64, showsCaption: false)
                         }
                     }
                     .padding(.horizontal)
@@ -332,19 +324,6 @@ private struct SearchViewBody: View {
 }
 
 // MARK: - Discovery Components
-
-private struct CompactProviderLogo: View {
-    let provider: DiscoveryProvider
-
-    var body: some View {
-        ServiceProviderTile(
-            name: provider.name,
-            logoPath: provider.logoPath,
-            size: 64,
-            caption: nil
-        )
-    }
-}
 
 private struct ScopedDiscoveryGrid: View {
     let title: String
