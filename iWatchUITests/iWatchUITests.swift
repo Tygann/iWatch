@@ -291,8 +291,19 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testLaunchTabsProviderHeaderKeepsTitleWhileScrolled() {
+        verifyProviderScrollTitle(forceContentTitle: false)
+    }
+
+    @MainActor
+    func testLaunchTabsProviderContentTitleWithVerticalToolbar() {
+        verifyProviderScrollTitle(forceContentTitle: true)
+    }
+
+    @MainActor
+    private func verifyProviderScrollTitle(forceContentTitle: Bool) {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]
+        if forceContentTitle { app.launchArguments.append("UITEST_PROVIDER_CONTENT_TITLE") }
         app.launch()
         let search = app.tabBars.buttons["Search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))

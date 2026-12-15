@@ -357,6 +357,19 @@ private struct ProviderResultsBody: View {
     }
 
     var body: some View {
+        DetailToolbarLayout { rail in
+            providerScroll(usesContentTitle: usesContentTitle(for: rail))
+        }
+    }
+
+    private func usesContentTitle(for rail: DetailRailLayout) -> Bool {
+        #if DEBUG
+        if ProviderHeaderTestFixture.forcesContentTitle { return true }
+        #endif
+        return rail.edge != nil
+    }
+
+    private func providerScroll(usesContentTitle: Bool) -> some View {
         ScrollView {
             VStack(spacing: 0) {
                 ProviderResultsHeader(
@@ -400,6 +413,18 @@ private struct ProviderResultsBody: View {
                 .allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .top) {
+            // The vertical toolbar does not present its principal item on Duo.
+            // Pin the compact title to the content instead, without moving it.
+            if usesContentTitle && showsToolbarTitle {
+                compactTitle
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.regularMaterial)
+                    .allowsHitTesting(false)
+            }
+        }
         .task {
             guard fadesInFromLogo, !reduceMotion, !entranceStarted else { return }
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
@@ -434,13 +459,12 @@ private struct ProviderResultsBody: View {
         .toolbar {
             // Keep the toolbar structure constant while scrolling. Changing
             // navigationTitle here reflows the Duo chrome and its scroll insets.
-            ToolbarItem(placement: .principal) {
-                Text(provider.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .opacity(showsToolbarTitle ? 1 : 0)
-                    .accessibilityIdentifier("provider-toolbar-title")
-                    .accessibilityHidden(!showsToolbarTitle)
+            if !usesContentTitle {
+                ToolbarItem(placement: .principal) {
+                    compactTitle
+                        .opacity(showsToolbarTitle ? 1 : 0)
+                        .accessibilityHidden(!showsToolbarTitle)
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -466,6 +490,13 @@ private struct ProviderResultsBody: View {
                 .accessibilityValue("\(model.mediaScope.title), \(model.offerType.title)")
             }
         }
+    }
+
+    private var compactTitle: some View {
+        Text(provider.name)
+            .font(.headline)
+            .lineLimit(1)
+            .accessibilityIdentifier("provider-toolbar-title")
     }
 
     private var hidesHeaderLogo: Bool {
@@ -575,6 +606,10 @@ private struct ProviderResultsHeader: View {
 enum ProviderHeaderTestFixture {
     static var isEnabled: Bool {
         ProcessInfo.processInfo.arguments.contains("UITEST_PROVIDER_HEADER")
+    }
+
+    static var forcesContentTitle: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("UITEST_PROVIDER_CONTENT_TITLE")
     }
 
     static let provider = DiscoveryProvider(
