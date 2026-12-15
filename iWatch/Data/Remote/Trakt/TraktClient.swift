@@ -31,9 +31,9 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     }
 
     func authorizeSync(accountKey: String?) async throws -> TraktSyncSession? {
-        guard let accountKey else { throw CancellationError() }
+        guard let accountKey else { throw TraktSyncAccountCheck.notLinked }
         let verified = try await verifiedSession()
-        guard verified.account.syncKey == accountKey else { throw CancellationError() }
+        guard verified.account.syncKey == accountKey else { throw TraktSyncAccountCheck.differentAccount }
         return verified.session
     }
 
