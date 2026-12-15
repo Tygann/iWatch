@@ -161,7 +161,7 @@ private final class ArtworkReturn {
         container.addSubview(overlay)
         active = true
 
-        let registered = coordinator.animate(alongsideTransitionIn: container, animation: { _ in
+        let registered = coordinator.animateAlongsideTransition(in: container, animation: { _ in
             incoming.alpha = 1
             outgoing.alpha = 0
             artwork.frame = finish
