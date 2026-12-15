@@ -1,2 +1,2 @@
-• On Duo, open Movies and then Shows, and scroll each tab. Check whether the native large title stays visible with the Soft top edge. Verify the avatar and Movies sort button stay in their usual places, and repeat folded and unfolded.
-• In Search on Duo, confirm the settings avatar uses the native right rail when active and opens Settings. With the rail inactive, it should stay at the top.
+• If Library Sync is stuck, tap Sync Now once, then check Sync Error Details or share the diagnostic report from Settings → About → Contact Support. The report names the failed step without exposing account or library details.
+• During a Watchlist server outage, a manual retry can confirm and send eligible watched changes for an already-verified library. Watchlist changes stay queued until their download works. Keep your existing Trakt connection.

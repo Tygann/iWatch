@@ -41,6 +41,8 @@ actor SyncEngine {
     private var lastRunErrorDescription: String?
     private var lastRunFailure: SyncFailure?
     private var lastRunAccountKey: String?
+    private var currentStage: SyncInterruption.Stage = .account
+    private var lastInterruption: SyncInterruption?
     private var isRunning = false
     private var missingHistoryIDs = Set<UUID>()
 
@@ -119,6 +121,8 @@ actor SyncEngine {
             lastRunErrorDescription = nil
             lastRunFailure = nil
             lastRunAccountKey = accountKeyProvider()
+            currentStage = .account
+            lastInterruption = nil
 
             let account = lastRunAccountKey
             let authorization = try await trakt.authorizeSync(accountKey: account)
@@ -140,6 +144,7 @@ actor SyncEngine {
             } else {
                 lastRunFailure = .other
             }
+            lastInterruption = SyncInterruption(stage: currentStage, error: error)
             lastRunErrorDescription = descriptiveError(error)
             await progress?(.failed(lastRunErrorDescription ?? "Sync failed."))
             #if DEBUG
@@ -154,6 +159,7 @@ actor SyncEngine {
         libraryChanged: (@MainActor @Sendable () -> Void)?,
         progress: (@MainActor @Sendable (SyncProgress) async -> Void)?
     ) async throws {
+        currentStage = .local
         await progress?(.checkingLocalData)
         try await validateRun(account: account)
 
@@ -174,14 +180,31 @@ actor SyncEngine {
         let pullContext = persistence.makeContext()
         let state = syncState(context: pullContext)
         let reconcileHistory = reconciliationSchedule.shouldReconcile(account: state.accountKey, reason: reason, previousPull: state.lastSuccessfulPullAt)
-        let pulledLibrary = try await pullAndMerge(
-            into: pullContext,
-            state: state,
-            expectedAccount: account,
-            initialBaseline: false,
-            reconcileRemoteHistory: reconcileHistory,
-            progress: progress
-        )
+        let pulledLibrary: Bool
+        do {
+            pulledLibrary = try await pullAndMerge(
+                into: pullContext,
+                state: state,
+                expectedAccount: account,
+                initialBaseline: false,
+                reconcileRemoteHistory: reconcileHistory,
+                progress: progress
+            )
+        } catch {
+            // A manual retry may drain only history operations after an unrelated
+            // Watchlist service failure. Each play still has its own remote history
+            // check. Never do this on initial import, 401, 429, cancellation, or a
+            // history failure. Keep the failed download visible and its cursor unchanged.
+            if reason == .pendingChanges, account != nil, state.initialBaselineComplete,
+               currentStage == .watchlist, Self.isTraktServerError(error) {
+                try await validateRun(account: account)
+                currentStage = .upload
+                try await pushPendingOperations(account: account, historyRetry: historyRetry,
+                    resolveCancelledPlays: true, historyOnly: true, libraryChanged: libraryChanged)
+                currentStage = .watchlist
+            }
+            throw error
+        }
         try pullContext.save()
         if reconcileHistory { reconciliationSchedule.recordFullSync(account: state.accountKey) }
         if pulledLibrary { await libraryChanged?() }
@@ -189,10 +212,16 @@ actor SyncEngine {
         let pendingCount = allOperations(context: persistence.makeContext())
             .filter { $0.accountKey == account && ($0.status == .pending || $0.status == .processing) }
             .count
+        currentStage = .upload
         await progress?(.uploadingChanges(pendingCount))
         try await pushPendingOperations(account: account, historyRetry: historyRetry,
             resolveCancelledPlays: reason == .pendingChanges, libraryChanged: libraryChanged)
         await progress?(.complete)
+    }
+
+    private static func isTraktServerError(_ error: any Error) -> Bool {
+        guard case let .httpStatus(code, _) = error as? AppError else { return false }
+        return (500...599).contains(code)
     }
 
     private func validateRun(account: String?) async throws {
@@ -253,7 +282,8 @@ actor SyncEngine {
             lastSeenRemoteActivityAt: state.lastSeenRemoteActivityAt,
             lastErrorDescription: lastRunAccountKey == account ? lastRunErrorDescription : nil,
             changes: pendingChanges(operations, device: device, context: context),
-            failure: lastRunAccountKey == account ? lastRunFailure : nil
+            failure: lastRunAccountKey == account ? lastRunFailure : nil,
+            interruption: lastRunAccountKey == account ? lastInterruption : nil
         )
     }
 
@@ -420,6 +450,7 @@ actor SyncEngine {
     private func clearRunDiagnostics() {
         lastRunErrorDescription = nil
         lastRunFailure = nil
+        lastInterruption = nil
         lastRunAccountKey = nil
     }
 
@@ -610,11 +641,17 @@ actor SyncEngine {
             || state.lastSuccessfulPullAt == nil
             || shouldPullHistory(remoteActivities, previousRelevantActivityAt: previousRelevantActivityAt)
 
-        if shouldPullWatchlist { await progress?(.downloadingWatchlist(0)) }
+        if shouldPullWatchlist {
+            currentStage = .watchlist
+            await progress?(.downloadingWatchlist(0))
+        }
         let remoteWatchlist = shouldPullWatchlist
             ? try await trakt.getWatchlist { count in await progress?(.downloadingWatchlist(count)) }
             : []
-        if shouldPullHistory { await progress?(.downloadingHistory(0)) }
+        if shouldPullHistory {
+            currentStage = .history
+            await progress?(.downloadingHistory(0))
+        }
         let remoteHistory = shouldPullHistory
             ? try await trakt.getHistory(
                 startAt: (initialBaseline || reconcileRemoteHistory) ? nil : state.lastSuccessfulPullAt
@@ -622,6 +659,7 @@ actor SyncEngine {
                 await progress?(.downloadingHistory(count))
             }
             : []
+        currentStage = .saving
         if shouldPullWatchlist || shouldPullHistory {
             await progress?(.saving(watchlistItems: remoteWatchlist.count, historyItems: remoteHistory.count))
         }
@@ -673,13 +711,13 @@ actor SyncEngine {
     }
 
     private func pushPendingOperations(account: String?, historyRetry: HistoryRetry?, resolveCancelledPlays: Bool,
-                                       libraryChanged: (@MainActor @Sendable () -> Void)?) async throws {
+                                       historyOnly: Bool = false, libraryChanged: (@MainActor @Sendable () -> Void)?) async throws {
         guard let accountKey = account else { return }
         try await validateRun(account: accountKey)
         let deviceID = await deviceIdentityStore.currentDeviceID()
         let now = Date()
         var firstHistoryFailure: (any Error)?
-        while let operationID = try await claimNextOperation(deviceID: deviceID, accountKey: accountKey) {
+        while let operationID = try await claimNextOperation(deviceID: deviceID, accountKey: accountKey, historyOnly: historyOnly) {
             let processContext = persistence.makeContext()
             guard let operation = operationRecord(id: operationID, context: processContext),
                   operation.accountKey == accountKey,
@@ -736,6 +774,10 @@ actor SyncEngine {
             }
         }
 
+        if historyOnly {
+            if let firstHistoryFailure { throw firstHistoryFailure }
+            return // Do not mark the whole upload pass as successful or prune Watchlist changes.
+        }
         let cleanupContext = persistence.makeContext()
         _ = pruneCompletedOperations(context: cleanupContext, now: now)
         try cleanupContext.save()
@@ -771,12 +813,13 @@ actor SyncEngine {
         }
     }
 
-    private func claimNextOperation(deviceID: String, accountKey: String) async throws -> UUID? {
+    private func claimNextOperation(deviceID: String, accountKey: String, historyOnly: Bool) async throws -> UUID? {
         try await Self.claimCoordinator.claimNextOperation(
             in: persistence,
             deviceID: deviceID,
             accountKey: accountKey,
-            claimExpiration: 300
+            claimExpiration: 300,
+            historyOnly: historyOnly
         )
     }
 
@@ -1923,7 +1966,8 @@ private actor SyncClaimCoordinator {
     func claimNextOperation(in persistence: Persistence,
                             deviceID: String,
                             accountKey: String,
-                            claimExpiration: TimeInterval) throws -> UUID? {
+                            claimExpiration: TimeInterval,
+                            historyOnly: Bool) throws -> UUID? {
         while true {
             let claimContext = persistence.makeContext()
             let claimTimestamp = Date()
@@ -1941,7 +1985,7 @@ private actor SyncClaimCoordinator {
             let watchlistGroups = Dictionary(grouping: intents.filter {
                 $0.row.kind == .addWatchlist || $0.row.kind == .removeWatchlist
             }, by: { $0.row.dedupeKey })
-            for (key, group) in watchlistGroups where key != nil && group.count > 1 {
+            for (key, group) in watchlistGroups where !historyOnly && key != nil && group.count > 1 {
                 let owned = group.filter { $0.owner == deviceID }
                 guard let newest = owned.max(by: { ($0.row.createdAt, $0.row.id.uuidString) < ($1.row.createdAt, $1.row.id.uuidString) })
                 else { continue }
@@ -1966,6 +2010,7 @@ private actor SyncClaimCoordinator {
             if claimContext.hasChanges { try claimContext.save() }
 
             let operations = ownedOperations.filter { operation in
+                if historyOnly && operation.kind != .addHistory && operation.kind != .removeHistory { return false }
                 if let nextAttemptAt = operation.nextAttemptAt, nextAttemptAt > claimTimestamp { return false }
                 if let key = operation.dedupeKey, let group = watchlistGroups[key], group.contains(where: {
                     $0.row !== operation && $0.row.status == .processing && $0.row.claimedByDeviceID == deviceID &&

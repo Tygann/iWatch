@@ -235,7 +235,8 @@ struct TraktAuthHardeningTests {
         }
         defer { MockTraktURLProtocol.handler = nil }
         let service = makeTraktService(authStore: auth)
-        await #expect(throws: CancellationError.self) { try await service.authorizeSync(accountKey: "trakt:43") }
+        await #expect(throws: TraktSyncAccountCheck.differentAccount) { try await service.authorizeSync(accountKey: "trakt:43") }
+        await #expect(throws: TraktSyncAccountCheck.notLinked) { try await service.authorizeSync(accountKey: nil) }
         let verified = try await service.authorizeSync(accountKey: "trakt:42")
         let session = try #require(verified)
         let movie = MediaID(kind: .movie, id: 11)
