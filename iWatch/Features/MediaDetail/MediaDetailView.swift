@@ -394,6 +394,7 @@ struct MediaDetailView: View {
     let ref: MediaRef
     let onClose: (() -> Void)?
     private let posterFlight: MoviePosterFlight?
+    private let fadesInFromPoster: Bool
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSession.self) private var session
@@ -406,16 +407,27 @@ struct MediaDetailView: View {
         return URL(string: "https://www.themoviedb.org/\(mediaPath)/\(ref.tmdbID)")!
     }
 
-    init(ref: MediaRef, onClose: (() -> Void)? = nil, posterFlight: MoviePosterFlight? = nil) {
+    init(
+        ref: MediaRef,
+        onClose: (() -> Void)? = nil,
+        posterFlight: MoviePosterFlight? = nil,
+        fadesInFromPoster: Bool = false
+    ) {
         self.ref = ref
         self.onClose = onClose
         self.posterFlight = posterFlight
+        self.fadesInFromPoster = fadesInFromPoster
     }
 
     var body: some View {
         Group {
             if let model {
-                MediaDetailBody(model: model, onClose: onClose, posterFlight: posterFlight)
+                MediaDetailBody(
+                    model: model,
+                    onClose: onClose,
+                    posterFlight: posterFlight,
+                    fadesInFromPoster: fadesInFromPoster
+                )
             } else {
                 ProgressView()
             }
@@ -480,6 +492,7 @@ private struct MediaDetailBody: View {
     @Bindable var model: MediaDetailScreenModel
     let onClose: (() -> Void)?
     let posterFlight: MoviePosterFlight?
+    let fadesInFromPoster: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
@@ -532,6 +545,7 @@ private struct MediaDetailBody: View {
                                 whereToWatchSection(rail: rail)
                                     .opacity(detailEntranceOpacity)
                                 seasonsSection(details, rail: rail)
+                                    .opacity(detailEntranceOpacity)
                                 creditsSection(rail: rail)
                                     .opacity(detailEntranceOpacity)
                             }
@@ -547,8 +561,8 @@ private struct MediaDetailBody: View {
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
                     .task {
-                        guard posterFlight != nil, !reduceMotion, !detailEntranceStarted else { return }
-                        // Give the destination one frame at its initial opacity, in parallel with the poster.
+                        guard fadesInFromPoster, !reduceMotion, !detailEntranceStarted else { return }
+                        // Render one frame at the starting opacity without delaying navigation.
                         do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
                         withAnimation(.easeOut(duration: Layout.entranceFadeDuration)) {
                             detailEntranceStarted = true
@@ -668,8 +682,7 @@ private struct MediaDetailBody: View {
     }
 
     private var detailEntranceOpacity: Double {
-        // Only the poster-only push from Movies fades, not other details or native navigation.
-        posterFlight != nil && !reduceMotion && !detailEntranceStarted ? 0.25 : 1
+        fadesInFromPoster && !reduceMotion && !detailEntranceStarted ? 0.25 : 1
     }
 
     private var showsMovingPoster: Bool {

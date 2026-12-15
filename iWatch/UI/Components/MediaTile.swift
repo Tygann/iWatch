@@ -137,7 +137,7 @@ extension MediaTile where Destination == MediaDetailView {
             posterWidth: posterWidth,
             transitionID: .media(ref),
             onOpenPoster: onOpenPoster,
-            destination: { MediaDetailView(ref: ref) },
+            destination: { MediaDetailView(ref: ref, fadesInFromPoster: true) },
             extraMenu: extraMenu
         )
     }

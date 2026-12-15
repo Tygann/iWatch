@@ -324,7 +324,7 @@ private struct MoviesViewBody: View {
             }
         }
         .navigationDestination(item: $detailRoute) { route in
-            MediaDetailView(ref: route.ref, posterFlight: route.flight)
+            MediaDetailView(ref: route.ref, posterFlight: route.flight, fadesInFromPoster: true)
         }
         .background {
             MoviePushBridgeReader(bridge: pushBridge)

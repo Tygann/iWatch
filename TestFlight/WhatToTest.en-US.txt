@@ -1,1 +1,1 @@
-• In Movies, the banner, title, and controls fade in briefly while the poster zooms. Try a movie without a banner and swipe back to confirm navigation still feels native.
+• Open movie and show posters from Movies, Shows, Search, Watchlist, and Browse. The detail content should fade in quickly, with the existing navigation. Try a title without a banner, cancel a swipe back, and check that Reduce Motion skips the fade. Episode destinations should look unchanged.

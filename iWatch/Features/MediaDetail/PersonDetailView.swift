@@ -258,7 +258,7 @@ private struct PersonCreditPosterTile: View {
 
     var body: some View {
         NavigationLink {
-            MediaDetailView(ref: credit.media.mediaID)
+            MediaDetailView(ref: credit.media.mediaID, fadesInFromPoster: true)
         } label: {
             VStack(spacing: 6) {
                 PosterImage(path: credit.media.posterPath, width: width)
