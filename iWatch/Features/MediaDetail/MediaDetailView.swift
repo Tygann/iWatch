@@ -474,6 +474,7 @@ private struct MediaDetailBody: View {
     private enum Layout {
         static let horizontalInset: CGFloat = 14
         static let compactHeaderTopInset: CGFloat = 16
+        static let entranceFadeDuration: Double = 0.15
     }
 
     @Bindable var model: MediaDetailScreenModel
@@ -483,6 +484,7 @@ private struct MediaDetailBody: View {
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
     @State private var posterFlightFinished = false
+    @State private var detailEntranceStarted = false
 
     @Environment(AppSession.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -516,6 +518,7 @@ private struct MediaDetailBody: View {
                     ScrollView {
                         VStack(spacing: 16) {
                             bannerSection(backdropPath: backdropPath, railEdge: rail.edge)
+                                .opacity(detailEntranceOpacity)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -523,10 +526,14 @@ private struct MediaDetailBody: View {
                             VStack(alignment: .leading, spacing: 16) {
                                 introSection(details)
                                 metadataSection(details, rail: rail)
+                                    .opacity(detailEntranceOpacity)
                                 overviewSection(details)
+                                    .opacity(detailEntranceOpacity)
                                 whereToWatchSection(rail: rail)
+                                    .opacity(detailEntranceOpacity)
                                 seasonsSection(details, rail: rail)
                                 creditsSection(rail: rail)
+                                    .opacity(detailEntranceOpacity)
                             }
                             .padding(.horizontal, Layout.horizontalInset)
                         }
@@ -539,6 +546,14 @@ private struct MediaDetailBody: View {
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
+                    .task {
+                        guard posterFlight != nil, !reduceMotion, !detailEntranceStarted else { return }
+                        // Give the destination one frame at its initial opacity, in parallel with the poster.
+                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                        withAnimation(.easeOut(duration: Layout.entranceFadeDuration)) {
+                            detailEntranceStarted = true
+                        }
+                    }
                 }
             }
         }
@@ -635,6 +650,7 @@ private struct MediaDetailBody: View {
                     detailActions
                         .frame(maxWidth: .infinity)
                 }
+                .opacity(detailEntranceOpacity)
             }
         } else {
             HStack(alignment: .top, spacing: 16) {
@@ -646,8 +662,14 @@ private struct MediaDetailBody: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 9)
+                .opacity(detailEntranceOpacity)
             }
         }
+    }
+
+    private var detailEntranceOpacity: Double {
+        // Only the poster-only push from Movies fades, not other details or native navigation.
+        posterFlight != nil && !reduceMotion && !detailEntranceStarted ? 0.25 : 1
     }
 
     private var showsMovingPoster: Bool {
