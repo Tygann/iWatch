@@ -239,7 +239,7 @@ struct ProviderResultsView: View {
     var body: some View {
         Group {
             if let model {
-                ProviderResultsBody(model: model, regionCode: regionCode)
+                ProviderResultsBody(model: model, provider: provider, regionCode: regionCode)
             } else {
                 ProgressView().onAppear {
                     model = ProviderResultsModel(
@@ -248,10 +248,10 @@ struct ProviderResultsView: View {
                         repository: container.libraryRepository
                     )
                 }
+                .navigationTitle(provider.name)
             }
         }
         .artworkDetailNavigation()
-        .navigationTitle(provider.name)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -260,37 +260,23 @@ struct ProviderResultsView: View {
 
 private struct ProviderResultsBody: View {
     @Bindable var model: ProviderResultsModel
+    let provider: DiscoveryProvider
     let regionCode: String
 
-    var body: some View {
-        Group {
-            if model.isLoading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let errorText = model.errorText {
-                ContentUnavailableView("Titles Unavailable", systemImage: "wifi.exclamationmark", description: Text(errorText))
-            } else if model.items.isEmpty {
-                ContentUnavailableView("No Titles", systemImage: "play.tv", description: Text("No \(model.offerType.title.lowercased()) titles were found for this service in \(regionCode)."))
-            } else {
-                ScrollView {
-                    MediaPosterGrid(horizontalPadding: 0, rowSpacing: 16) { posterWidth in
-                        ForEach(model.items, id: \.mediaID) { item in
-                            DiscoveryPosterTile(
-                                item: item,
-                                showTitle: true,
-                                showKindBadge: model.mediaScope == .all,
-                                posterWidth: posterWidth
-                            )
-                        }
-                    }
-                    .padding()
+    @State private var showsToolbarTitle = false
 
-                    Text("Availability for \(regionCode). Provider data by JustWatch.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 24)
-                }
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ProviderResultsHeader(provider: provider)
+                    .onScrollVisibilityChange(threshold: 0.01) { isVisible in
+                        showsToolbarTitle = !isVisible
+                    }
+
+                results
             }
         }
+        .navigationTitle(showsToolbarTitle ? provider.name : "")
         .task(id: model.filterID) {
             guard model.loadsRemotely else { return }
             await model.load()
@@ -320,6 +306,71 @@ private struct ProviderResultsBody: View {
                 .accessibilityValue("\(model.mediaScope.title), \(model.offerType.title)")
             }
         }
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        if model.isLoading {
+            ProgressView()
+                .frame(maxWidth: .infinity, minHeight: 180)
+        } else if let errorText = model.errorText {
+            ContentUnavailableView("Titles Unavailable", systemImage: "wifi.exclamationmark", description: Text(errorText))
+        } else if model.items.isEmpty {
+            ContentUnavailableView("No Titles", systemImage: "play.tv", description: Text("No \(model.offerType.title.lowercased()) titles were found for this service in \(regionCode)."))
+        } else {
+            MediaPosterGrid(horizontalPadding: 0, rowSpacing: 16) { posterWidth in
+                ForEach(model.items, id: \.mediaID) { item in
+                    DiscoveryPosterTile(
+                        item: item,
+                        showTitle: true,
+                        showKindBadge: model.mediaScope == .all,
+                        posterWidth: posterWidth
+                    )
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 16)
+
+            Text("Availability for \(regionCode). Provider data by JustWatch.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal)
+                .padding(.bottom, 24)
+        }
+    }
+}
+
+private struct ProviderResultsHeader: View {
+    let provider: DiscoveryProvider
+
+    private let logoSize: CGFloat = 52
+    private let logoCornerRadius: CGFloat = 12
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let url = ImageURLBuilder.make(provider.logoPath, size: .profile) {
+                CachedArtworkImage(url: url, targetSize: CGSize(width: logoSize, height: logoSize)) { image in
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: logoSize, height: logoSize)
+                        .clipShape(.rect(cornerRadius: logoCornerRadius))
+                } placeholder: {
+                    Color.clear.frame(width: logoSize, height: logoSize)
+                }
+                .accessibilityHidden(true)
+            }
+
+            Text(provider.name)
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
     }
 }
 
@@ -408,8 +459,8 @@ private struct ProviderResultsPreview: View {
 
     var body: some View {
         NavigationStack {
-            ProviderResultsBody(model: model, regionCode: "US")
-                .navigationTitle(provider.name)
+            ProviderResultsBody(model: model, provider: provider, regionCode: "US")
+                .navigationBarTitleDisplayMode(.inline)
         }
         .environment(container)
         .environment(container.session)
