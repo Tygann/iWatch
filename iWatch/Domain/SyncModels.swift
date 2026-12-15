@@ -142,6 +142,9 @@ nonisolated struct SyncInterruption: Equatable, Sendable {
     enum Cause: String, Sendable {
         case accountChanged = "Signed-in account does not match the linked library"
         case noLinkedAccount = "Library account link unavailable"
+        case diagnosticCurrentIDMatches = "Current Trakt ID matches; diagnostic only, no sync performed"
+        case diagnosticAlternateIDMatches = "Alternate Trakt ID matches the saved library; diagnostic only, no sync performed"
+        case diagnosticNoIDMatches = "Neither Trakt ID matches the saved library; diagnostic only, no sync performed"
         case cancelled = "Sync was interrupted"
         case rateLimited = "Trakt requested a pause"
         case network = "Network request interrupted"
@@ -155,7 +158,13 @@ nonisolated struct SyncInterruption: Equatable, Sendable {
     init(stage: Stage, error: any Error) {
         self.stage = stage
         if let accountCheck = error as? TraktSyncAccountCheck {
-            cause = accountCheck == .differentAccount ? .accountChanged : .noLinkedAccount
+            switch accountCheck {
+            case .differentAccount: cause = .accountChanged
+            case .notLinked: cause = .noLinkedAccount
+            case .diagnosticCurrentIDMatches: cause = .diagnosticCurrentIDMatches
+            case .diagnosticAlternateIDMatches: cause = .diagnosticAlternateIDMatches
+            case .diagnosticNoIDMatches: cause = .diagnosticNoIDMatches
+            }
         } else if let error = error as? AppError {
             switch error {
             case .rateLimited: cause = .rateLimited
@@ -173,11 +182,16 @@ nonisolated struct SyncInterruption: Equatable, Sendable {
 nonisolated enum TraktSyncAccountCheck: LocalizedError, Equatable {
     case notLinked
     case differentAccount
+    case diagnosticCurrentIDMatches
+    case diagnosticAlternateIDMatches
+    case diagnosticNoIDMatches
 
     var errorDescription: String? {
         switch self {
         case .notLinked: "iWatch couldn’t verify the linked Trakt account. Pending changes are still saved."
         case .differentAccount: "The signed-in Trakt account doesn’t match this library. No changes were sent."
+        case .diagnosticCurrentIDMatches, .diagnosticAlternateIDMatches, .diagnosticNoIDMatches:
+            "The account check finished. This diagnostic preview doesn’t sync changes."
         }
     }
 }
