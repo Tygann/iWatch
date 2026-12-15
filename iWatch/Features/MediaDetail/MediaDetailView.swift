@@ -498,7 +498,6 @@ private struct MediaDetailBody: View {
     @State private var posterArrived = false
     @State private var posterFlightFinished = false
     @State private var detailEntranceStarted = false
-    @State private var lateCertificationVisible = false
 
     @Environment(AppSession.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -956,21 +955,9 @@ private struct MediaDetailBody: View {
                             .frame(minWidth: columnWidth)
                     }
                     if let certification {
-                        Group {
-                            if !primaryMetrics.isEmpty { metricDivider }
-                            detailMetric(certification)
-                                .frame(minWidth: columnWidth)
-                        }
-                        .opacity(!detailEntranceStarted || reduceMotion || lateCertificationVisible ? 1 : 0)
-                        .task {
-                            guard detailEntranceStarted, !reduceMotion, !lateCertificationVisible else {
-                                lateCertificationVisible = true
-                                return
-                            }
-                            // If the rating missed the screen's fade, reveal only the new cell.
-                            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-                            withAnimation(.easeOut(duration: 0.16)) { lateCertificationVisible = true }
-                        }
+                        if !primaryMetrics.isEmpty { metricDivider }
+                        detailMetric(certification)
+                            .frame(minWidth: columnWidth)
                     }
                 }
                 .padding(.vertical, 12)

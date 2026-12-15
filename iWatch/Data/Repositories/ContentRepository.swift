@@ -90,21 +90,36 @@ final class ContentRepository {
         _ = try? await supplementaryDetails(for: ref, regionCode: regionCode)
     }
 
+    /// The poster tap can queue the foreground request without awaiting it.
+    /// An on-screen preload and the detail view join the same request.
+    func startSupplementaryDetails(for ref: MediaID, regionCode: String) {
+        guard cachedSupplementaryDetails(for: ref, regionCode: regionCode) == nil else { return }
+        _ = supplementaryRequest(for: ref, regionCode: regionCode, priority: .userInitiated)
+    }
+
     func supplementaryDetails(for ref: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
         if let cached = cachedSupplementaryDetails(for: ref, regionCode: regionCode) { return cached }
-        let key = supplementaryKey(for: ref, regionCode: regionCode)
-        if let pending = supplementaryRequests[key] { return try await pending.value }
+        return try await supplementaryRequest(for: ref, regionCode: regionCode, priority: nil).value
+    }
 
-        // A scrolling tile can disappear while the detail view joins the same request.
-        let request = Task { try await loadSupplementary(ref, regionCode) }
-        supplementaryRequests[key] = request
-        defer { supplementaryRequests.removeValue(forKey: key) }
-        let details = try await request.value
-        if recentSupplementary.count >= Self.supplementaryLimit,
-           let oldest = recentSupplementary.min(by: { $0.value.expires < $1.value.expires })?.key {
-            recentSupplementary.removeValue(forKey: oldest)
+    private func supplementaryRequest(
+        for ref: MediaID, regionCode: String, priority: TaskPriority?
+    ) -> Task<MediaSupplementaryDetails, Error> {
+        let key = supplementaryKey(for: ref, regionCode: regionCode)
+        if let pending = supplementaryRequests[key] { return pending }
+
+        // Keep cache insertion and cleanup on the shared task, not its first waiter.
+        let request = Task(priority: priority) {
+            defer { supplementaryRequests.removeValue(forKey: key) }
+            let details = try await loadSupplementary(ref, regionCode)
+            if recentSupplementary.count >= Self.supplementaryLimit,
+               let oldest = recentSupplementary.min(by: { $0.value.expires < $1.value.expires })?.key {
+                recentSupplementary.removeValue(forKey: oldest)
+            }
+            recentSupplementary[key] = (details, Date().addingTimeInterval(Self.supplementaryLifetime))
+            return details
         }
-        recentSupplementary[key] = (details, Date().addingTimeInterval(Self.supplementaryLifetime))
-        return details
+        supplementaryRequests[key] = request
+        return request
     }
 }

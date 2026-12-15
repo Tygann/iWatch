@@ -41,6 +41,32 @@ struct ContentRecoveryTests {
         #expect(repository.cachedSupplementaryDetails(for: media, regionCode: "US") == rated)
     }
 
+    @Test(arguments: [MediaKind.movie, MediaKind.show])
+    func tapStartsRatingAndDetailReusesTheRequest(kind: MediaKind) async throws {
+        let container = AppContainer.preview()
+        let media = MediaID(kind: kind, id: 101, traktID: nil)
+        let rated = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: "PG", videos: [])
+        let starts = TestValue(0)
+        let pending = TestValue<CheckedContinuation<MediaSupplementaryDetails, Never>?>(nil)
+        let repository = ContentRepository(library: container.libraryRepository, loadSupplementary: { _, _ in
+            starts.value += 1
+            guard starts.value == 1 else { return rated }
+            return await withCheckedContinuation { pending.value = $0 }
+        })
+
+        repository.startSupplementaryDetails(for: media, regionCode: "US")
+        while pending.value == nil { await Task.yield() }
+        #expect(repository.cachedSupplementaryDetails(for: media, regionCode: "US") == nil)
+        repository.startSupplementaryDetails(for: media, regionCode: "us")
+        let finish = Task { @MainActor in pending.value?.resume(returning: rated) }
+        let details = try await repository.supplementaryDetails(for: media, regionCode: "US")
+        await finish.value
+
+        #expect(starts.value == 1)
+        #expect(details == rated)
+        #expect(repository.cachedSupplementaryDetails(for: media, regionCode: "US") == rated)
+    }
+
     @Test
     func movieReloadFailureKeepsExistingLibraryAndCanRecover() async throws {
         let container = AppContainer.preview()

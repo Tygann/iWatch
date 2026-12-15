@@ -146,6 +146,7 @@ extension View {
 }
 
 private struct ArtworkDetailNavigation: ViewModifier {
+    @Environment(AppContainer.self) private var container
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
     @State private var bridge = MoviePushBridge()
@@ -172,6 +173,11 @@ private struct ArtworkDetailNavigation: ViewModifier {
 
     private func open(_ requested: ArtworkDetailRoute) {
         guard route == nil else { return }
+        if case let .media(ref) = requested.destination {
+            container.contentRepository.startSupplementaryDetails(
+                for: ref, regionCode: ContentRepository.currentRegion
+            )
+        }
         let flight = reduceMotion ? nil : requested.flight
         var instant = flight != nil
         #if DEBUG
