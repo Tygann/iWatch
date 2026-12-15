@@ -255,7 +255,6 @@ private struct MoviesViewBody: View {
     @Bindable var model: MoviesScreenModel
     @Environment(AppSession.self) private var session
 
-    @State private var previewsMovieMotion = false
 
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
@@ -280,12 +279,17 @@ private struct MoviesViewBody: View {
 
     var body: some View {
         NavigationStack {
-            moviesContent
+            if #available(iOS 27.1, *) {
+                MoviesToolbarEdgeReader { edge in
+                    moviesContent(usesSideToolbar: edge != nil)
+                }
+            } else {
+                moviesContent(usesSideToolbar: false)
+            }
         }
     }
 
-    // Keep the native title on a stable stack root, independent of the toolbar axis.
-    private var moviesContent: some View {
+    private func moviesContent(usesSideToolbar: Bool) -> some View {
         Group {
             if model.isLoading {
                 ProgressView()
@@ -317,8 +321,18 @@ private struct MoviesViewBody: View {
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            if #available(iOS 27.1, *) {
-                MoviesAxisToolbar(sortMenu: sortMenu, settingsButton: settingsButton)
+            if #available(iOS 27.1, *), usesSideToolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    sortMenu
+                }
+                .axisBehavior(.verticalPreferred)
+
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+
+                ToolbarItem(placement: .topBarPinnedTrailing) {
+                    settingsButton
+                }
+                .axisBehavior(.verticalPreferred)
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
                     sortMenu
@@ -330,7 +344,6 @@ private struct MoviesViewBody: View {
             }
         }
         .task {
-            previewsMovieMotion = await TransitionLabView.routeExperimentsAvailable()
         }
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
@@ -374,10 +387,9 @@ private struct MoviesViewBody: View {
                 .frame(maxWidth: .infinity, minHeight: 220)
             } else {
                 let items = sortedWatchlistItems
-                let preview = previewsMovieMotion ? items.first { $0.posterPath != nil }?.mediaID : nil
                 MediaPosterGrid { posterWidth in
                     ForEach(items) { item in
-                        movieTile(item, showTitle: true, posterWidth: posterWidth, previewsMotion: item.mediaID == preview)
+                        movieTile(item, showTitle: true, posterWidth: posterWidth)
                     }
                 }
             }
@@ -389,8 +401,6 @@ private struct MoviesViewBody: View {
     private var watchedSection: some View {
         if !model.watchedItems.isEmpty {
             let items = sortedWatchedItems
-            let wantsFallback = previewsMovieMotion && !model.watchlistItems.contains { $0.posterPath != nil }
-            let preview = wantsFallback ? items.prefix(12).first { $0.posterPath != nil }?.mediaID : nil
             MediaCollectionRow(title: "Watched") {
                 MovieCollectionView(
                     title: "Watched",
@@ -400,14 +410,14 @@ private struct MoviesViewBody: View {
                 )
             } content: {
                 ForEach(items.prefix(12)) { item in
-                    movieTile(item, showTitle: false, previewsMotion: item.mediaID == preview)
+                    movieTile(item, showTitle: false)
                 }
             }
             .padding(.bottom, 12)
         }
     }
 
-    private func movieTile(_ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110, previewsMotion: Bool) -> some View {
+    private func movieTile(_ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110) -> some View {
         MediaTile(
             ref: item.mediaID,
             title: item.title,
@@ -415,7 +425,6 @@ private struct MoviesViewBody: View {
             showTitle: showTitle,
             showsWatchlistAction: !item.isWatched,
             posterWidth: posterWidth,
-            previewsMovieMotion: previewsMotion,
             extraMenu: {
                 if item.isWatched {
                     Button {
@@ -458,24 +467,11 @@ private struct MoviesViewBody: View {
 }
 
 @available(iOS 27.1, *)
-private struct MoviesAxisToolbar<Sort: View, Settings: View>: ToolbarContent {
+private struct MoviesToolbarEdgeReader<Content: View>: View {
     @Environment(\.toolbarVerticalEdge) private var edge
-    let sortMenu: Sort
-    let settingsButton: Settings
+    @ViewBuilder let content: (HorizontalEdge?) -> Content
 
-    var body: some ToolbarContent {
-        if edge != nil {
-            ToolbarItem(placement: .topBarTrailing) { sortMenu }
-                .axisBehavior(.verticalPreferred)
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarPinnedTrailing) { settingsButton }
-                .axisBehavior(.verticalPreferred)
-        } else {
-            ToolbarItem(placement: .topBarTrailing) { sortMenu }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarTrailing) { settingsButton }
-        }
-    }
+    var body: some View { content(edge) }
 }
 
 private struct NativeMovieSortMenu: UIViewRepresentable {

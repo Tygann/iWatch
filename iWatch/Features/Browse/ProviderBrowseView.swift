@@ -75,7 +75,6 @@ struct ProviderBrowseView: View {
 
 private struct ProviderBrowseBody: View {
     @Bindable var model: ProviderBrowseModel
-    @State private var previewsProviderMotion = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var columns: [GridItem] {
@@ -98,8 +97,7 @@ private struct ProviderBrowseBody: View {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(model.providers) { provider in
                             ProviderArtworkLink(
-                                provider: provider, regionCode: model.regionCode, size: providerSize,
-                                previewsProviderMotion: previewsProviderMotion
+                                provider: provider, regionCode: model.regionCode, size: providerSize
                             )
                         }
                     }
@@ -114,7 +112,6 @@ private struct ProviderBrowseBody: View {
                 }
             }
         }
-        .task { previewsProviderMotion = await TransitionLabView.routeExperimentsAvailable() }
     }
 }
 
@@ -125,8 +122,6 @@ struct ProviderArtworkLink: View {
     let regionCode: String
     let size: CGFloat
     var showsCaption = true
-    var previewsProviderMotion = false
-    @Namespace private var navigation
 
     @Environment(\.openArtworkDetail) private var openArtworkDetail
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -139,8 +134,7 @@ struct ProviderArtworkLink: View {
                 Button {
                     openArtworkDetail(ArtworkDetailRoute(
                         destination: .provider(provider, regionCode: regionCode),
-                        flight: usesPreviewMotion ? nil : logoFlight,
-                        previewNamespace: usesPreviewMotion ? navigation : nil
+                        flight: logoFlight
                     ))
                 } label: {
                     tile
@@ -156,10 +150,6 @@ struct ProviderArtworkLink: View {
         .buttonStyle(.plain)
     }
 
-    private var usesPreviewMotion: Bool {
-        previewsProviderMotion && !reduceMotion && provider.logoPath != nil && openArtworkDetail != nil
-    }
-
     private var tile: some View {
         ServiceProviderTile(
             name: provider.name,
@@ -167,8 +157,7 @@ struct ProviderArtworkLink: View {
             size: size,
             caption: showsCaption ? provider.name : nil,
             captionWeight: .regular,
-            onLogoFrameChange: usesPreviewMotion ? nil : { logoFrame = $0 },
-            previewTransitionSource: usesPreviewMotion ? (provider.id, navigation) : nil
+            onLogoFrameChange: { logoFrame = $0 }
         )
     }
 
@@ -299,14 +288,13 @@ struct ProviderResultsView: View {
     let regionCode: String
     var logoFlight: MoviePosterFlight? = nil
     var fadesInFromLogo = false
-    var previewsBlurEntrance = false
 
     @Environment(AppContainer.self) private var container
 
     var body: some View {
         ProviderResultsContent(
             provider: provider, regionCode: regionCode, repository: container.libraryRepository,
-            logoFlight: logoFlight, fadesInFromLogo: fadesInFromLogo, previewsBlurEntrance: previewsBlurEntrance
+            logoFlight: logoFlight, fadesInFromLogo: fadesInFromLogo
         )
         .artworkDetailNavigation()
     }
@@ -319,18 +307,16 @@ private struct ProviderResultsContent: View {
     let regionCode: String
     let logoFlight: MoviePosterFlight?
     let fadesInFromLogo: Bool
-    let previewsBlurEntrance: Bool
     @State private var model: ProviderResultsModel
 
     init(
         provider: DiscoveryProvider, regionCode: String, repository: LibraryRepository,
-        logoFlight: MoviePosterFlight?, fadesInFromLogo: Bool, previewsBlurEntrance: Bool
+        logoFlight: MoviePosterFlight?, fadesInFromLogo: Bool
     ) {
         self.provider = provider
         self.regionCode = regionCode
         self.logoFlight = logoFlight
         self.fadesInFromLogo = fadesInFromLogo
-        self.previewsBlurEntrance = previewsBlurEntrance
         _model = State(initialValue: ProviderResultsModel(
             providerID: provider.id, regionCode: regionCode, repository: repository
         ))
@@ -339,7 +325,7 @@ private struct ProviderResultsContent: View {
     var body: some View {
         ProviderResultsBody(
             model: model, provider: provider, regionCode: regionCode,
-            logoFlight: logoFlight, fadesInFromLogo: fadesInFromLogo, previewsBlurEntrance: previewsBlurEntrance
+            logoFlight: logoFlight, fadesInFromLogo: fadesInFromLogo
         )
     }
 }
@@ -353,9 +339,10 @@ private struct ProviderResultsBody: View {
 
     var logoFlight: MoviePosterFlight? = nil
     var fadesInFromLogo = false
-    var previewsBlurEntrance = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.artworkContentTransition) private var contentTransition
+    @Environment(\.reportArtworkReturnTarget) private var reportArtworkReturnTarget
     @State private var showsToolbarTitle = false
     @State private var headerHeight: CGFloat = 0
     @State private var scrollTravel: CGFloat = 0
@@ -366,7 +353,12 @@ private struct ProviderResultsBody: View {
     @State private var flightFinished = false
 
     private var entranceOpacity: Double {
-        fadesInFromLogo && !reduceMotion && !entranceStarted ? 0.25 : 1
+        fadesInFromLogo && contentTransition != .blurReplace && !reduceMotion && !entranceStarted ? 0.25 : 1
+    }
+
+    private var entranceAppearance: DetailEntranceAppearance {
+        let usesBlur = contentTransition == .blurReplace && !reduceMotion
+        return DetailEntranceAppearance(opacity: entranceOpacity, softensIn: usesBlur, isSoftened: usesBlur && !entranceStarted)
     }
 
     private var showsFlyingLogo: Bool {
@@ -382,28 +374,15 @@ private struct ProviderResultsBody: View {
                     logoOpacity: hidesHeaderLogo ? 0 : 1,
                     titleOpacity: entranceOpacity,
                     viewport: logoViewport,
-                    onLogoFrameChange: updateLogoTarget
+                    onLogoFrameChange: updateLogoTarget,
+                    reportArtworkReturnTarget: reportArtworkReturnTarget
                 )
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     headerHeight = height
                     updateToolbarTitle(travel: scrollTravel, header: height)
                 }
 
-                if previewsBlurEntrance && !reduceMotion {
-                    ZStack(alignment: .top) {
-                        if model.isLoading {
-                            ProgressView()
-                                .frame(maxWidth: .infinity, minHeight: 180)
-                                .transition(AnyTransition(.blurReplace))
-                        } else {
-                            VStack(spacing: 0) { results }
-                                .transition(AnyTransition(.blurReplace))
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.27), value: model.isLoading)
-                } else {
-                    results.opacity(entranceOpacity)
-                }
+                results.modifier(entranceAppearance)
             }
         }
         .accessibilityIdentifier("provider-results-scroll")
@@ -434,7 +413,7 @@ private struct ProviderResultsBody: View {
         .task {
             guard fadesInFromLogo, !reduceMotion, !entranceStarted else { return }
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-            withAnimation(.easeOut(duration: 0.15)) { entranceStarted = true }
+            withAnimation(.easeOut(duration: contentTransition == nil ? 0.15 : 0.20)) { entranceStarted = true }
         }
         .task {
             guard logoFlight != nil, !reduceMotion else { return }
@@ -555,6 +534,7 @@ private struct ProviderResultsHeader: View {
     let titleOpacity: Double
     let viewport: Namespace.ID
     let onLogoFrameChange: (CGRect) -> Void
+    let reportArtworkReturnTarget: (@MainActor (CGRect, CGFloat) -> Void)?
 
     private let logoSize: CGFloat = 52
     private let logoCornerRadius: CGFloat = 12
@@ -576,6 +556,9 @@ private struct ProviderResultsHeader: View {
                 .frame(width: logoSize, height: logoSize)
                 .clipShape(.rect(cornerRadius: logoCornerRadius))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(viewport)).integral } action: { onLogoFrameChange($0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    reportArtworkReturnTarget?($0, logoCornerRadius)
+                }
                 .opacity(logoOpacity)
                 .accessibilityHidden(true)
             }

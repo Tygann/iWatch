@@ -8,7 +8,6 @@ struct ServiceProviderTile: View {
     var captionLineLimit = 2
     var captionWeight: Font.Weight = .semibold
     var onLogoFrameChange: ((CGRect) -> Void)? = nil
-    var previewTransitionSource: (id: Int, namespace: Namespace.ID)? = nil
 
     private var cornerRadius: CGFloat {
         max(10, size * 0.22)
@@ -43,11 +42,7 @@ struct ServiceProviderTile: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if let source = previewTransitionSource {
-                logo.matchedTransitionSource(id: source.id, in: source.namespace)
-            } else {
-                logo
-            }
+            logo
             if let caption {
                 Text(caption)
                     .font(.caption.weight(captionWeight))
