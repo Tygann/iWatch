@@ -222,6 +222,40 @@ struct TraktAuthHardeningTests {
     // MARK: Account Identity
 
     @Test
+    func diagnosticAccountCheckNeverAuthorizesSyncOrExposesIDs() async throws {
+        let auth = InMemoryTraktAuthStore()
+        await auth.save(token: validToken())
+        let reads = LockedRequestCounter()
+        MockTraktURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.httpMethod == "GET")
+            #expect(url.path == "/users/settings")
+            reads.increment()
+            let body = #"{"user":{"ids":{"trakt":42,"uuid":"Fixture-UUID"}}}"#
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockTraktURLProtocol.handler = nil }
+        let service = makeTraktService(authStore: auth, accountIdentityDiagnosticOnly: true)
+        await #expect(throws: TraktSyncAccountCheck.diagnosticCurrentIDMatches) {
+            try await service.authorizeSync(accountKey: "trakt:42")
+        }
+        await #expect(throws: TraktSyncAccountCheck.diagnosticAlternateIDMatches) {
+            try await service.authorizeSync(accountKey: "trakt:uuid:fixture-uuid")
+        }
+        await #expect(throws: TraktSyncAccountCheck.diagnosticNoIDMatches) {
+            try await service.authorizeSync(accountKey: "trakt:43")
+        }
+        await #expect(throws: TraktSyncAccountCheck.notLinked) {
+            try await service.authorizeSync(accountKey: nil)
+        }
+        #expect(reads.value == 3)
+        let interruption = SyncInterruption(stage: .account, error: TraktSyncAccountCheck.diagnosticAlternateIDMatches)
+        #expect(interruption.cause == .diagnosticAlternateIDMatches)
+        #expect(!interruption.summary.contains("42"))
+        #expect(!interruption.summary.contains("fixture"))
+    }
+
+    @Test
     func syncSessionRejectsDifferentAccountAndCannotSendAfterDisconnect() async throws {
         let auth = InMemoryTraktAuthStore()
         await auth.save(token: validToken())
@@ -316,7 +350,10 @@ private func validToken() -> TokenResponse {
     )
 }
 
-private func makeTraktService(authStore: TraktAuthStore = InMemoryTraktAuthStore()) -> TraktService {
+private func makeTraktService(
+    authStore: TraktAuthStore = InMemoryTraktAuthStore(),
+    accountIdentityDiagnosticOnly: Bool = false
+) -> TraktService {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [MockTraktURLProtocol.self]
     let session = URLSession(configuration: config)
@@ -325,7 +362,8 @@ private func makeTraktService(authStore: TraktAuthStore = InMemoryTraktAuthStore
         apiClient: api,
         clientId: "client-id",
         clientSecret: "client-secret",
-        authStore: authStore
+        authStore: authStore,
+        accountIdentityDiagnosticOnly: accountIdentityDiagnosticOnly
     )
 }
 
