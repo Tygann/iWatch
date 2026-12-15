@@ -264,6 +264,7 @@ private struct WatchlistBody: View {
                 .padding(.top, 12)
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle(model.title)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.libraryRevision) {

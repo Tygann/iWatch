@@ -117,6 +117,7 @@ struct SearchView: View {
                     ProgressView()
                 }
             }
+            .artworkDetailNavigation()
         }
         .searchable(
             text: Binding(
@@ -399,6 +400,7 @@ struct SearchCollectionView: View {
             }
             .padding(.top, 12)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

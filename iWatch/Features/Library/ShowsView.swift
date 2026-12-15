@@ -268,6 +268,7 @@ private struct ShowsViewBody: View {
                 }
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle("Shows")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -578,6 +579,7 @@ private struct ShowCollectionView: View {
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -331,8 +331,22 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Remove from Watchlist"].exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
 
+        app.buttons["Watched"].tap()
+        let collectionPoster = app.buttons["UI Test Watched Movie"]
+        XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
+        collectionPoster.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Watched"].tap()
+        XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Movies"].tap()
+
         showsTab.tap()
-        XCTAssertTrue(app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"].waitForExistence(timeout: 5))
+        let continueWatching = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(continueWatching.waitForExistence(timeout: 5))
+        continueWatching.tap()
+        XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForExistence(timeout: 5))
+        leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        XCTAssertTrue(continueWatching.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Coming Up"].exists)
         XCTAssertTrue(app.staticTexts["2 days"].exists)
 

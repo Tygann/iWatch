@@ -20,8 +20,8 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     @Namespace private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.openArtworkDetail) private var openArtworkDetail
     @State private var posterFrame: CGRect = .zero
-    private let onOpenPoster: ((MoviePosterFlight?) -> Void)?
 
     init(
         ref: MediaRef,
@@ -31,7 +31,6 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
         transitionID: MediaTileTransitionID,
-        onOpenPoster: ((MoviePosterFlight?) -> Void)? = nil,
         @ViewBuilder destination: @escaping () -> Destination,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
@@ -42,16 +41,15 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         self.showsWatchlistAction = showsWatchlistAction
         self.posterWidth = posterWidth
         self.transitionID = transitionID
-        self.onOpenPoster = onOpenPoster
         self.destination = destination
         self.extraMenu = extraMenu
     }
 
     var body: some View {
         Group {
-            if let onOpenPoster {
+            if case .media = transitionID, let openArtworkDetail {
                 Button {
-                    onOpenPoster(makePosterFlight())
+                    openArtworkDetail(ArtworkDetailRoute(destination: .media(ref), flight: makePosterFlight()))
                 } label: {
                     tileLabel(measuresPoster: true)
                 }
@@ -125,7 +123,6 @@ extension MediaTile where Destination == MediaDetailView {
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
-        onOpenPoster: ((MoviePosterFlight?) -> Void)? = nil,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
         self.init(
@@ -136,7 +133,6 @@ extension MediaTile where Destination == MediaDetailView {
             showsWatchlistAction: showsWatchlistAction,
             posterWidth: posterWidth,
             transitionID: .media(ref),
-            onOpenPoster: onOpenPoster,
             destination: { MediaDetailView(ref: ref, fadesInFromPoster: true) },
             extraMenu: extraMenu
         )

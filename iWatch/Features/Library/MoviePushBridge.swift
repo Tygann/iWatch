@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// One-shot adapter for a Movies push. Keep the SwiftUI path, back item and UIKit
+/// One-shot adapter for an artwork push. Keep the SwiftUI path, back item and UIKit
 /// interactive pop. Do not install a gesture or change navigation for other routes.
 @MainActor
 final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
@@ -109,5 +109,75 @@ private final class InstantMoviePush: NSObject, UIViewControllerAnimatedTransiti
         transitionContext.containerView.addSubview(view)
         view.layoutIfNeeded()
         transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+    }
+}
+
+enum ArtworkDetailDestination {
+    case media(MediaRef)
+    case episode(EpisodeRef)
+}
+
+struct ArtworkDetailRoute: Hashable {
+    let id = UUID()
+    let destination: ArtworkDetailDestination
+    let flight: MoviePosterFlight?
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+private struct OpenArtworkDetailKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (ArtworkDetailRoute) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var openArtworkDetail: (@MainActor (ArtworkDetailRoute) -> Void)? {
+        get { self[OpenArtworkDetailKey.self] }
+        set { self[OpenArtworkDetailKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Install on the screen, outside its lazy grids, so pushes stay on its native stack.
+    func artworkDetailNavigation() -> some View {
+        modifier(ArtworkDetailNavigation())
+    }
+}
+
+private struct ArtworkDetailNavigation: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var route: ArtworkDetailRoute?
+    @State private var bridge = MoviePushBridge()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.openArtworkDetail, open)
+            .navigationDestination(item: $route) { route in
+                switch route.destination {
+                case let .media(ref):
+                    MediaDetailView(ref: ref, posterFlight: route.flight, fadesInFromPoster: true)
+                case let .episode(ref):
+                    EpisodeView(ref: ref, bannerFlight: route.flight, fadesInFromArtwork: true)
+                }
+            }
+            .background {
+                MoviePushBridgeReader(bridge: bridge)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+
+    private func open(_ requested: ArtworkDetailRoute) {
+        guard route == nil else { return }
+        let flight = reduceMotion ? nil : requested.flight
+        var instant = flight != nil
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if !reduceMotion, arguments.contains("UITEST_MODE"), arguments.contains("UITEST_MOVIE_INSTANT_PUSH") {
+            instant = true
+        }
+        #endif
+        if instant { bridge.arm() }
+        route = ArtworkDetailRoute(destination: requested.destination, flight: flight)
     }
 }

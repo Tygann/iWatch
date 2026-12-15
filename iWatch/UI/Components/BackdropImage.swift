@@ -1,11 +1,13 @@
 // BackdropImage.swift
 import SwiftUI
+import UIKit
 
 struct BackdropImage: View {
     let path: String?
     var height: CGFloat = 220
     var fadesIn: Bool = false
     var waitsForReveal: Bool = false
+    var fallbackArtwork: UIImage?
     @Environment(\.displayScale) private var displayScale
 
     private static func decodeSize(height: CGFloat) -> CGSize {
@@ -38,7 +40,11 @@ struct BackdropImage: View {
                 .resizable()
                 .scaledToFill()
         } placeholder: {
-            Rectangle().fill(.gray.opacity(0.12))
+            if let fallbackArtwork {
+                Image(uiImage: fallbackArtwork).resizable().scaledToFill()
+            } else {
+                Rectangle().fill(.gray.opacity(0.12))
+            }
         }
         .id(url)
         .frame(height: height)
@@ -123,13 +129,14 @@ struct DetailRailBackdrop: View {
     let edge: HorizontalEdge
     var fadesIn: Bool = false
     var waitsForReveal: Bool = false
+    var fallbackArtwork: UIImage?
 
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: 220)
             .background {
-                BackdropImage(path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal)
+                BackdropImage(path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal, fallbackArtwork: fallbackArtwork)
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: edge == .leading ? .leading : .trailing) {
                         LinearGradient(

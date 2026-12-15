@@ -255,12 +255,9 @@ private struct MoviesViewBody: View {
     @Bindable var model: MoviesScreenModel
     @Environment(AppSession.self) private var session
 
-    @State private var detailRoute: MoviePosterRoute?
-    @State private var pushBridge = MoviePushBridge()
     @State private var visibleMovies: Set<MediaID> = []
     @Environment(AppContainer.self) private var container
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
@@ -323,14 +320,7 @@ private struct MoviesViewBody: View {
                 }
             }
         }
-        .navigationDestination(item: $detailRoute) { route in
-            MediaDetailView(ref: route.ref, posterFlight: route.flight, fadesInFromPoster: true)
-        }
-        .background {
-            MoviePushBridgeReader(bridge: pushBridge)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        .artworkDetailNavigation()
         .task(id: visibleMovies) {
             let candidates = visibleMovies.sorted { $0.tmdbID < $1.tmdbID }.prefix(12)
             guard !candidates.isEmpty else { return }
@@ -460,18 +450,6 @@ private struct MoviesViewBody: View {
             showTitle: showTitle,
             showsWatchlistAction: !item.isWatched,
             posterWidth: posterWidth,
-            onOpenPoster: { flight in
-                let animatedPoster = reduceMotion ? nil : flight
-                var useInstantPush = animatedPoster != nil
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
-                   ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_INSTANT_PUSH") {
-                    useInstantPush = true
-                }
-                #endif
-                if useInstantPush { pushBridge.arm() }
-                detailRoute = MoviePosterRoute(ref: item.mediaID, flight: animatedPoster)
-            },
             extraMenu: {
                 if item.isWatched {
                     Button {
@@ -519,15 +497,6 @@ private struct MoviesViewBody: View {
         }
         .onDisappear { visibleMovies.remove(item.mediaID) }
     }
-}
-
-private struct MoviePosterRoute: Hashable {
-    let id = UUID()
-    let ref: MediaRef
-    let flight: MoviePosterFlight?
-
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
-    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 @available(iOS 27.1, *)
@@ -626,6 +595,7 @@ private struct MovieCollectionView: View {
             }
             .padding(.top, 12)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import UIKit
 import SwiftData
 
 // MARK: - Episode State
@@ -222,6 +223,8 @@ struct EpisodeView: View {
 
     let ref: EpisodeRef
     let onClose: (() -> Void)?
+    private let bannerFlight: MoviePosterFlight?
+    private let fadesInFromArtwork: Bool
 
     @State private var model: EpisodeScreenModel?
 
@@ -229,15 +232,26 @@ struct EpisodeView: View {
         MediaID(kind: .show, id: ref.showId, traktID: ref.showTraktID)
     }
 
-    init(ref: EpisodeRef, onClose: (() -> Void)? = nil) {
+    init(
+        ref: EpisodeRef,
+        onClose: (() -> Void)? = nil,
+        bannerFlight: MoviePosterFlight? = nil,
+        fadesInFromArtwork: Bool = false
+    ) {
         self.ref = ref
         self.onClose = onClose
+        self.bannerFlight = bannerFlight
+        self.fadesInFromArtwork = fadesInFromArtwork
     }
 
     var body: some View {
         Group {
             if let model {
-                EpisodeViewBody(model: model)
+                EpisodeViewBody(
+                    model: model,
+                    bannerFlight: model.ref == ref ? bannerFlight : nil,
+                    fadesInFromArtwork: model.ref == ref && fadesInFromArtwork
+                )
             } else {
                 ProgressView()
             }
@@ -282,12 +296,19 @@ struct EpisodeView: View {
 
 private struct EpisodeViewBody: View {
     @Bindable var model: EpisodeScreenModel
+    let bannerFlight: MoviePosterFlight?
+    let fadesInFromArtwork: Bool
     @Environment(AppSession.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var showsNavigationTitle = false
     @State private var observedLibraryRevision: Int?
+    @State private var entranceStarted = false
+    @State private var bannerTarget: CGRect = .zero
+    @State private var bannerArrived = false
+    @State private var bannerFinished = false
 
     private var bannerShape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
@@ -316,7 +337,17 @@ private struct EpisodeViewBody: View {
                 DetailToolbarLayout { rail in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            bannerSection(details, railEdge: rail.edge)
+                            bannerSection(path: details.stillPath ?? bannerFlight?.path, railEdge: rail.edge)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                                    guard bannerFlight != nil, !reduceMotion, !bannerFinished else { return }
+                                    if bannerTarget.isEmpty, !frame.isEmpty {
+                                        if bannerFlight?.canStart == true { bannerTarget = frame }
+                                        else { bannerFinished = true }
+                                    } else if frame.integral != bannerTarget.integral {
+                                        bannerFinished = true
+                                    }
+                                }
+                                .opacity(showsMovingBanner ? 0 : 1)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -327,17 +358,57 @@ private struct EpisodeViewBody: View {
                                 creditsSection(details, rail: rail)
                             }
                             .padding(.horizontal, 20)
+                            .opacity(fadesInFromArtwork && !reduceMotion && !entranceStarted ? 0.25 : 1)
                         }
                         .padding(.bottom, 28)
                     }
                     .navigationTitle(showsNavigationTitle ? model.episodeTitle : "")
                     .navigationBarTitleDisplayMode(.inline)
-                    .ignoresSafeArea(edges: details.stillPath == nil ? [] : .top)
-                    .scrollClipDisabled(rail.edge != nil && (details.stillPath != nil || rail.inset > 0))
+                    .ignoresSafeArea(edges: details.stillPath == nil && bannerFlight == nil ? [] : .top)
+                    .scrollClipDisabled(rail.edge != nil && (details.stillPath != nil || bannerFlight != nil || rail.inset > 0))
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
+                    .task {
+                        guard fadesInFromArtwork, !reduceMotion, !entranceStarted else { return }
+                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                        withAnimation(.easeOut(duration: 0.15)) { entranceStarted = true }
+                    }
                 }
+            }
+        }
+        .overlay {
+            if let bannerFlight, showsMovingBanner {
+                GeometryReader { geometry in
+                    let origin = geometry.frame(in: .global).origin
+                    let rect = bannerArrived ? bannerTarget : bannerFlight.source
+                    Image(uiImage: bannerFlight.artwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: rect.width, height: rect.height)
+                        .clipShape(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: bannerArrived ? 0 : 12,
+                                bottomLeadingRadius: bannerArrived ? 26 : 12,
+                                bottomTrailingRadius: bannerArrived ? 26 : 12,
+                                topTrailingRadius: bannerArrived ? 0 : 12
+                            )
+                        )
+                        .offset(x: rect.minX - origin.x, y: rect.minY - origin.y)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .task(id: bannerTarget) {
+            guard showsMovingBanner else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+                withAnimation(.easeInOut(duration: 0.27)) { bannerArrived = true }
+                try await Task.sleep(for: .milliseconds(290))
+                bannerFinished = true
+            } catch {
+                // The episode was dismissed while the artwork was moving.
             }
         }
         .task(id: session.libraryRevision) {
@@ -370,12 +441,17 @@ private struct EpisodeViewBody: View {
     }
 
     // MARK: - Banner Section
+    private var showsMovingBanner: Bool {
+        bannerFlight != nil && !reduceMotion && !bannerTarget.isEmpty && !bannerFinished
+    }
+
     @ViewBuilder
-    private func bannerSection(_ details: EpisodeDetails, railEdge: HorizontalEdge?) -> some View {
-        if let stillPath = details.stillPath, let railEdge {
-            DetailRailBackdrop(path: stillPath, edge: railEdge)
-        } else if let stillPath = details.stillPath {
-            BackdropImage(path: stillPath)
+    private func bannerSection(path: String?, railEdge: HorizontalEdge?) -> some View {
+        let fallback = bannerFlight?.path == path ? bannerFlight?.artwork : nil
+        if let path, let railEdge {
+            DetailRailBackdrop(path: path, edge: railEdge, fallbackArtwork: fallback)
+        } else if let path {
+            BackdropImage(path: path, fallbackArtwork: fallback)
                 .frame(height: 220)
                 .clipShape(bannerShape)
                 .backgroundExtensionEffect()

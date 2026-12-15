@@ -250,6 +250,7 @@ struct ProviderResultsView: View {
                 }
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle(provider.name)
         .navigationBarTitleDisplayMode(.inline)
     }
