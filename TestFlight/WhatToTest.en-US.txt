@@ -1,3 +1,4 @@
 • In the Movies tab, open the first To Watch poster with artwork (or the first Watched poster if To Watch has none). Look for the softer detail entrance instead of the quick fade.
 • On that same title, try the back arrow, a completed swipe, and a swipe you cancel halfway. The transition uses iOS’s native zoom to return toward the tapped poster. Other tiles are unchanged so you can compare.
 • Open a provider from the Services row in Search or the full Services grid. Check the Blur Replace effect as its titles load, and try returning to the logo with the arrow and by swiping. Filters and the scrolling title should behave as before.
+• On Duo, open any service, scroll past the logo, and keep scrolling. The native provider title should appear at the same point, with the Soft top scroll edge. Scroll back to see the logo header again. Filters should stay put.

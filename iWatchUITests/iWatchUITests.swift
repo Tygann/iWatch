@@ -291,19 +291,8 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testLaunchTabsProviderHeaderKeepsTitleWhileScrolled() {
-        verifyProviderScrollTitle(forceContentTitle: false)
-    }
-
-    @MainActor
-    func testLaunchTabsProviderContentTitleWithVerticalToolbar() {
-        verifyProviderScrollTitle(forceContentTitle: true)
-    }
-
-    @MainActor
-    private func verifyProviderScrollTitle(forceContentTitle: Bool) {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]
-        if forceContentTitle { app.launchArguments.append("UITEST_PROVIDER_CONTENT_TITLE") }
         app.launch()
         let search = app.tabBars.buttons["Search"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -314,7 +303,7 @@ final class iWatchUITests: XCTestCase {
         provider.tap()
         let scroll = app.scrollViews["provider-results-scroll"]
         let header = app.staticTexts["provider-header-name"]
-        let title = app.staticTexts["provider-toolbar-title"]
+        let title = app.navigationBars.staticTexts["Fixture Service"]
         let filter = app.buttons["Filters"]
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertTrue(filter.exists)
