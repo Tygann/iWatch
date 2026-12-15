@@ -290,6 +290,40 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsProviderHeaderKeepsTitleWhileScrolled() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]
+        app.launch()
+        let search = app.tabBars.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+
+        let provider = app.buttons["Fixture Service"]
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        let scroll = app.scrollViews["provider-results-scroll"]
+        let header = app.staticTexts["provider-header-name"]
+        let title = app.staticTexts["provider-toolbar-title"]
+        let filter = app.buttons["Filters"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.exists)
+        XCTAssertFalse(title.exists)
+        XCTAssertTrue(scroll.exists)
+        scroll.swipeUp()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        scroll.swipeUp()
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(filter.exists)
+        for _ in 0..<4 {
+            if !title.exists { break }
+            scroll.swipeDown()
+        }
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(header.isHittable)
+        XCTAssertTrue(filter.exists)
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]

@@ -21,6 +21,8 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(AppContainer.self) private var container
+    @State private var isPosterVisible = false
     @State private var posterFrame: CGRect = .zero
 
     init(
@@ -65,6 +67,20 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .onScrollVisibilityChange(threshold: 0.45) { isPosterVisible = $0 }
+        .task(id: isPosterVisible ? transitionID : nil) {
+            guard isPosterVisible, case .media = transitionID, !Task.isCancelled else { return }
+            // Ignore fly-by tiles, but start while the poster is on screen rather than on tap.
+            do { try await Task.sleep(for: .milliseconds(75)) } catch { return }
+            let repository = container.contentRepository
+            async let rating: Void = repository.warmSupplementaryDetails(
+                for: ref, regionCode: ContentRepository.currentRegion
+            )
+            await repository.warmDetailBackdrop(for: ref) { path in
+                await BackdropImage.warm(path: path, displayScale: displayScale)
+            }
+            await rating
+        }
         .contextMenu {
             NavigationLink {
                 destination()

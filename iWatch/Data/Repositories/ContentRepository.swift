@@ -10,6 +10,8 @@ final class ContentRepository {
     private static let supplementaryLimit = 24
     static let supplementaryWarmLimit = 4
     private var lastSupplementaryWarm: [Date] = []
+    private var lastBackdropWarm: [Date] = []
+    private var activeBackdropWarms: Set<String> = []
     private var recentSupplementary: [String: (details: MediaSupplementaryDetails, expires: Date)] = [:]
     private var supplementaryRequests: [String: Task<MediaSupplementaryDetails, Error>] = [:]
 
@@ -36,8 +38,28 @@ final class ContentRepository {
         try await library.mediaDetails(for: ref, forceRefresh: forceRefresh)
     }
 
-    func cachedBackdropPath(for ref: MediaID) async throws -> String? {
-        try await library.cachedBackdropPath(for: ref)
+    func warmDetailBackdrop(for ref: MediaID, prepare: (String) async -> Void) async {
+        let key = ref.stableKey
+        guard !Task.isCancelled, !activeBackdropWarms.contains(key) else { return }
+        let now = Date()
+        lastBackdropWarm.removeAll { now.timeIntervalSince($0) >= 10 }
+        guard lastBackdropWarm.count < Self.supplementaryWarmLimit else { return }
+        lastBackdropWarm.append(now)
+        activeBackdropWarms.insert(key)
+        defer { activeBackdropWarms.remove(key) }
+
+        // Lightweight suggestions may only have a poster. Reuse the normal detail
+        // request in that case; a subsequent tap joins the repository's in-flight fetch.
+        let cachedPath = try? await library.cachedBackdropPath(for: ref)
+        guard !Task.isCancelled else { return }
+        let path: String?
+        if let cachedPath, !cachedPath.isEmpty {
+            path = cachedPath
+        } else {
+            path = try? await details(for: ref).backdropPath
+        }
+        guard !Task.isCancelled, let path, !path.isEmpty else { return }
+        await prepare(path)
     }
 
     func cachedEpisodes(for showID: MediaID, seasonNumber: Int) async throws -> [EpisodeDetails] {

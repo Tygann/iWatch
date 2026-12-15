@@ -498,6 +498,7 @@ private struct MediaDetailBody: View {
     @State private var posterArrived = false
     @State private var posterFlightFinished = false
     @State private var detailEntranceStarted = false
+    @State private var lateCertificationVisible = false
 
     @Environment(AppSession.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -639,9 +640,9 @@ private struct MediaDetailBody: View {
     @ViewBuilder
     private func bannerSection(backdropPath: String?, railEdge: HorizontalEdge?) -> some View {
         if let backdropPath, let railEdge {
-            DetailRailBackdrop(path: backdropPath, edge: railEdge)
+            DetailRailBackdrop(path: backdropPath, edge: railEdge, fadesIn: true)
         } else if let backdropPath {
-            BackdropImage(path: backdropPath)
+            BackdropImage(path: backdropPath, fadesIn: true)
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
                     EmptyView()
@@ -949,10 +950,27 @@ private struct MediaDetailBody: View {
         if !metrics.isEmpty {
             DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                 HStack(alignment: .center, spacing: 0) {
-                    ForEach(metrics) { metric in
-                        if metric.id != metrics.first?.id { metricDivider }
+                    ForEach(primaryMetrics) { metric in
+                        if metric.id != primaryMetrics.first?.id { metricDivider }
                         detailMetric(metric)
                             .frame(minWidth: columnWidth)
+                    }
+                    if let certification {
+                        Group {
+                            if !primaryMetrics.isEmpty { metricDivider }
+                            detailMetric(certification)
+                                .frame(minWidth: columnWidth)
+                        }
+                        .opacity(!detailEntranceStarted || reduceMotion || lateCertificationVisible ? 1 : 0)
+                        .task {
+                            guard detailEntranceStarted, !reduceMotion, !lateCertificationVisible else {
+                                lateCertificationVisible = true
+                                return
+                            }
+                            // If the rating missed the screen's fade, reveal only the new cell.
+                            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                            withAnimation(.easeOut(duration: 0.16)) { lateCertificationVisible = true }
+                        }
                     }
                 }
                 .padding(.vertical, 12)

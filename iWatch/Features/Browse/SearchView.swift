@@ -48,6 +48,13 @@ final class SearchScreenModel {
 
     func bootstrap() async {
         guard trending.isEmpty && providers.isEmpty else { return }
+        #if DEBUG
+        if ProviderHeaderTestFixture.isEnabled {
+            ProviderHeaderTestFixture.seedLogo()
+            providers = [ProviderHeaderTestFixture.provider]
+            return
+        }
+        #endif
         async let loadedTrending = try? repository.mixedTrending()
         async let loadedProviders = try? repository.watchProviders(regionCode: regionCode)
         let (trending, providers) = await (loadedTrending, loadedProviders)

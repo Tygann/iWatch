@@ -255,10 +255,6 @@ private struct MoviesViewBody: View {
     @Bindable var model: MoviesScreenModel
     @Environment(AppSession.self) private var session
 
-    @State private var visibleMovies: Set<MediaID> = []
-    @Environment(AppContainer.self) private var container
-    @Environment(\.displayScale) private var displayScale
-
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
 
@@ -321,32 +317,6 @@ private struct MoviesViewBody: View {
             }
         }
         .artworkDetailNavigation()
-        .task(id: visibleMovies) {
-            let candidates = visibleMovies.sorted { $0.tmdbID < $1.tmdbID }.prefix(12)
-            guard !candidates.isEmpty else { return }
-            // Debounce fast scrolling; decode at most one backdrop at a time.
-            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-            for id in candidates {
-                guard !Task.isCancelled else { return }
-                guard let path = try? await container.contentRepository.cachedBackdropPath(for: id),
-                      !Task.isCancelled else { continue }
-                await BackdropImage.warm(path: path, displayScale: displayScale)
-            }
-        }
-        .task(id: visibleMovies) {
-            // Prioritize the visible posters in reading order, not provider ID order.
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            let region = ContentRepository.currentRegion
-            let visibleInReadingOrder = (sortedWatchlistItems + Array(sortedWatchedItems.prefix(12)))
-                .map(\.mediaID)
-                .filter { visibleMovies.contains($0) }
-            var seen: Set<MediaID> = []
-            for id in visibleInReadingOrder.filter({ seen.insert($0).inserted })
-                .prefix(ContentRepository.supplementaryWarmLimit) {
-                guard !Task.isCancelled else { return }
-                await container.contentRepository.warmSupplementaryDetails(for: id, regionCode: region)
-            }
-        }
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -488,14 +458,6 @@ private struct MoviesViewBody: View {
             }
         }
         .frame(width: posterWidth)
-        .onScrollVisibilityChange(threshold: 0.20) { visible in
-            if visible {
-                visibleMovies.insert(item.mediaID)
-            } else {
-                visibleMovies.remove(item.mediaID)
-            }
-        }
-        .onDisappear { visibleMovies.remove(item.mediaID) }
     }
 }
 

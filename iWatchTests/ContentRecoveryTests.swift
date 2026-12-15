@@ -12,10 +12,10 @@ struct ContentRecoveryTests {
         #expect(UserFacingError.message(for: AppError.rateLimited(retryAfter: 30)).contains("Wait"))
     }
 
-    @Test
-    func movieDetailJoinsRatingPrewarmAfterTileDisappears() async throws {
+    @Test(arguments: [MediaKind.movie, MediaKind.show])
+    func mediaDetailJoinsRatingPrewarmAfterTileDisappears(kind: MediaKind) async throws {
         let container = AppContainer.preview()
-        let movie = MediaID(kind: .movie, id: 101, traktID: nil)
+        let media = MediaID(kind: kind, id: 101, traktID: nil)
         let rated = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: "PG", videos: [])
         let providerCalls = TestValue(0)
         let pending = TestValue<CheckedContinuation<MediaSupplementaryDetails, Never>?>(nil)
@@ -25,20 +25,20 @@ struct ContentRecoveryTests {
             return await withCheckedContinuation { pending.value = $0 }
         })
 
-        let warm = Task { await repository.warmSupplementaryDetails(for: movie, regionCode: "US") }
+        let warm = Task { await repository.warmSupplementaryDetails(for: media, regionCode: "US") }
         while pending.value == nil { await Task.yield() }
         warm.cancel()
         let finishProvider = Task { @MainActor in
             pending.value?.resume(returning: rated)
             pending.value = nil
         }
-        let details = try await repository.supplementaryDetails(for: movie, regionCode: "us")
+        let details = try await repository.supplementaryDetails(for: media, regionCode: "us")
         await finishProvider.value
         await warm.value
 
         #expect(details.certification == "PG")
         #expect(providerCalls.value == 1)
-        #expect(repository.cachedSupplementaryDetails(for: movie, regionCode: "US") == rated)
+        #expect(repository.cachedSupplementaryDetails(for: media, regionCode: "US") == rated)
     }
 
     @Test

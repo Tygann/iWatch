@@ -21,6 +21,14 @@ private final class ProviderBrowseModel {
     }
 
     func load() async {
+        #if DEBUG
+        if ProviderHeaderTestFixture.isEnabled {
+            ProviderHeaderTestFixture.seedLogo()
+            providers = [ProviderHeaderTestFixture.provider]
+            isLoading = false
+            return
+        }
+        #endif
         isLoading = true
         defer { isLoading = false }
         do {
@@ -190,6 +198,13 @@ private final class ProviderResultsModel {
     }
 
     func load() async {
+        #if DEBUG
+        if ProviderHeaderTestFixture.isEnabled {
+            items = ProviderHeaderTestFixture.items
+            isLoading = false
+            return
+        }
+        #endif
         let requestedScope = mediaScope
         let requestedOfferType = offerType
         isLoading = true
@@ -272,28 +287,44 @@ struct ProviderResultsView: View {
     var fadesInFromLogo = false
 
     @Environment(AppContainer.self) private var container
-    @State private var model: ProviderResultsModel?
 
     var body: some View {
-        Group {
-            if let model {
-                ProviderResultsBody(
-                    model: model, provider: provider, regionCode: regionCode,
-                    logoFlight: logoFlight, fadesInFromLogo: fadesInFromLogo
-                )
-            } else {
-                ProgressView().onAppear {
-                    model = ProviderResultsModel(
-                        providerID: provider.id,
-                        regionCode: regionCode,
-                        repository: container.libraryRepository
-                    )
-                }
-                .navigationTitle(provider.name)
-            }
-        }
+        ProviderResultsContent(
+            provider: provider, regionCode: regionCode, repository: container.libraryRepository,
+            logoFlight: logoFlight, fadesInFromLogo: fadesInFromLogo
+        )
         .artworkDetailNavigation()
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Own the results model from the first frame. Starting on a different screen
+/// would briefly install a title and move the logo's landing point.
+private struct ProviderResultsContent: View {
+    let provider: DiscoveryProvider
+    let regionCode: String
+    let logoFlight: MoviePosterFlight?
+    let fadesInFromLogo: Bool
+    @State private var model: ProviderResultsModel
+
+    init(
+        provider: DiscoveryProvider, regionCode: String, repository: LibraryRepository,
+        logoFlight: MoviePosterFlight?, fadesInFromLogo: Bool
+    ) {
+        self.provider = provider
+        self.regionCode = regionCode
+        self.logoFlight = logoFlight
+        self.fadesInFromLogo = fadesInFromLogo
+        _model = State(initialValue: ProviderResultsModel(
+            providerID: provider.id, regionCode: regionCode, repository: repository
+        ))
+    }
+
+    var body: some View {
+        ProviderResultsBody(
+            model: model, provider: provider, regionCode: regionCode,
+            logoFlight: logoFlight, fadesInFromLogo: fadesInFromLogo
+        )
     }
 }
 
@@ -309,7 +340,10 @@ private struct ProviderResultsBody: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsToolbarTitle = false
+    @State private var headerHeight: CGFloat = 0
+    @State private var scrollTravel: CGFloat = 0
     @State private var entranceStarted = false
+    @Namespace private var logoViewport
     @State private var logoTarget: CGRect = .zero
     @State private var logoArrived = false
     @State private var flightFinished = false
@@ -328,28 +362,39 @@ private struct ProviderResultsBody: View {
                 ProviderResultsHeader(
                     provider: provider,
                     fallbackLogo: logoFlight?.artwork,
-                    logoOpacity: showsFlyingLogo ? 0 : 1,
+                    logoOpacity: hidesHeaderLogo ? 0 : 1,
                     titleOpacity: entranceOpacity,
+                    viewport: logoViewport,
                     onLogoFrameChange: updateLogoTarget
                 )
-                .onScrollVisibilityChange(threshold: 0.01) { isVisible in
-                    showsToolbarTitle = !isVisible
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    headerHeight = height
+                    updateToolbarTitle(travel: scrollTravel, header: height)
                 }
 
                 results.opacity(entranceOpacity)
             }
         }
+        .accessibilityIdentifier("provider-results-scroll")
+        .coordinateSpace(name: logoViewport)
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            (geometry.contentOffset.y + geometry.contentInsets.top).rounded()
+        } action: { _, travel in
+            scrollTravel = travel
+            updateToolbarTitle(travel: travel, header: headerHeight)
+        }
         .overlay {
             if let logoFlight, showsFlyingLogo {
                 GeometryReader { geometry in
                     let origin = geometry.frame(in: .global).origin
-                    let rect = logoArrived ? logoTarget : logoFlight.source
+                    let start = logoFlight.source.offsetBy(dx: -origin.x, dy: -origin.y)
+                    let rect = logoArrived ? logoTarget : start
                     Image(uiImage: logoFlight.artwork)
                         .resizable()
-                        .scaledToFit()
+                        .scaledToFill()
                         .frame(width: rect.width, height: rect.height)
-                        .clipShape(.rect(cornerRadius: logoArrived ? 12 : max(10, logoFlight.source.width * 0.22)))
-                        .offset(x: rect.minX - origin.x, y: rect.minY - origin.y)
+                        .clipShape(.rect(cornerRadius: logoArrived ? 12 : max(10, start.width * 0.22)))
+                        .position(x: rect.midX, y: rect.midY)
                 }
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
@@ -360,23 +405,43 @@ private struct ProviderResultsBody: View {
             do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
             withAnimation(.easeOut(duration: 0.15)) { entranceStarted = true }
         }
-        .task(id: logoTarget) {
+        .task {
+            guard logoFlight != nil, !reduceMotion else { return }
+            // If the header cannot supply a landing point, reveal its normal image.
+            do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
+            if logoTarget.isEmpty { flightFinished = true }
+        }
+        .task(id: !logoTarget.isEmpty) {
             guard showsFlyingLogo else { return }
+            // Let the overlay render at the tap position before moving it. The
+            // task's identity must not depend on transient layout coordinates.
             do {
-                try await Task.sleep(for: .milliseconds(20))
-                withAnimation(.easeInOut(duration: 0.27)) { logoArrived = true }
-                try await Task.sleep(for: .milliseconds(290))
-                flightFinished = true
+                try await Task.sleep(for: .milliseconds(32))
+                withAnimation(.easeInOut(duration: 0.27), completionCriteria: .removed) {
+                    logoArrived = true
+                } completion: {
+                    flightFinished = true
+                }
             } catch {
-                // The user left before the artwork reached the header.
+                // The destination was dismissed before the flight started.
             }
         }
-        .navigationTitle(showsToolbarTitle ? provider.name : "")
+        .navigationTitle("")
         .task(id: model.filterID) {
             guard model.loadsRemotely else { return }
             await model.load()
         }
         .toolbar {
+            // Keep the toolbar structure constant while scrolling. Changing
+            // navigationTitle here reflows the Duo chrome and its scroll insets.
+            ToolbarItem(placement: .principal) {
+                Text(provider.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .opacity(showsToolbarTitle ? 1 : 0)
+                    .accessibilityIdentifier("provider-toolbar-title")
+                    .accessibilityHidden(!showsToolbarTitle)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Section("Media Type") {
@@ -403,14 +468,27 @@ private struct ProviderResultsBody: View {
         }
     }
 
+    private var hidesHeaderLogo: Bool {
+        // Do not flash the logo at the destination before the overlay mounts.
+        logoFlight != nil && !reduceMotion && !flightFinished
+    }
+
     private func updateLogoTarget(_ frame: CGRect) {
-        guard let logoFlight, !reduceMotion, !flightFinished else { return }
-        if logoTarget.isEmpty, !frame.isEmpty {
-            if logoFlight.canStart { logoTarget = frame }
-            else { flightFinished = true }
-        } else if frame.integral != logoTarget.integral {
+        guard let logoFlight, !reduceMotion, !flightFinished, !frame.isEmpty else { return }
+        if logoTarget.isEmpty, !logoFlight.canStart {
             flightFinished = true
+        } else {
+            logoTarget = frame
         }
+    }
+
+    private func updateToolbarTitle(travel: CGFloat, header: CGFloat) {
+        guard header > 0 else { return }
+        // Keep small bounces or inset changes near the edge from flipping
+        // between title locations on successive frames.
+        let boundary = header - (showsToolbarTitle ? 8 : 0)
+        let visible = travel >= boundary
+        if visible != showsToolbarTitle { showsToolbarTitle = visible }
     }
 
     @ViewBuilder
@@ -450,6 +528,7 @@ private struct ProviderResultsHeader: View {
     let fallbackLogo: UIImage?
     let logoOpacity: Double
     let titleOpacity: Double
+    let viewport: Namespace.ID
     let onLogoFrameChange: (CGRect) -> Void
 
     private let logoSize: CGFloat = 52
@@ -471,7 +550,7 @@ private struct ProviderResultsHeader: View {
                 }
                 .frame(width: logoSize, height: logoSize)
                 .clipShape(.rect(cornerRadius: logoCornerRadius))
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onLogoFrameChange($0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(viewport)).integral } action: { onLogoFrameChange($0) }
                 .opacity(logoOpacity)
                 .accessibilityHidden(true)
             }
@@ -481,6 +560,7 @@ private struct ProviderResultsHeader: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("provider-header-name")
                 .opacity(titleOpacity)
         }
         .frame(maxWidth: .infinity)
@@ -489,6 +569,38 @@ private struct ProviderResultsHeader: View {
         .padding(.bottom, 18)
     }
 }
+
+#if DEBUG
+@MainActor
+enum ProviderHeaderTestFixture {
+    static var isEnabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("UITEST_PROVIDER_HEADER")
+    }
+
+    static let provider = DiscoveryProvider(
+        id: 8, name: "Fixture Service", logoPath: "/test-provider-header.png", displayPriority: 1
+    )
+
+    static func seedLogo() {
+        guard let url = ImageURLBuilder.make(provider.logoPath, size: .profile) else { return }
+        let baseSize = CGSize(width: 64, height: 64)
+        let image = UIGraphicsImageRenderer(size: baseSize).image { context in
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(origin: .zero, size: baseSize))
+        }
+        for pointSize in [52, 64, 72] as [CGFloat] {
+            for scale in [1, 2, 3] as [CGFloat] {
+                let size = CGSize(width: pointSize, height: pointSize)
+                let pixels = ArtworkLoader.pixelSize(for: size, displayScale: scale)
+                ArtworkMemoryCache.shared.insert(image, forKey: ArtworkLoader.cacheKey(url: url, pixelSize: pixels))
+            }
+        }
+    }
+    static let items = (1...36).map {
+        SearchItem(id: 4_000 + $0, kind: .movie, title: "Provider Fixture \($0)", posterPath: nil, year: "2025")
+    }
+}
+#endif
 
 // MARK: - Previews
 
