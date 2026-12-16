@@ -324,9 +324,9 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
-    func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
+    func testLaunchTabsMoviePosterReturnKeepsNativeBack() {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_ARTWORK_RETURN_FRAMES", "UITEST_PROVIDER_HEADER"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_ARTWORK_RETURN_FRAMES"]
         app.launch()
 
         let movieTile = app.buttons["UI Test Movie"]
@@ -334,8 +334,17 @@ final class iWatchUITests: XCTestCase {
         movieTile.tap()
         let status = app.buttons["Viewing status: Watchlist"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
-        verifyArtworkReturn(in: app, destination: status, source: movieTile, backLabel: "Movies")
+        verifyArtworkReturn(
+            in: app, destination: status, source: movieTile, backLabel: "Movies", expectedArtwork: "Movie poster"
+        )
 
+    }
+
+    @MainActor
+    func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_ARTWORK_RETURN_FRAMES", "UITEST_PROVIDER_HEADER"]
+        app.launch()
         verifyProviderArtworkReturn(in: app, expectsArtwork: true)
     }
 
@@ -360,28 +369,31 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Filters"].exists)
         verifyArtworkReturn(
             in: app, destination: header, source: provider, backLabel: "Search",
-            swipeHeight: 0.28, expectsProviderArtwork: expectsArtwork
+            swipeHeight: 0.28, expectedArtwork: expectsArtwork ? "Service logo" : nil
         )
     }
 
     @MainActor
     private func verifyArtworkReturn(
         in app: XCUIApplication, destination: XCUIElement, source: XCUIElement, backLabel: String,
-        swipeHeight: CGFloat = 0.48, expectsProviderArtwork: Bool = false
+        swipeHeight: CGFloat = 0.48, expectedArtwork: String? = nil
     ) {
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: swipeHeight))
-        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: swipeHeight))
-        edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
+        // Cross the gesture's begin threshold, then hold under the pop's
+        // midpoint so the coordinator has time to render before cancellation.
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: expectedArtwork == nil ? 0.12 : 0.32, dy: swipeHeight))
+        edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.55)
+        var failures: [String] = []
         XCTAssertTrue(destination.waitForExistence(timeout: 5))
-        assertProviderArtworkOutcome("cancelled")
+        assertArtworkOutcome("cancelled")
 
         // Explicit velocity and a long stroke exercise native interactive pop
         // rather than relying on the simulator's default drag velocity.
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: swipeHeight))
-        edge.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        edge.press(forDuration: 0.01, thenDragTo: end, withVelocity: expectedArtwork == nil ? .fast : .default, thenHoldForDuration: expectedArtwork == nil ? 0 : 0.18)
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
-        assertProviderArtworkOutcome("swipe")
+        assertArtworkOutcome("swipe")
 
         source.tap()
         XCTAssertTrue(destination.waitForExistence(timeout: 5))
@@ -392,18 +404,47 @@ final class iWatchUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
-        assertProviderArtworkOutcome("back")
+        assertArtworkOutcome("back")
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: " | "))
 
-        func assertProviderArtworkOutcome(_ expected: String) {
-            guard expectsProviderArtwork else { return }
-            let outcome = app.staticTexts.matching(identifier: "provider-return-artwork-outcome")
+        func assertArtworkOutcome(_ expected: String) {
+            guard let expectedArtwork else { return }
+            let outcome = app.staticTexts.matching(identifier: "artwork-return-frame-outcome")
                 .matching(NSPredicate(format: "label == %@", expected)).firstMatch
-            XCTAssertTrue(outcome.waitForExistence(timeout: 5), "Missing mid-transition service artwork frame: \(expected)")
+            if !outcome.waitForExistence(timeout: 5) {
+                let reported = app.staticTexts.matching(identifier: "artwork-return-frame-outcome")
+                    .allElementsBoundByIndex.map(\.label)
+                failures.append("Missing mid-transition artwork frame for \(expectedArtwork): \(expected) [\(reported.joined(separator: ", "))]")
+            }
             let frame = XCTAttachment(screenshot: app.screenshot())
-            frame.name = "Service artwork return, captured presentation frame (\(expected))"
+            frame.name = "\(expectedArtwork) return, captured presentation frame (\(expected))"
             frame.lifetime = .keepAlways
             add(frame)
         }
+    }
+
+    @MainActor
+    func testLaunchTabsContinueWatchingPreviewKeepsEpisodeHeaderAndBack() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW"]
+        app.launch()
+        let shows = app.tabBars.buttons["Shows"]
+        XCTAssertTrue(shows.waitForExistence(timeout: 10))
+        shows.tap()
+        let tile = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.tap()
+        let heading = app.staticTexts["S1 E2 • Second Look"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        let entry = XCTAttachment(screenshot: app.screenshot())
+        entry.name = "Continue Watching episode header after opening"
+        entry.lifetime = .keepAlways
+        add(entry)
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.exists)
+        back.tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
