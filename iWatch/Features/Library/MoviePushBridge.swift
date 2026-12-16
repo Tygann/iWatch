@@ -113,6 +113,10 @@ private final class ArtworkReturn {
     var target: CGRect = .zero
     var targetRadius: CGFloat = 0
     private var active = false
+    #if DEBUG
+    var renderedSample: ((UIImage) -> Void)?
+    var report: ((String) -> Void)?
+    #endif
 
     init(flight: MoviePosterFlight, sourceRadius: CGFloat, windowSize: CGSize) {
         self.flight = flight
@@ -139,7 +143,7 @@ private final class ArtworkReturn {
         overlay.isUserInteractionEnabled = false
         overlay.accessibilityElementsHidden = true
         overlay.clipsToBounds = true
-        overlay.backgroundColor = from.backgroundColor ?? .systemBackground
+        overlay.backgroundColor = .systemBackground
 
         // Ignore the native page translation; the snapshots are stationary and
         // the coordinator drives both the crossfade and artwork motion on swipes.
@@ -161,15 +165,30 @@ private final class ArtworkReturn {
         container.addSubview(overlay)
         active = true
 
+        #if DEBUG
+        let visualProbe = renderedSample.map { capture in
+            ArtworkReturnVisualProbe(overlay: overlay, artwork: artwork, outgoing: outgoing, incoming: incoming,
+                                     start: start, finish: finish, capture: capture)
+        }
+        #endif
         let registered = coordinator.animateAlongsideTransition(in: container, animation: { _ in
             incoming.alpha = 1
             outgoing.alpha = 0
             artwork.frame = finish
             artwork.layer.cornerRadius = self.sourceRadius
-        }, completion: { _ in
+        }, completion: { context in
+            #if DEBUG
+            visualProbe?.stop()
+            if visualProbe?.didCapture == true {
+                self.report?(context.isCancelled ? "cancelled" : (context.initiallyInteractive ? "swipe" : "back"))
+            }
+            #endif
             overlay.removeFromSuperview()
             self.active = false
         })
+        #if DEBUG
+        if registered { visualProbe?.startCapture() }
+        #endif
         if !registered {
             overlay.removeFromSuperview()
             active = false
@@ -201,71 +220,109 @@ struct MoviePushBridgeReader: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
 
-/// Keeps the native controller's transition intact. Only the service logo
-/// travels in the coordinator's stationary container; neither page is copied.
+/// Observes service return without replacing or steering native navigation.
 @MainActor
 private final class ProviderLogoReturn {
-    let flight: MoviePosterFlight
-    let sourceRadius: CGFloat
-    let windowSize: CGSize
+    private let composite: ArtworkReturn
     weak var sourceController: UIViewController?
-    var target: CGRect = .zero
-    var targetRadius: CGFloat = 0
-    private var active = false
+
+    var target: CGRect {
+        get { composite.target }
+        set { composite.target = newValue }
+    }
+
+    var targetRadius: CGFloat {
+        get { composite.targetRadius }
+        set { composite.targetRadius = newValue }
+    }
+
     #if DEBUG
-    var report: ((String) -> Void)?
+    var report: ((String) -> Void)? {
+        get { composite.report }
+        set { composite.report = newValue }
+    }
+
+    var renderedSample: ((UIImage) -> Void)? {
+        get { composite.renderedSample }
+        set { composite.renderedSample = newValue }
+    }
     #endif
 
     init(flight: MoviePosterFlight, sourceRadius: CGFloat, window: UIWindow, source: UIViewController) {
-        self.flight = flight
-        self.sourceRadius = sourceRadius
-        windowSize = window.bounds.size
+        composite = ArtworkReturn(flight: flight, sourceRadius: sourceRadius, windowSize: window.bounds.size)
         sourceController = source
     }
 
     func observe(_ coordinator: (any UIViewControllerTransitionCoordinator)?) {
-        guard !active, let coordinator, let sourceController,
+        guard let coordinator, let sourceController,
               coordinator.viewController(forKey: .to) === sourceController,
               coordinator.viewController(forKey: .from) != nil else { return }
-        let container = coordinator.containerView
-        guard let window = container.window ?? sourceController.viewIfLoaded?.window,
-              window.bounds.size == windowSize,
-              !target.isEmpty, !flight.source.isEmpty else { return }
-        let start = container.convert(target, from: window)
-        let finish = container.convert(flight.source, from: window)
-        let visible = container.bounds.insetBy(dx: -1, dy: -1)
-        guard !start.isEmpty, !finish.isEmpty,
-              visible.contains(start), visible.contains(finish) else { return }
-
-        let logo = UIImageView(image: flight.artwork)
-        logo.frame = start
-        logo.contentMode = .scaleAspectFill
-        logo.clipsToBounds = true
-        logo.layer.cornerCurve = .continuous
-        logo.layer.cornerRadius = targetRadius
-        logo.isUserInteractionEnabled = false
-        logo.accessibilityElementsHidden = true
-        container.addSubview(logo)
-        active = true
-        let registered = coordinator.animateAlongsideTransition(in: container, animation: { _ in
-            logo.frame = finish
-            logo.layer.cornerRadius = self.sourceRadius
-        }, completion: { context in
-            logo.removeFromSuperview()
-            self.active = false
-            #if DEBUG
-            let outcome = context.isCancelled ? "cancelled" : (context.initiallyInteractive ? "swipe" : "back")
-            if logo.frame == finish || context.isCancelled {
-                self.report?(outcome)
-            }
-            #endif
-        })
-        if !registered {
-            logo.removeFromSuperview()
-            active = false
-        }
+        composite.animate(alongside: coordinator)
     }
 }
+
+#if DEBUG
+/// On test launches only, require a real in-flight presentation frame, not
+/// UIKit's already-committed model layer endpoints.
+@MainActor
+private final class ArtworkReturnVisualProbe: NSObject {
+    private let overlay: UIView
+    private let artwork: UIImageView
+    private let outgoing: UIView
+    private let incoming: UIView
+    private let start: CGRect
+    private let finish: CGRect
+    private let capture: (UIImage) -> Void
+    private var displayLink: CADisplayLink?
+    private(set) var didCapture = false
+
+    init(overlay: UIView, artwork: UIImageView, outgoing: UIView, incoming: UIView,
+         start: CGRect, finish: CGRect, capture: @escaping (UIImage) -> Void) {
+        self.overlay = overlay
+        self.artwork = artwork
+        self.outgoing = outgoing
+        self.incoming = incoming
+        self.start = start
+        self.finish = finish
+        self.capture = capture
+    }
+
+    func startCapture() {
+        let link = CADisplayLink(target: self, selector: #selector(sample(_:)))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    func stop() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    @objc private func sample(_ link: CADisplayLink) {
+        guard let logo = artwork.layer.presentation(),
+              let leaving = outgoing.layer.presentation(),
+              let arriving = incoming.layer.presentation(),
+              let window = overlay.window, !overlay.isHidden,
+              leaving.opacity > 0.03, leaving.opacity < 0.97,
+              arriving.opacity > 0.03, arriving.opacity < 0.97,
+              abs(leaving.frame.minX - overlay.bounds.minX) < 1,
+              abs(arriving.frame.minX - overlay.bounds.minX) < 1 else { return }
+        let delta = CGVector(dx: finish.midX - start.midX, dy: finish.midY - start.midY)
+        let lengthSquared = delta.dx * delta.dx + delta.dy * delta.dy
+        guard lengthSquared > 100 else { return }
+        let progress = ((logo.frame.midX - start.midX) * delta.dx + (logo.frame.midY - start.midY) * delta.dy) / lengthSquared
+        guard progress > 0.03, progress < 0.97 else { return }
+        var drewFrame = false
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            drewFrame = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        guard drewFrame else { return }
+        didCapture = true
+        stop()
+        capture(image)
+    }
+}
+#endif
 
 private struct ProviderArtworkReturnReader: UIViewControllerRepresentable {
     let artwork: ProviderLogoReturn?
@@ -382,6 +439,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @State private var providerReturn: ProviderLogoReturn?
     #if DEBUG
     @State private var providerReturnOutcome = ""
+    @State private var providerReturnImage: UIImage?
     #endif
     @State private var previewAvailable = false
     @AppStorage(InternalArtworkContentTransition.storageKey) private var previewEffect: InternalArtworkContentTransition = .blurReplace
@@ -424,10 +482,20 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @ViewBuilder
     private var providerReturnProbe: some View {
         if ProcessInfo.processInfo.arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW"), !providerReturnOutcome.isEmpty {
-            Text(providerReturnOutcome)
-                .font(.caption2)
-                .allowsHitTesting(false)
-                .accessibilityIdentifier("provider-return-artwork-outcome")
+            VStack(spacing: 2) {
+                if let providerReturnImage,
+                   ProcessInfo.processInfo.arguments.contains("UITEST_ARTWORK_RETURN_FRAMES") {
+                    Image(uiImage: providerReturnImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 190)
+                        .accessibilityHidden(true)
+                }
+                Text(providerReturnOutcome)
+                    .font(.caption2)
+                    .accessibilityIdentifier("provider-return-artwork-outcome")
+            }
+            .allowsHitTesting(false)
         }
     }
     #endif
@@ -485,9 +553,17 @@ private struct ArtworkDetailNavigation: ViewModifier {
                    let source = bridge.reader?.navigationController?.topViewController {
                     let artwork = ProviderLogoReturn(flight: flight, sourceRadius: radius, window: window, source: source)
                     #if DEBUG
-                    providerReturnOutcome = ""
-                    artwork.report = { outcome in
-                        Task { @MainActor in providerReturnOutcome = outcome }
+                    if arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW") {
+                        providerReturnOutcome = ""
+                        providerReturnImage = nil
+                        var sampledImage: UIImage?
+                        artwork.renderedSample = { sampledImage = $0 }
+                        artwork.report = { outcome in
+                            Task { @MainActor in
+                                providerReturnImage = sampledImage
+                                providerReturnOutcome = outcome
+                            }
+                        }
                     }
                     #endif
                     providerReturn = artwork
