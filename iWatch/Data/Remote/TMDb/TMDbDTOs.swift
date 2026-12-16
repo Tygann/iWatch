@@ -16,6 +16,7 @@ struct TMDbMovieDetailsDTO: Decodable {
     let releaseDate: String?
     let runtime: Int?
     let status: String?
+    let releaseDates: TMDbMediaSupplementaryDTO.MovieReleaseDates?
 }
 
 // MARK: - Show
@@ -283,8 +284,10 @@ struct TMDbMediaSupplementaryDTO: Decodable {
     struct MovieReleaseDates: Decodable {
         struct Country: Decodable {
             struct Release: Decodable {
-                let certification: String
+                let certification: String?
                 let type: Int
+                let releaseDate: String?
+                let note: String?
             }
 
             let iso31661: String

@@ -38,7 +38,11 @@ enum MovieLibrarySorter {
         direction: MovieSortDirection,
         section: MovieLibrarySection
     ) -> [LibraryMovieItem] {
-        items.sorted { lhs, rhs in
+        // Resolve civil days once, rather than once per sort comparison.
+        let releaseDates = option == .releaseDate
+            ? Dictionary(items.map { ($0.id, $0.verifiedReleaseDate ?? $0.releaseDate) }, uniquingKeysWith: { first, _ in first })
+            : [:]
+        return items.sorted { lhs, rhs in
             switch option {
             case .recentActivity:
                 let lhsDate = activityDate(for: lhs, in: section)
@@ -54,10 +58,12 @@ enum MovieLibrarySorter {
                         : comparison == .orderedDescending
                 }
             case .releaseDate:
-                if lhs.releaseDate != rhs.releaseDate {
+                let lhsDate = releaseDates[lhs.id] ?? nil
+                let rhsDate = releaseDates[rhs.id] ?? nil
+                if lhsDate != rhsDate {
                     return orderedKnownDatesFirst(
-                        lhs.releaseDate,
-                        before: rhs.releaseDate,
+                        lhsDate,
+                        before: rhsDate,
                         direction: direction
                     )
                 }
@@ -176,10 +182,16 @@ final class MoviesScreenModel {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_RELEASE_GROUPS") { return }
         #endif
-        let needsReleaseStatus = watchlistItems.filter {
-            $0.verifiedReleaseDate == nil && ($0.releaseStatus == nil || $0.releaseStatus == .unreleased)
+        let needsRegionalDates = watchlistItems.filter {
+            ($0.releaseCalendar == nil ||
+                ($0.verifiedReleaseDate == nil && ($0.releaseStatus == nil || $0.releaseStatus == .unreleased)))
                 && repository.shouldEnrichMovieArtwork($0.mediaID)
-        }.map(\.mediaID)
+        }
+        // Backfill upcoming or unknown dates first inside the existing batch cap.
+        let today = Calendar.current.startOfDay(for: .now)
+        let relevant = needsRegionalDates.filter { ($0.verifiedReleaseDate ?? .distantFuture) >= today }
+        let remaining = needsRegionalDates.filter { ($0.verifiedReleaseDate ?? .distantFuture) < today }
+        let needsReleaseStatus = (relevant + remaining).map(\.mediaID)
         let releaseIDs = Set(needsReleaseStatus)
         let missing = items.filter {
             $0.posterPath == nil && !releaseIDs.contains($0.mediaID) && repository.shouldEnrichMovieArtwork($0.mediaID)
@@ -340,7 +352,7 @@ private struct MoviesViewBody: View {
                     let now = Date.now
                     let calendar = Calendar.current
                     let groups = MovieWatchlistReleaseGroups(items: sortedWatchlistItems, now: now, calendar: calendar)
-                    releaseRow("Coming Up", items: groups.comingUp, now: now, calendar: calendar)
+                    releaseRow("Coming Up", items: groups.comingUp, now: now, calendar: calendar, isComingUp: true)
                     toWatchSection(items: groups.toWatch)
                     releaseRow("Unknown Release", items: groups.unknown, now: now, calendar: calendar)
                     watchedSection
@@ -423,7 +435,8 @@ private struct MoviesViewBody: View {
     }
 
     @ViewBuilder
-    private func releaseRow(_ title: String, items: [LibraryMovieItem], now: Date, calendar: Calendar) -> some View {
+    private func releaseRow(_ title: String, items: [LibraryMovieItem], now: Date, calendar: Calendar,
+                            isComingUp: Bool = false) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
@@ -436,8 +449,20 @@ private struct MoviesViewBody: View {
                             let yearHint = item.releaseYearHint(in: calendar)
                             let timing = MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus,
                                                             now: now, calendar: calendar, yearHint: yearHint)
-                            let badge = item.releaseStatus == .cancelled ? "Canceled" : timing.label(now: now, calendar: calendar, yearHint: yearHint)
-                            movieTile(item, showTitle: true, releaseBadge: badge)
+                            if isComingUp {
+                                let countdown: String? = {
+                                    switch timing {
+                                    case let .datedUpcoming(date): return ComingUpArtworkPill.countdown(for: date, now: now, calendar: calendar)
+                                    case let .yearOnlyUpcoming(year): return String(year)
+                                    case .undatedUpcoming: return "TBD"
+                                    case .released, .unknown: return nil
+                                    }
+                                }()
+                                movieTile(item, showTitle: true, comingUpPill: countdown)
+                            } else {
+                                let badge = item.releaseStatus == .cancelled ? "Canceled" : timing.label(now: now, calendar: calendar, yearHint: yearHint)
+                                movieTile(item, showTitle: true, releaseBadge: badge)
+                            }
                         }
                     }
                     .padding(.horizontal)
@@ -471,7 +496,8 @@ private struct MoviesViewBody: View {
     @ViewBuilder
     private func movieTile(
         _ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110,
-        releaseBadge: String? = nil
+        releaseBadge: String? = nil,
+        comingUpPill: String? = nil
     ) -> some View {
         let tile = MediaTile(
             ref: item.mediaID,
@@ -506,6 +532,9 @@ private struct MoviesViewBody: View {
             }
         )
         .environment(\.movieCatalogEntryOrigin, .savedLibrary)
+        .overlay(alignment: .topLeading) {
+            if let comingUpPill { ComingUpArtworkPill(title: comingUpPill) }
+        }
         .overlay(alignment: .topTrailing) {
             if let releaseBadge {
                 Text(releaseBadge)
@@ -516,7 +545,8 @@ private struct MoviesViewBody: View {
                     .glassEffect()
                     .padding(4)
                     .allowsHitTesting(false)
-            } else if sortOption == .releaseDate, let releaseDate = item.releaseDate {
+            } else if comingUpPill == nil && sortOption == .releaseDate,
+                      let releaseDate = item.verifiedReleaseDate ?? item.releaseDate {
                 Text(releaseDate.formatted(.dateTime.year()))
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.secondary)
@@ -635,7 +665,7 @@ private struct MovieCollectionView: View {
                     )
                     .environment(\.movieCatalogEntryOrigin, .savedLibrary)
                     .overlay(alignment: .topTrailing) {
-                        if showsReleaseYear, let releaseDate = item.releaseDate {
+                        if showsReleaseYear, let releaseDate = item.verifiedReleaseDate ?? item.releaseDate {
                             Text(releaseDate.formatted(.dateTime.year()))
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)

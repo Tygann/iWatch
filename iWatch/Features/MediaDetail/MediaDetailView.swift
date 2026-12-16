@@ -1014,7 +1014,7 @@ private struct MediaDetailBody: View {
         if let date = details.releaseDate {
             metrics.append(.text(title: "RELEASE",
                                  value: date.formatted(.dateTime.year()),
-                                 caption: date.formatted(.dateTime.month(.abbreviated).day())))
+                                 caption: details.displaysReleaseDay ? date.formatted(.dateTime.month(.abbreviated).day()) : nil))
         }
 
         if let runtime = details.movieRuntimeMinutes, runtime > 0 {

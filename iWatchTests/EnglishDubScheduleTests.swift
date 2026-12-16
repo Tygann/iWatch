@@ -70,6 +70,29 @@ struct EnglishDubScheduleTests {
         #expect(snapshot.all.first?.progress.watchedEpisodeKeys == ["ep:17:S2:E2"])
     }
 
+    @Test
+    func blackCloverPilotMatchesOnlyVerifiedSeasonEpisodeAndWindow() throws {
+        let iso = ISO8601DateFormatter()
+        let expected = try #require(iso.date(from: "2026-12-19T15:00:00Z"))
+        let outside = try #require(iso.date(from: "2026-12-20T00:00:00Z"))
+        let route = "black-clover-2nd-season"
+        let schedule = BlackCloverDubPilot.schedule(from: [
+            .init(providerRoute: route, firstEpisode: 10, lastEpisode: 10, scheduledAt: expected),
+            .init(providerRoute: route, firstEpisode: 10, lastEpisode: 10, scheduledAt: outside),
+            .init(providerRoute: route, firstEpisode: 9, lastEpisode: 10, scheduledAt: expected.addingTimeInterval(-3600)),
+            .init(providerRoute: "black-clover", firstEpisode: 10, lastEpisode: 10, scheduledAt: expected.addingTimeInterval(-3600)),
+            .init(providerRoute: route, firstEpisode: 11, lastEpisode: 11, scheduledAt: expected)
+        ])
+        #expect(BlackCloverDubPilot.contains(expected))
+        #expect(BlackCloverDubPilot.expiresAt == outside)
+        #expect(!BlackCloverDubPilot.contains(outside))
+        #expect(schedule.scheduledDate(showID: 73223, season: 2, episode: 10) == expected)
+        #expect(schedule.scheduledDate(showID: 73223, season: 2, episode: 11) == nil)
+        #expect(schedule.scheduledDate(showID: 73223, season: 1, episode: 10) == nil)
+        #expect(schedule.scheduledDate(showID: 73223, season: 2, episode: 180) == nil)
+        #expect(schedule.scheduledDate(showID: 73224, season: 2, episode: 10) == nil)
+    }
+
     private func makeShow(id: Int, disposition: ShowDisposition = .active) -> LibraryShowItem {
         let next = ShowProgress.NextEpisode(tmdbID: id * 100 + 3, traktID: nil, season: 2, episode: 3,
                                             airDate: now.addingTimeInterval(-86400), airedAt: nil)

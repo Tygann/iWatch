@@ -79,7 +79,7 @@ enum TMDbMappers {
                     ?? dto.releaseDates?.results.first { $0.iso31661 == "US" }?.releaseDates
                     ?? []
                 return releases
-                    .filter { !$0.certification.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .filter { $0.certification?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
                     .sorted { releasePriority($0.type) < releasePriority($1.type) }
                     .first?.certification
             case .show:
@@ -136,7 +136,29 @@ enum TMDbMappers {
             releaseDate: parseISODate(dto.releaseDate)
 //            releaseYear: dto.releaseDate.flatMap { String($0.prefix(4)) }
         )
-        return MovieDetails(common: common, runtimeMinutes: dto.runtime, statusRaw: dto.status)
+        return MovieDetails(common: common, runtimeMinutes: dto.runtime, statusRaw: dto.status,
+                            releaseCalendar: .init(catalogDay: MovieCatalogCalendar.dayPrefix(dto.releaseDate),
+                                                   publicDaysByRegion: moviePublicReleaseDays(dto.releaseDates)))
+    }
+
+    /// A premiere is type 1, not necessarily open for public viewing.
+    /// For releases of types 2...6, take the earliest public day in each
+    /// country (including limited theatrical, digital, physical, and TV).
+    static func moviePublicReleaseDays(_ dto: TMDbMediaSupplementaryDTO.MovieReleaseDates?) -> [String: String] {
+        var days: [String: String] = [:]
+        for country in dto?.results ?? [] {
+            let region = country.iso31661.uppercased()
+            guard region.utf8.count == 2, region.utf8.allSatisfy({ (65...90).contains($0) }) else { continue }
+            for release in country.releaseDates where (2...6).contains(release.type) {
+                let note = release.note?.lowercased() ?? ""
+                guard !note.contains("festival"), !note.contains("red carpet"), !note.contains("red-carpet"),
+                      let day = MovieCatalogCalendar.dayPrefix(release.releaseDate),
+                      days[region].map({ day < $0 }) ?? true
+                else { continue }
+                days[region] = day
+            }
+        }
+        return days
     }
 
     static func show(_ dto: TMDbShowDetailsDTO) -> ShowDetails {

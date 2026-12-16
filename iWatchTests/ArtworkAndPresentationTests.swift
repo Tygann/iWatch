@@ -74,6 +74,74 @@ struct ArtworkAndPresentationTests {
     }
 
     @Test
+    func publicMovieDatesPreferTheCurrentRegionWithoutTreatingPremieresAsPublic() throws {
+        let data = Data(#"""
+        {"id":900,"title":"Synthetic regional release","genres":[],"release_date":"2027-12-15",
+         "release_dates":{"results":[
+            {"iso_3166_1":"US","release_dates":[
+                {"type":1,"release_date":"2027-12-10T00:00:00.000Z","certification":"PG"},
+                {"type":2,"release_date":"2027-12-13T00:00:00Z","note":"Example Film Festival"},
+                {"type":3,"release_date":"2027-12-14T00:00:00Z","note":"Red-carpet event"},
+                {"type":3,"release_date":"2027-12-18T00:00:00.000Z"},
+                {"type":4,"release_date":"2028-01-22T00:00:00Z"}]},
+            {"iso_3166_1":"GB","release_dates":[{"type":2,"release_date":"2027-12-17T00:00:00Z"},
+                {"type":3,"release_date":"2027-12-19T00:00:00Z"}]},
+            {"iso_3166_1":"CA","release_dates":[{"type":1,"release_date":"2027-12-11T00:00:00Z"}]},
+            {"iso_3166_1":"NZ","release_dates":[{"type":4,"release_date":"2028-02-31T00:00:00Z"},
+                {"type":4,"release_date":"2028-03-01T00:00:00Z"}]}
+         ]}}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let movie = TMDbMappers.movie(try decoder.decode(TMDbMovieDetailsDTO.self, from: data))
+        let dates = try #require(movie.releaseCalendar)
+        #expect(dates.publicDaysByRegion == ["US": "2027-12-18", "GB": "2027-12-17", "NZ": "2028-03-01"])
+        #expect(dates.catalogDay == "2027-12-15")
+        for zone in ["America/Los_Angeles", "Pacific/Kiritimati"] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try #require(TimeZone(identifier: zone))
+            let us = try #require(dates.releaseDate(regionCode: "us", timeZone: calendar.timeZone))
+            let uk = try #require(dates.releaseDate(regionCode: "GB", timeZone: calendar.timeZone))
+            let ca = try #require(dates.releaseDate(regionCode: "CA", timeZone: calendar.timeZone))
+            #expect(calendar.component(.day, from: us) == 18)
+            #expect(calendar.component(.day, from: uk) == 17)
+            #expect(calendar.component(.day, from: ca) == 15)
+        }
+        let encoded = MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: nil, releaseCalendar: dates).stored
+        #expect(MovieCatalogReleaseEvidence(stored: encoded).releaseCalendar == dates)
+        let old = #"movie-release-v1:{"hasVerifiedDay":true,"providerStatus":"Released"}"#
+        #expect(MovieCatalogReleaseEvidence(stored: old).hasVerifiedDay)
+        #expect(MovieCatalogReleaseEvidence(stored: old).releaseCalendar == nil)
+        #expect(MovieCatalogCalendar.dayPrefix("2027") == nil)
+    }
+
+    @Test
+    func movieSnapshotAndDetailsResolveRegionalDayFromTheSameStoredCalendar() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let schedule = MovieCatalogCalendar(catalogDay: "2035-12-15",
+                                           publicDaysByRegion: [MovieCatalogCalendar.currentRegion: "2035-12-18"])
+        let common = MediaCommon(id: 901, traktID: nil, title: "Regional fixture", overview: nil, tagline: nil,
+                                 posterPath: nil, backdropPath: nil, rating: nil, ratingCount: nil,
+                                 genres: [], releaseDate: nil)
+        let details = MediaDetails.movie(MovieDetails(common: common, runtimeMinutes: nil, releaseCalendar: schedule))
+        let item = LibraryMovieItem(mediaID: MediaID(kind: .movie, id: 901), title: "Regional fixture",
+                                    posterPath: nil, releaseDate: nil, listedAt: nil, isInWatchlist: true,
+                                    playCount: 0, lastWatchedAt: nil, releaseCalendar: schedule)
+        let resolved = try #require(details.releaseDate)
+        #expect(item.verifiedReleaseDate == resolved)
+        #expect(calendar.component(.day, from: resolved) == 18)
+        let now = try #require(calendar.date(from: DateComponents(year: 2035, month: 12, day: 16)))
+        #expect(MovieWatchlistReleaseGroups(items: [item], now: now, calendar: calendar).comingUp.map(\.id) == [901])
+        let imported = try #require(calendar.date(from: DateComponents(year: 2035)))
+        let yearOnly = MediaCommon(id: 902, traktID: nil, title: "Year only", overview: nil, tagline: nil,
+                                   posterPath: nil, backdropPath: nil, rating: nil, ratingCount: nil,
+                                   genres: [], releaseDate: imported)
+        #expect(!MediaDetails.movie(MovieDetails(common: yearOnly, runtimeMinutes: nil,
+                                                  releaseDayVerified: false)).displaysReleaseDay)
+    }
+
+    @Test
     func movieDetailsReadsCatalogStatusWithoutUsingArtworkOrDatesAsEvidence() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

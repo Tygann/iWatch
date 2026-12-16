@@ -145,14 +145,7 @@ final class ShowsScreenModel {
     }
 
     func airLabel(for date: Date) -> String? {
-        let cal = Calendar.current
-        let days = cal.dateComponents([.day],
-                                      from: cal.startOfDay(for: Date()),
-                                      to: cal.startOfDay(for: date)).day ?? 0
-        guard days >= 0 else { return nil }
-        if days == 0 { return "Today" }
-        if days == 1 { return "1 day" }
-        return "\(days) days"
+        ComingUpArtworkPill.countdown(for: date)
     }
 
     func markNextEpisodeWatched(
@@ -413,6 +406,7 @@ private struct ShowsViewBody: View {
                 )
             } content: {
                 ForEach(visibleComingUp) { item in
+                    let scheduleLabel = comingUpLabel(for: item)
 //                    VStack(spacing: 6) {
                         MediaTile(
                             ref: item.mediaID,
@@ -431,14 +425,11 @@ private struct ShowsViewBody: View {
 //                                .multilineTextAlignment(.center)
 //                        }
 //                    }
+                    .accessibilityValue(Text(scheduleLabel ?? ""))
                     .overlay(alignment: .topLeading) {
-                        if let label = comingUpLabel(for: item) {
-                            Text(label)
-                                .font(.caption2.bold())
-                                .padding(3)
-                                .glassEffect()
-                                .padding(3)
-                                .allowsHitTesting(false)
+                        if let scheduleLabel {
+                            ComingUpArtworkPill(title: scheduleLabel)
+                                .accessibilityHidden(true)
                         }
                     }
                     .frame(width: 110)

@@ -90,13 +90,30 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    private func setSettingsSwitch(_ toggle: XCUIElement, on: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let target = on ? "1" : "0"
+        XCTAssertTrue(toggle.isHittable && toggle.isEnabled, file: file, line: line)
+        guard toggle.isHittable && toggle.isEnabled else { return }
+        if toggle.value as? String == target { return }
+        // SwiftUI's Form can expose the entire row as a switch. Hit the control,
+        // not the label area that XCUIElement.tap() can pick at the row center.
+        let center = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -min(toggle.frame.width / 2, 24), dy: 0))
+        center.tap()
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 4), .completed, file: file, line: line)
+    }
+
+    @MainActor
     func testContinueWatchingEnglishDubPreferenceMovesKnownFutureEpisodeToComingUp() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_ENGLISH_DUB_SCHEDULE"]
         app.launch()
         let settings = app.buttons["Settings"]
         let original = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
-        let upcoming = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Dub scheduled")).firstMatch
+        let upcoming = app.buttons.matching(NSPredicate(
+            format: "label == %@ AND value BEGINSWITH %@", "UI Test Show", "Dub scheduled"
+        )).firstMatch
 
         func openPreference() -> XCUIElement {
             XCTAssertTrue(settings.waitForExistence(timeout: 8))
@@ -116,18 +133,18 @@ final class iWatchUITests: XCTestCase {
             close.tap()
         }
 
-        let initial = openPreference()
-        if initial.value as? String == "1" { initial.tap() }
+        setSettingsSwitch(openPreference(), on: false)
         closeSettings()
         XCTAssertTrue(original.waitForExistence(timeout: 8))
         XCTAssertFalse(upcoming.exists)
 
-        openPreference().tap()
+        setSettingsSwitch(openPreference(), on: true)
         closeSettings()
-        XCTAssertTrue(upcoming.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Coming Up"].waitForExistence(timeout: 8))
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 8), "The matched show should carry its schedule in Coming Up.")
         XCTAssertFalse(original.exists)
 
-        openPreference().tap()
+        setSettingsSwitch(openPreference(), on: false)
         closeSettings()
         XCTAssertTrue(original.waitForExistence(timeout: 8))
         XCTAssertFalse(upcoming.exists)
@@ -454,9 +471,13 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(soon.exists, "A legacy catalog day must be grouped before opening Details")
         XCTAssertTrue(later.exists)
         XCTAssertTrue(undated.exists)
-        XCTAssertLessThan(soon.frame.minX, later.frame.minX)
+        XCTAssertLessThan(soon.frame.minX, later.frame.minX,
+                          "The later local public release must sort after Soon despite its earlier global date")
         XCTAssertLessThan(later.frame.minX, undated.frame.minX)
-        XCTAssertTrue(app.staticTexts["In 3 days"].exists)
+        let countdown = app.staticTexts["3 days"].firstMatch
+        XCTAssertTrue(countdown.exists)
+        XCTAssertLessThan(abs(countdown.frame.minX - soon.frame.minX), 28, "Coming Up uses the shared left pill")
+        XCTAssertTrue(app.staticTexts["TBD"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "Planned With No Date").count, 1)
         XCTAssertTrue(app.staticTexts["To Watch"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "UI Test Movie").count, 1)
@@ -989,21 +1010,15 @@ final class iWatchUITests: XCTestCase {
             close.tap()
         }
 
-        func trySample(_ kind: String) {
-            let entry = app.buttons["transition-lab-sample-\(kind)"]
-            XCTAssertTrue(entry.waitForExistence(timeout: 5))
-            entry.tap()
-            let detail = app.staticTexts["transition-lab-detail-\(kind)"]
-            XCTAssertTrue(detail.waitForExistence(timeout: 5))
-            back()
-            XCTAssertTrue(entry.waitForExistence(timeout: 5))
-            XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
-        }
-
         openLab()
+        XCTAssertFalse(app.staticTexts["Try It"].exists)
+        XCTAssertFalse(app.buttons["transition-lab-sample-poster"].exists)
+        let slide = app.switches["transition-lab-slide"]
+        XCTAssertTrue(slide.isEnabled)
+        setSettingsSwitch(slide, on: true)
+        setSettingsSwitch(slide, on: false)
         choose("Zoom")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
-        trySample("poster")
         exitLab()
         let movie = app.buttons["UI Test Movie"]
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
@@ -1019,7 +1034,6 @@ final class iWatchUITests: XCTestCase {
                       || (app.buttons["transition-lab-navigation"].value as? String) == "Zoom")
         choose("Crossfade")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
-        trySample("service")
         exitLab()
 
         app.tabBars.buttons["Search"].tap()
@@ -1031,6 +1045,13 @@ final class iWatchUITests: XCTestCase {
         back()
         XCTAssertTrue(service.waitForExistence(timeout: 5))
         XCTAssertTrue(providerHeader.waitForNonExistence(timeout: 5))
+
+        openLab()
+        choose("Automatic")
+        XCTAssertTrue(slide.isEnabled)
+        XCTAssertEqual(slide.value as? String, "0")
+        setSettingsSwitch(slide, on: true)
+        exitLab()
 
         app.tabBars.buttons["Shows"].tap()
         let banner = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]

@@ -70,6 +70,8 @@ struct MovieDetails: Equatable, Sendable {
     let common: MediaCommon
     let runtimeMinutes: Int?
     var statusRaw: String? = nil
+    var releaseCalendar: MovieCatalogCalendar? = nil
+    var releaseDayVerified: Bool? = nil
 }
 
 struct ShowDetails: Equatable, Sendable {
@@ -314,16 +316,52 @@ nonisolated enum MovieReleaseStatus: String, Codable, Sendable {
     }
 }
 
+/// A TMDB movie schedule is a civil day, not a time zone instant.
+nonisolated struct MovieCatalogCalendar: Codable, Equatable, Sendable {
+    let catalogDay: String?
+    let publicDaysByRegion: [String: String]
+
+    static var currentRegion: String { Locale.current.region?.identifier ?? "US" }
+
+    static func dayPrefix(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let day = String(raw.prefix(10))
+        guard date(for: day, timeZone: TimeZone(secondsFromGMT: 0)!) != nil else { return nil }
+        return day
+    }
+
+    private static func date(for day: String, timeZone: TimeZone) -> Date? {
+        let parts = day.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+              parts.allSatisfy({ $0.utf8.allSatisfy({ (48...57).contains($0) }) }),
+              let year = Int(parts[0]), year > 0, let month = Int(parts[1]), let number = Int(parts[2])
+        else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: number, hour: 12))
+        else { return nil }
+        let checked = calendar.dateComponents([.year, .month, .day], from: date)
+        return checked.year == year && checked.month == month && checked.day == number ? date : nil
+    }
+
+    func releaseDate(regionCode: String = Self.currentRegion, timeZone: TimeZone = .current) -> Date? {
+        let local = publicDaysByRegion[regionCode.uppercased()].flatMap { Self.date(for: $0, timeZone: timeZone) }
+        return local ?? catalogDay.flatMap { Self.date(for: $0, timeZone: timeZone) }
+    }
+}
+
 /// Versioned movie-only metadata encoded in the existing optional status slot.
 /// Show records still retain their plain provider status.
 nonisolated struct MovieCatalogReleaseEvidence: Codable, Equatable {
     private static let prefix = "movie-release-v1:"
     let hasVerifiedDay: Bool
     let providerStatus: String?
+    let releaseCalendar: MovieCatalogCalendar?
 
-    init(hasVerifiedDay: Bool, providerStatus: String?) {
+    init(hasVerifiedDay: Bool, providerStatus: String?, releaseCalendar: MovieCatalogCalendar? = nil) {
         self.hasVerifiedDay = hasVerifiedDay
         self.providerStatus = providerStatus
+        self.releaseCalendar = releaseCalendar
     }
 
     init(stored: String?) {
@@ -477,8 +515,11 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     var catalogUnavailable: Bool? = nil
     var releaseStatus: MovieReleaseStatus? = nil
     var releaseDayVerified: Bool? = nil
+    var releaseCalendar: MovieCatalogCalendar? = nil
 
-    var verifiedReleaseDate: Date? { releaseDayVerified == true ? releaseDate : nil }
+    var verifiedReleaseDate: Date? {
+        releaseCalendar?.releaseDate() ?? (releaseDayVerified == true ? releaseDate : nil)
+    }
 
     func releaseYearHint(in calendar: Calendar) -> Int? {
         guard verifiedReleaseDate == nil, let releaseDate else { return nil }

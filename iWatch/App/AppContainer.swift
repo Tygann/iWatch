@@ -606,8 +606,20 @@ private func seedPreviewCatalog(into persistence: Persistence) {
             // the dedicated persistence test covers the legacy case on fixed dates.
             let locallyRecoverable = MovieCatalogReleaseEvidence.hasUsableDay(date: date, stored: nil, importCalendar: calendar)
             let useLegacy = id == 9102 && locallyRecoverable
-            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: date,
-                                       statusRaw: useLegacy ? nil : MovieCatalogReleaseEvidence(hasVerifiedDay: date != nil, providerStatus: status).stored))
+            let filmFallback = calendar.date(byAdding: .day, value: 1, to: today)
+            let dateFormatter = DateFormatters.tmdbYMD
+            // The Movies entry point must order the public regional date, not
+            // the earlier global date, without opening this film first.
+            let regionalCalendar: MovieCatalogCalendar? = id == 9101 ? MovieCatalogCalendar(
+                catalogDay: filmFallback.map { dateFormatter.string(from: $0) },
+                publicDaysByRegion: date.map {
+                    [MovieCatalogCalendar.currentRegion: dateFormatter.string(from: $0)]
+                } ?? [:]) : nil
+            let storedFallback = id == 9101 ? filmFallback : date
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: storedFallback,
+                                       statusRaw: useLegacy ? nil : MovieCatalogReleaseEvidence(
+                                        hasVerifiedDay: storedFallback != nil, providerStatus: status,
+                                        releaseCalendar: regionalCalendar).stored))
             context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
         }
     }

@@ -1,6 +1,7 @@
 import Foundation
 
 final class TMDbService {
+    private static let movieAppend = "credits,videos,watch/providers,release_dates"
     private let api: APIClient
     private let base = URL(string: "https://iwatch-api.tylerkeegan.com/tmdb/3")!
 
@@ -15,7 +16,9 @@ final class TMDbService {
 
     // MARK: - Movie
     func movieDetails(id: Int) async throws -> TMDbMovieDetailsDTO {
-        try await api.fetch(route("/movie/\(id)"), as: TMDbMovieDetailsDTO.self)
+        // The existing detail and supplementary paths can share this exact request.
+        try await api.fetch(route("/movie/\(id)", query: [.init(name: "append_to_response", value: Self.movieAppend)]),
+                            as: TMDbMovieDetailsDTO.self)
     }
 
     // MARK: - TV
@@ -29,7 +32,7 @@ final class TMDbService {
         switch id.kind {
         case .movie:
             path = "/movie/\(id.tmdbID)"
-            append = "credits,videos,watch/providers,release_dates"
+            append = Self.movieAppend
         case .show:
             path = "/tv/\(id.tmdbID)"
             append = "credits,videos,watch/providers,content_ratings"

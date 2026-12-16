@@ -106,6 +106,27 @@ nonisolated struct EnglishDubSchedule: Sendable {
     }
 }
 
+/// Temporary one-episode internal pilot. Identity is confirmed by TMDB's Season 2
+/// record and the authenticated AnimeSchedule W51 response; no other episode is mapped.
+nonisolated enum BlackCloverDubPilot {
+    static let mapping = EnglishDubEpisodeMapping(
+        providerRoute: "black-clover-2nd-season", tmdbShowID: 73223, season: 2,
+        providerFirst: 10, providerLast: 10, seasonFirstEpisode: 10, numbering: .seasonRelative
+    )
+    static let startsAt = Date(timeIntervalSince1970: 1_797_206_400) // Dec 14, 2026 UTC
+    static let expiresAt = startsAt.addingTimeInterval(6 * 86_400)
+
+    static func contains(_ date: Date) -> Bool { startsAt <= date && date < expiresAt }
+
+    static func schedule(from entries: [EnglishDubTimetable.Entry]) -> EnglishDubSchedule {
+        let exact = entries.filter {
+            $0.providerRoute == mapping.providerRoute && $0.firstEpisode == 10
+                && $0.lastEpisode == 10 && contains($0.scheduledAt)
+        }
+        return .init(entries: exact, verifiedMappings: [mapping])
+    }
+}
+
 /// A presentation layer: original dates, calendar entries, and watched events are never mutated.
 struct EnglishDubPresentation {
     let continueWatching: [LibraryShowItem]
@@ -185,28 +206,24 @@ nonisolated struct EnglishDubWeekClient: Sendable {
 final class EnglishDubPreviewState {
     static let shared = EnglishDubPreviewState()
     private let client: EnglishDubWeekClient
-    private let verifiedMappings: [EnglishDubEpisodeMapping]
     private var lastAttempt: Date?
     private var loading = false
     private(set) var isAvailable = false
     private(set) var schedule = EnglishDubSchedule.empty
 
-    // Live mappings are intentionally empty until provider route/episode numbering
-    // is verified, and never inferred from names or unverified episode offsets.
-    init(client: EnglishDubWeekClient = .init(), verifiedMappings: [EnglishDubEpisodeMapping] = []) {
-        self.client = client
-        self.verifiedMappings = verifiedMappings
-    }
+    init(client: EnglishDubWeekClient = .init()) { self.client = client }
 
     func refresh(preferred: Bool, now: Date = .now) async {
         #if DEBUG
         if EnglishDubPreview.usesFixture {
             isAvailable = true
-            schedule = preferred ? EnglishDubPreview.fixture : .empty
+            // The view applies the preference; avoid two screen tasks racing to clear the fixture.
+            schedule = EnglishDubPreview.fixture
             return
         }
         #endif
-        guard Bundle.main.object(forInfoDictionaryKey: "iWatchEnglishDubInternalPreview") as? String == "YES",
+        guard BlackCloverDubPilot.contains(now),
+              Bundle.main.object(forInfoDictionaryKey: "iWatchEnglishDubInternalPreview") as? String == "YES",
               case let .verified(transaction)? = try? await AppTransaction.shared,
               transaction.environment == .sandbox else {
             isAvailable = false
@@ -214,22 +231,16 @@ final class EnglishDubPreviewState {
             return
         }
         isAvailable = true
-        guard preferred, !verifiedMappings.isEmpty, !loading,
+        guard preferred, !loading,
               lastAttempt.map({ now.timeIntervalSince($0) >= 300 }) ?? true
         else { return }
 
         lastAttempt = now
         loading = true
         defer { loading = false }
-        var calendar = Calendar(identifier: .iso8601)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        guard let nextWeek = calendar.date(byAdding: .weekOfYear, value: 1, to: now) else { return }
-        // Two bounded timetable requests, never tied to a poster, watchlist, or user ID.
-        async let current = try? client.entries(weekOf: now)
-        async let following = try? client.entries(weekOf: nextWeek)
-        let (thisWeek, next) = await (current, following)
-        let entries = (thisWeek ?? []) + (next ?? [])
+        // The Worker pilot accepts only ISO 2026-W51. Never query the following week.
+        let entries = (try? await client.entries(weekOf: BlackCloverDubPilot.startsAt)) ?? []
         guard !Task.isCancelled else { return }
-        schedule = EnglishDubSchedule(entries: entries, verifiedMappings: verifiedMappings)
+        schedule = BlackCloverDubPilot.schedule(from: entries)
     }
 }
