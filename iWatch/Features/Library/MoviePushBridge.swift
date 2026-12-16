@@ -22,7 +22,7 @@ final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
         self.navigation = navigation
         self.origin = origin
         if let returnFlight, let window = navigation.view.window {
-            artworkReturn = ArtworkReturn(flight: returnFlight, sourceRadius: sourceRadius, windowSize: window.bounds.size)
+            artworkReturn = ArtworkReturn(flight: returnFlight, sourceRadius: sourceRadius, windowSize: window.bounds.size, source: origin.viewIfLoaded)
         }
         originalDelegate = navigation.delegate
         armed = true
@@ -117,6 +117,7 @@ private final class ArtworkReturn {
     let flight: MoviePosterFlight
     let sourceRadius: CGFloat
     let windowSize: CGSize
+    private let visibleSourceSnapshot: UIView?
     var target: CGRect = .zero
     var targetRadius: CGFloat = 0
     private var active = false
@@ -125,10 +126,23 @@ private final class ArtworkReturn {
     var report: ((String) -> Void)?
     #endif
 
-    init(flight: MoviePosterFlight, sourceRadius: CGFloat, windowSize: CGSize) {
+    init(flight: MoviePosterFlight, sourceRadius: CGFloat, windowSize: CGSize, source: UIView?) {
         self.flight = flight
         self.sourceRadius = sourceRadius
         self.windowSize = windowSize
+        // UIKit may not yet have put the source page back on-screen when
+        // a pop starts. Capture its visible pixels before the push instead.
+        visibleSourceSnapshot = source.flatMap { Self.renderedSnapshot(of: $0) ?? $0.snapshotView(afterScreenUpdates: false) }
+    }
+
+    private static func renderedSnapshot(of view: UIView) -> UIView? {
+        guard view.window != nil, !view.bounds.isEmpty else { return nil }
+        let bounds = CGRect(origin: .zero, size: view.bounds.size)
+        var drew = false
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { _ in
+            drew = view.drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        return drew ? UIImageView(image: image) : nil
     }
 
     func animate(alongside coordinator: any UIViewControllerTransitionCoordinator) {
@@ -153,10 +167,11 @@ private final class ArtworkReturn {
             #endif
             return
         }
-        guard let outgoing = from.snapshotView(afterScreenUpdates: false),
-              let incoming = to.snapshotView(afterScreenUpdates: false) else {
+        let outgoing = from.snapshotView(afterScreenUpdates: false) ?? Self.renderedSnapshot(of: from)
+        let incoming = visibleSourceSnapshot ?? to.snapshotView(afterScreenUpdates: false) ?? Self.renderedSnapshot(of: to)
+        guard let outgoing, let incoming else {
             #if DEBUG
-            report?("visual proof skipped: cannot snapshot both native pages")
+            report?("visual proof skipped: outgoing snapshot=\(outgoing != nil), incoming snapshot=\(incoming != nil)")
             #endif
             return
         }
@@ -169,6 +184,7 @@ private final class ArtworkReturn {
 
         // Ignore the native page translation; the snapshots are stationary and
         // the coordinator drives both the crossfade and artwork motion on swipes.
+        outgoing.alpha = 1
         outgoing.frame = container.bounds
         incoming.frame = container.bounds
         mask(outgoing, around: start, cornerRadius: targetRadius)
@@ -273,7 +289,9 @@ private final class ProviderLogoReturn {
     #endif
 
     init(flight: MoviePosterFlight, sourceRadius: CGFloat, window: UIWindow, source: UIViewController) {
-        composite = ArtworkReturn(flight: flight, sourceRadius: sourceRadius, windowSize: window.bounds.size)
+        composite = ArtworkReturn(
+            flight: flight, sourceRadius: sourceRadius, windowSize: window.bounds.size, source: source.viewIfLoaded
+        )
         sourceController = source
     }
 
