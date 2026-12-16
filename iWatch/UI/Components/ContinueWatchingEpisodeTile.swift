@@ -14,6 +14,7 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
     @Namespace private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(\.displayScale) private var displayScale
     @State private var artworkFrame: CGRect = .zero
 
@@ -27,9 +28,13 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
         Group {
             if let openArtworkDetail {
                 Button {
-                    openArtworkDetail(ArtworkDetailRoute(destination: .episode(episodeRef), flight: bannerFlight))
+                    let useZoom = artworkZoomEnabled && (stillPath != nil || fallbackPosterPath != nil)
+                    openArtworkDetail(ArtworkDetailRoute(
+                        destination: .episode(episodeRef), flight: useZoom ? nil : bannerFlight,
+                        zoomSource: useZoom ? ArtworkZoomSource(id: AnyHashable(transitionID), namespace: navigation) : nil
+                    ))
                 } label: {
-                    tileLabel(usesNativeZoom: false)
+                    tileLabel(usesNativeZoom: artworkZoomEnabled && (stillPath != nil || fallbackPosterPath != nil))
                 }
             } else {
                 NavigationLink {
