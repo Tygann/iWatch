@@ -484,7 +484,10 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(back.exists)
         back.tap()
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
+        // The home tile may repeat the same episode heading. The detail-only
+        // action and native Back button are the decisive navigation markers.
+        XCTAssertTrue(app.buttons["Mark Watched"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars.buttons["BackButton"].waitForNonExistence(timeout: 5))
     }
 
     @MainActor
