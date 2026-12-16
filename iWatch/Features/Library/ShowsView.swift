@@ -75,6 +75,10 @@ final class ShowsScreenModel {
             }
         }
 
+        #if DEBUG
+        if EnglishDubPreview.usesFixture { return }
+        #endif
+
         let missingMetadata = snapshot.all.filter { $0.posterPath == nil }
         for item in missingMetadata {
             guard !Task.isCancelled else { return }
@@ -137,6 +141,10 @@ final class ShowsScreenModel {
 
     func nextAirLabel(for item: LibraryShowItem) -> String? {
         guard let date = item.status.nextAirDate else { return nil }
+        return airLabel(for: date)
+    }
+
+    func airLabel(for date: Date) -> String? {
         let cal = Calendar.current
         let days = cal.dateComponents([.day],
                                       from: cal.startOfDay(for: Date()),
@@ -224,6 +232,29 @@ struct ShowsView: View {
 private struct ShowsViewBody: View {
     @Bindable var model: ShowsScreenModel
     @Environment(AppSession.self) private var session
+    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersEnglishDubs = false
+    @State private var dubReferenceDate = Date.now
+    @State private var englishDub = EnglishDubPreviewState.shared
+
+    private var usesDubSchedule: Bool { prefersEnglishDubs && englishDub.isAvailable }
+
+    private var dubPresentation: EnglishDubPresentation {
+        .init(snapshot: model.snapshot, continueWatching: model.continueWatchingItems,
+              preferred: usesDubSchedule, schedule: englishDub.schedule, now: dubReferenceDate)
+    }
+
+    private var visibleContinueWatching: [LibraryShowItem] { dubPresentation.continueWatching }
+    private var visibleComingUp: [LibraryShowItem] { dubPresentation.comingUp }
+
+    private func comingUpLabel(for item: LibraryShowItem) -> String? {
+        if usesDubSchedule,
+           let scheduledAt = EnglishDubPresentation.futureDubDate(for: item, schedule: englishDub.schedule,
+                                                                    now: dubReferenceDate),
+           let days = model.airLabel(for: scheduledAt) {
+            return "Dub scheduled · \(days)"
+        }
+        return model.nextAirLabel(for: item)
+    }
 
     var body: some View {
         NavigationStack {
@@ -285,21 +316,31 @@ private struct ShowsViewBody: View {
             await model.load(revision: session.libraryRevision)
             await model.enrichLibrary()
         }
+        .task(id: prefersEnglishDubs) {
+            dubReferenceDate = .now
+            await englishDub.refresh(preferred: prefersEnglishDubs)
+            guard usesDubSchedule else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                dubReferenceDate = .now
+                await englishDub.refresh(preferred: true)
+            }
+        }
     }
 
     @ViewBuilder
     // MARK: Library Sections
 
     private var continueWatchingEpisodeSection: some View {
-        if !model.snapshot.continueWatching.isEmpty {
+        if !visibleContinueWatching.isEmpty {
             MediaCollectionRow(title: "Continue Watching", alignment: .top) {
                 WatchlistView(
                     kind: .show,
-                    initialShowItems: model.continueWatchingItems,
+                    initialShowItems: visibleContinueWatching,
                     initialRevision: model.isShowingSavedSnapshot ? nil : session.libraryRevision
                 )
             } content: {
-                ForEach(model.continueWatchingItems) { item in
+                ForEach(visibleContinueWatching) { item in
                     ContinueWatchingCard(item: item, isWorking: model.markingShowIDs.contains(item.id)) {
                         continueWatchingMenu(for: item)
                     } markWatched: { onSaved in
@@ -313,15 +354,15 @@ private struct ShowsViewBody: View {
     // Retained for future use as an alternate poster row.
     @ViewBuilder
     private var continueWatchingSection: some View {
-        if !model.snapshot.continueWatching.isEmpty {
+        if !visibleContinueWatching.isEmpty {
             MediaCollectionRow(title: "Continue Watching") {
                 WatchlistView(
                     kind: .show,
-                    initialShowItems: model.continueWatchingItems,
+                    initialShowItems: visibleContinueWatching,
                     initialRevision: model.isShowingSavedSnapshot ? nil : session.libraryRevision
                 )
             } content: {
-                ForEach(model.continueWatchingItems) { item in
+                ForEach(visibleContinueWatching) { item in
                     continueWatchingTile(item)
                     .accessibilityLabel(
                         item.progress.nextEpisode.map { "\(item.title), Season \($0.season) Episode \($0.episode), Continue Watching" }
@@ -361,16 +402,17 @@ private struct ShowsViewBody: View {
 
     @ViewBuilder
     private var comingUpSection: some View {
-        if !model.snapshot.comingUp.isEmpty {
+        if !visibleComingUp.isEmpty {
             MediaCollectionRow(title: "Coming Up") {
                 ShowCollectionView(
                     title: "Coming Up",
                     model: model,
                     items: \.comingUp,
-                    secondaryText: model.nextAirLabel
+                    displayedItems: { visibleComingUp },
+                    secondaryText: comingUpLabel
                 )
             } content: {
-                ForEach(model.snapshot.comingUp) { item in
+                ForEach(visibleComingUp) { item in
 //                    VStack(spacing: 6) {
                         MediaTile(
                             ref: item.mediaID,
@@ -390,7 +432,7 @@ private struct ShowsViewBody: View {
 //                        }
 //                    }
                     .overlay(alignment: .topLeading) {
-                        if let label = model.nextAirLabel(for: item) {
+                        if let label = comingUpLabel(for: item) {
                             Text(label)
                                 .font(.caption2.bold())
                                 .padding(3)
@@ -517,23 +559,26 @@ private struct ShowCollectionView: View {
     let model: ShowsScreenModel
     let items: KeyPath<ShowLibrarySnapshot, [LibraryShowItem]>
     let secondaryText: (LibraryShowItem) -> String?
+    let displayedItems: (() -> [LibraryShowItem])?
 
     init(
         title: String,
         model: ShowsScreenModel,
         items: KeyPath<ShowLibrarySnapshot, [LibraryShowItem]>,
+        displayedItems: (() -> [LibraryShowItem])? = nil,
         secondaryText: @escaping (LibraryShowItem) -> String? = { _ in nil }
     ) {
         self.title = title
         self.model = model
         self.items = items
+        self.displayedItems = displayedItems
         self.secondaryText = secondaryText
     }
 
     var body: some View {
         ScrollView {
             MediaPosterGrid { posterWidth in
-                ForEach(model.snapshot[keyPath: items]) { item in
+                ForEach(displayedItems?() ?? model.snapshot[keyPath: items]) { item in
 //                    VStack(spacing: 6) {
                         MediaTile(
                             ref: item.mediaID,

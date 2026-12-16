@@ -21,6 +21,8 @@ struct SettingsView: View {
     @Environment(AppRouter.self) private var router
 
     @State private var showsTransitionLab = false
+    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersEnglishDubs = false
+    @State private var englishDub = EnglishDubPreviewState.shared
 
     @AppStorage("appTheme") private var appTheme: AppTheme = .system
 
@@ -45,8 +47,20 @@ struct SettingsView: View {
                 }
             }
             #endif
+            if englishDub.isAvailable {
+                Section {
+                    Toggle("Prefer English dubs", isOn: $prefersEnglishDubs)
+                        .accessibilityIdentifier("prefer-english-dubs")
+                    Link("Schedules by AnimeSchedule.net", destination: URL(string: "https://animeschedule.net/")!)
+                } header: {
+                    Text("Dub Preview")
+                } footer: {
+                    Text("Uses a matched English-dub schedule when available. If no schedule is known, iWatch keeps the original timing. Scheduled dates don’t confirm playback.")
+                }
+            }
         }
         .task { showsTransitionLab = await TransitionLabView.isAvailable() }
+        .task(id: prefersEnglishDubs) { await englishDub.refresh(preferred: prefersEnglishDubs) }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.libraryRevision) { await session.refreshSyncDiagnostics() }

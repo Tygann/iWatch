@@ -90,6 +90,50 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testContinueWatchingEnglishDubPreferenceMovesKnownFutureEpisodeToComingUp() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_ENGLISH_DUB_SCHEDULE"]
+        app.launch()
+        let settings = app.buttons["Settings"]
+        let original = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        let upcoming = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Dub scheduled")).firstMatch
+
+        func openPreference() -> XCUIElement {
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            settings.tap()
+            let toggle = app.switches["prefer-english-dubs"]
+            for _ in 0..<6 {
+                if toggle.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(toggle.isHittable)
+            return toggle
+        }
+
+        func closeSettings() {
+            let close = app.buttons["Close Settings"]
+            XCTAssertTrue(close.waitForExistence(timeout: 6))
+            close.tap()
+        }
+
+        let initial = openPreference()
+        if initial.value as? String == "1" { initial.tap() }
+        closeSettings()
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        XCTAssertFalse(upcoming.exists)
+
+        openPreference().tap()
+        closeSettings()
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 8))
+        XCTAssertFalse(original.exists)
+
+        openPreference().tap()
+        closeSettings()
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        XCTAssertFalse(upcoming.exists)
+    }
+
+    @MainActor
     func testContinueWatchingGridQuickWatchAndUndo() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_QUICK_WATCH"]

@@ -200,6 +200,20 @@ private struct WatchlistBody: View {
     @Bindable var model: WatchlistScreenModel
     @Environment(AppSession.self) private var session
 
+    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersEnglishDubs = false
+    @State private var dubReferenceDate = Date.now
+    @State private var englishDub = EnglishDubPreviewState.shared
+
+    private var visibleShowItems: [LibraryShowItem] {
+        if prefersEnglishDubs && englishDub.isAvailable {
+            return model.showItems.filter {
+                EnglishDubPresentation.futureDubDate(for: $0, schedule: englishDub.schedule,
+                                                     now: dubReferenceDate) == nil
+            }
+        }
+        return model.showItems
+    }
+
     var body: some View {
         ScrollView {
             if model.isLoading {
@@ -216,7 +230,7 @@ private struct WatchlistBody: View {
                 )
                 .frame(maxWidth: .infinity, minHeight: 300)
                 .padding(.top, 40)
-            } else if model.kind == .show, model.showItems.isEmpty {
+            } else if model.kind == .show, visibleShowItems.isEmpty {
                 ContentUnavailableView(
                     "You’re all caught up",
                     systemImage: "tv",
@@ -247,7 +261,7 @@ private struct WatchlistBody: View {
                             .frame(width: posterWidth)
                         }
                     } else {
-                        ForEach(model.showItems) { item in
+                        ForEach(visibleShowItems) { item in
                             continueWatchingTile(item, posterWidth: posterWidth)
                             .accessibilityLabel(
                                 item.progress.nextEpisode.map { "\(item.title), Season \($0.season) Episode \($0.episode), Continue Watching" }
@@ -286,6 +300,17 @@ private struct WatchlistBody: View {
                     UnavailableMoviesSection(items: model.unavailableMovies, retry: model.retryCatalog,
                                              remove: model.removeUnavailableMovie)
                 }
+            }
+        }
+        .task(id: prefersEnglishDubs) {
+            guard model.kind == .show else { return }
+            dubReferenceDate = .now
+            await englishDub.refresh(preferred: prefersEnglishDubs)
+            guard prefersEnglishDubs, englishDub.isAvailable else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                dubReferenceDate = .now
+                await englishDub.refresh(preferred: true)
             }
         }
         .artworkDetailNavigation()

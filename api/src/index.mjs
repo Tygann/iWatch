@@ -1,3 +1,5 @@
+import { animeSchedulePath, handleAnimeSchedule } from "./anime-schedule.mjs";
+
 const HOST = "iwatch-api.tylerkeegan.com";
 const PREFIX = "/tmdb/3";
 const UPSTREAM = "https://api.themoviedb.org";
@@ -64,10 +66,11 @@ async function withinLimits(env, ip) {
     return null; // A missing binding must not leave an unrestricted proxy.
   }
 }
-export function createHandler(upstreamFetch = fetch) {
+export function createHandler(upstreamFetch = fetch, animeScheduleCache) {
   return async (request, env) => {
     const url = new URL(request.url);
     if (url.protocol !== "https:" || url.hostname !== HOST) return reject(404);
+    if (url.pathname === animeSchedulePath) return handleAnimeSchedule(request, env, upstreamFetch, animeScheduleCache);
     if (request.method !== "GET") return reject(405, { allow: "GET" });
     if (request.url.length > 2048) return reject(400);
     if (url.pathname === "/health" && !url.search) {
