@@ -8,6 +8,37 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct TraktAuthHardeningTests {
+    @Test
+    func retryAfterAcceptsDelayAndHTTPDate() throws {
+        func response(_ value: String, date: String? = nil) throws -> HTTPURLResponse {
+            var headers = ["Retry-After": value]
+            headers["Date"] = date
+            return try #require(HTTPURLResponse(url: URL(string: "https://example.invalid")!, statusCode: 429,
+                                               httpVersion: nil, headerFields: headers))
+        }
+        let now = Date(timeIntervalSince1970: 784_111_777) // Sun, 06 Nov 1994 08:49:37 GMT
+        #expect(APIClient.retryAfter(from: try response("7200"), now: now) == 7_200)
+        #expect(APIClient.retryAfter(from: try response("Sun, 06 Nov 1994 08:50:37 GMT"), now: now) == 60)
+        #expect(APIClient.retryAfter(from: try response("Sun, 06 Nov 1994 08:50:37 GMT",
+                                                       date: "Sun, 06 Nov 1994 08:50:07 GMT"), now: now) == 30)
+        #expect(APIClient.retryAfter(from: try response("Sun, 06 Nov 1994 08:49:36 GMT"), now: now) == 0)
+        for invalid in ["", "-1", "0.5", "NaN", "Infinity"] {
+            #expect(APIClient.retryAfter(from: try response(invalid), now: now) == nil)
+        }
+    }
+
+    @Test
+    func retryDelayHonorsServerAndBoundsFallbackJitter() {
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 8, error: AppError.rateLimited(retryAfter: 7_200),
+                                                 jitter: 0) == 7_200)
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 1, error: AppError.rateLimited(retryAfter: nil),
+                                                 jitter: 0) == 24)
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 2, error: AppError.rateLimited(retryAfter: nil),
+                                                 jitter: 1) == 60)
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 20, error: AppError.rateLimited(retryAfter: nil),
+                                                 jitter: 1) == 1_800)
+    }
+
     @Test(arguments: [false, true])
     func historyUploadReadsItemResult(rejected: Bool) async throws {
         let authStore = InMemoryTraktAuthStore()
