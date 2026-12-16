@@ -1592,7 +1592,10 @@ actor SyncEngine {
             case .succeeded where now.timeIntervalSince(operation.createdAt) > completedOperationRetention:
                 context.delete(operation)
                 pruned += 1
-            case .deadletter where now.timeIntervalSince(operation.createdAt) > deadletterRetention:
+            case .deadletter where now.timeIntervalSince(operation.createdAt) > deadletterRetention
+                && operation.kind != .addWatchlist && operation.kind != .removeWatchlist:
+                // An unacknowledged Watchlist edit stays available for explicit retry
+                // or supersession rather than disappearing because its date is old.
                 context.delete(operation)
                 pruned += 1
             default:

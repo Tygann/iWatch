@@ -2204,6 +2204,33 @@ struct FoundationRewriteTests {
     }
 
     @Test
+    func repairKeepsOldUnacknowledgedWatchlistEditsAvailableForRetry() async throws {
+        let persistence = makePersistence()
+        let context = persistence.makeContext()
+        let old = Date.now.addingTimeInterval(-31 * 86_400)
+        let payload = try SyncPayloadCodec.encoder.encode(SyncOperationPayload(
+            originDeviceID: "device-a", mutationAt: old, mediaKind: .movie, tmdbID: 42))
+        let unacknowledged = SyncOperationRecord(kind: .removeWatchlist, payload: payload,
+            dedupeKey: "watchlist:movie:42", accountKey: "default", status: .deadletter, createdAt: old)
+        let id = unacknowledged.id
+        context.insert(unacknowledged)
+        let confirmedPayload = try SyncPayloadCodec.encoder.encode(SyncOperationPayload(
+            originDeviceID: "device-a", mutationAt: old, mediaKind: .movie, tmdbID: 43))
+        context.insert(SyncOperationRecord(kind: .addWatchlist, payload: confirmedPayload,
+            dedupeKey: "watchlist:movie:43", accountKey: "default", status: .succeeded, createdAt: old))
+        try context.save()
+        let remote = FakeTraktSyncRemote(token: nil,
+            lastActivities: makeLastActivities(watchlistAt: old, historyAt: old), watchlist: [], history: [])
+        let engine = SyncEngine(persistence: persistence, trakt: remote,
+            deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" })
+
+        _ = try await engine.repairIntegrity()
+        let remaining = try fetchAll(SyncOperationRecord.self, from: persistence)
+        #expect(remaining.map(\.id) == [id])
+        #expect(remaining.first?.status == .deadletter)
+    }
+
+    @Test
     func repairIntegrityDeduplicatesLogicalRecords() async throws {
         let persistence = makePersistence()
         let context = persistence.makeContext()
