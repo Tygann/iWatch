@@ -34,6 +34,13 @@ final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
         }
     }
 
+    #if DEBUG
+    func installVisualProbe(capture: @escaping (UIImage) -> Void, report: @escaping (String) -> Void) {
+        artworkReturn?.renderedSample = capture
+        artworkReturn?.report = report
+    }
+    #endif
+
     private func restore() {
         expiry?.cancel()
         expiry = nil
@@ -126,18 +133,33 @@ private final class ArtworkReturn {
 
     func animate(alongside coordinator: any UIViewControllerTransitionCoordinator) {
         let container = coordinator.containerView
-        guard !active, let window = container.window, window.bounds.size == windowSize,
+        guard !active else { return }
+        guard let window = container.window, window.bounds.size == windowSize,
               let from = coordinator.view(forKey: .from), let to = coordinator.view(forKey: .to),
               container.bounds.width > 0, container.bounds.height > 0
-        else { return }
+        else {
+            #if DEBUG
+            report?("visual proof skipped: missing window, changed size, or missing transition view")
+            #endif
+            return
+        }
         let start = container.convert(target, from: window)
         let finish = container.convert(flight.source, from: window)
         let visibleBounds = container.bounds.insetBy(dx: -1, dy: -1)
         guard !start.isEmpty, !finish.isEmpty,
-              visibleBounds.contains(start), visibleBounds.contains(finish),
-              let outgoing = from.snapshotView(afterScreenUpdates: false),
-              let incoming = to.snapshotView(afterScreenUpdates: false)
-        else { return }
+              visibleBounds.contains(start), visibleBounds.contains(finish) else {
+            #if DEBUG
+            report?("visual proof skipped: invalid artwork geometry; start \(start) finish \(finish) visible \(visibleBounds)")
+            #endif
+            return
+        }
+        guard let outgoing = from.snapshotView(afterScreenUpdates: false),
+              let incoming = to.snapshotView(afterScreenUpdates: false) else {
+            #if DEBUG
+            report?("visual proof skipped: cannot snapshot both native pages")
+            #endif
+            return
+        }
 
         let overlay = UIView(frame: container.bounds)
         overlay.isUserInteractionEnabled = false
@@ -179,8 +201,9 @@ private final class ArtworkReturn {
         }, completion: { context in
             #if DEBUG
             visualProbe?.stop()
-            if visualProbe?.didCapture == true {
-                self.report?(context.isCancelled ? "cancelled" : (context.initiallyInteractive ? "swipe" : "back"))
+            if let visualProbe {
+                let outcome = context.isCancelled ? "cancelled" : (context.initiallyInteractive ? "swipe" : "back")
+                self.report?(visualProbe.didCapture ? outcome : "\(outcome) missing frame: \(visualProbe.diagnostics)")
             }
             #endif
             overlay.removeFromSuperview()
@@ -188,6 +211,7 @@ private final class ArtworkReturn {
         })
         #if DEBUG
         if registered { visualProbe?.startCapture() }
+        else { report?("visual proof skipped: native coordinator rejected alongside animation") }
         #endif
         if !registered {
             overlay.removeFromSuperview()
@@ -275,6 +299,16 @@ private final class ArtworkReturnVisualProbe: NSObject {
     private let capture: (UIImage) -> Void
     private var displayLink: CADisplayLink?
     private(set) var didCapture = false
+    private var ticks = 0
+    private var layers = 0
+    private var fades = 0
+    private var stationary = 0
+    private var moving = 0
+    private var failedDraws = 0
+
+    var diagnostics: String {
+        "ticks=\(ticks), layers=\(layers), faders=\(fades), stationary=\(stationary), moving=\(moving), failedDraws=\(failedDraws)"
+    }
 
     init(overlay: UIView, artwork: UIImageView, outgoing: UIView, incoming: UIView,
          start: CGRect, finish: CGRect, capture: @escaping (UIImage) -> Void) {
@@ -299,24 +333,29 @@ private final class ArtworkReturnVisualProbe: NSObject {
     }
 
     @objc private func sample(_ link: CADisplayLink) {
+        ticks += 1
         guard let logo = artwork.layer.presentation(),
               let leaving = outgoing.layer.presentation(),
               let arriving = incoming.layer.presentation(),
-              let window = overlay.window, !overlay.isHidden,
-              leaving.opacity > 0.03, leaving.opacity < 0.97,
-              arriving.opacity > 0.03, arriving.opacity < 0.97,
-              abs(leaving.frame.minX - overlay.bounds.minX) < 1,
+              let window = overlay.window, !overlay.isHidden else { return }
+        layers += 1
+        guard leaving.opacity > 0.03, leaving.opacity < 0.97,
+              arriving.opacity > 0.03, arriving.opacity < 0.97 else { return }
+        fades += 1
+        guard abs(leaving.frame.minX - overlay.bounds.minX) < 1,
               abs(arriving.frame.minX - overlay.bounds.minX) < 1 else { return }
+        stationary += 1
         let delta = CGVector(dx: finish.midX - start.midX, dy: finish.midY - start.midY)
         let lengthSquared = delta.dx * delta.dx + delta.dy * delta.dy
         guard lengthSquared > 100 else { return }
         let progress = ((logo.frame.midX - start.midX) * delta.dx + (logo.frame.midY - start.midY) * delta.dy) / lengthSquared
         guard progress > 0.03, progress < 0.97 else { return }
+        moving += 1
         var drewFrame = false
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             drewFrame = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
         }
-        guard drewFrame else { return }
+        guard drewFrame else { failedDraws += 1; return }
         didCapture = true
         stop()
         capture(image)
@@ -438,8 +477,8 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @State private var bridge = MoviePushBridge()
     @State private var providerReturn: ProviderLogoReturn?
     #if DEBUG
-    @State private var providerReturnOutcome = ""
-    @State private var providerReturnImage: UIImage?
+    @State private var artworkReturnOutcome = ""
+    @State private var artworkReturnImage: UIImage?
     #endif
     @State private var previewAvailable = false
     @AppStorage(InternalArtworkContentTransition.storageKey) private var previewEffect: InternalArtworkContentTransition = .blurReplace
@@ -459,7 +498,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
                         }
                     }
                     #if DEBUG
-                    .overlay(alignment: .bottom) { providerReturnProbe }
+                    .overlay(alignment: .bottom) { artworkReturnProbe }
                     #endif
             }
             .task { previewAvailable = await TransitionLabView.routeExperimentsAvailable() }
@@ -469,7 +508,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
                     .accessibilityHidden(true)
             }
             #if DEBUG
-            .overlay(alignment: .bottom) { providerReturnProbe }
+            .overlay(alignment: .bottom) { artworkReturnProbe }
             #endif
             .background {
                 MoviePushBridgeReader(bridge: bridge)
@@ -480,23 +519,38 @@ private struct ArtworkDetailNavigation: ViewModifier {
 
     #if DEBUG
     @ViewBuilder
-    private var providerReturnProbe: some View {
-        if ProcessInfo.processInfo.arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW"), !providerReturnOutcome.isEmpty {
+    private var artworkReturnProbe: some View {
+        if ProcessInfo.processInfo.arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW"), !artworkReturnOutcome.isEmpty {
             VStack(spacing: 2) {
-                if let providerReturnImage,
+                if let artworkReturnImage,
                    ProcessInfo.processInfo.arguments.contains("UITEST_ARTWORK_RETURN_FRAMES") {
-                    Image(uiImage: providerReturnImage)
+                    Image(uiImage: artworkReturnImage)
                         .resizable()
                         .scaledToFit()
                         .frame(height: 190)
                         .accessibilityHidden(true)
                 }
-                Text(providerReturnOutcome)
+                Text(artworkReturnOutcome)
                     .font(.caption2)
-                    .accessibilityIdentifier("provider-return-artwork-outcome")
+                    .accessibilityIdentifier("artwork-return-frame-outcome")
             }
             .allowsHitTesting(false)
         }
+    }
+    #endif
+
+    #if DEBUG
+    private func installVisualProbe(_ install: ((@escaping (UIImage) -> Void, @escaping (String) -> Void) -> Void)) {
+        guard ProcessInfo.processInfo.arguments.contains("UITEST_ARTWORK_RETURN_FRAMES") else { return }
+        artworkReturnOutcome = ""
+        artworkReturnImage = nil
+        var sampledImage: UIImage?
+        install({ sampledImage = $0 }, { outcome in
+            Task { @MainActor in
+                artworkReturnImage = sampledImage
+                artworkReturnOutcome = outcome
+            }
+        })
     }
     #endif
 
@@ -553,17 +607,9 @@ private struct ArtworkDetailNavigation: ViewModifier {
                    let source = bridge.reader?.navigationController?.topViewController {
                     let artwork = ProviderLogoReturn(flight: flight, sourceRadius: radius, window: window, source: source)
                     #if DEBUG
-                    if arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW") {
-                        providerReturnOutcome = ""
-                        providerReturnImage = nil
-                        var sampledImage: UIImage?
-                        artwork.renderedSample = { sampledImage = $0 }
-                        artwork.report = { outcome in
-                            Task { @MainActor in
-                                providerReturnImage = sampledImage
-                                providerReturnOutcome = outcome
-                            }
-                        }
+                    installVisualProbe { capture, report in
+                        artwork.renderedSample = capture
+                        artwork.report = report
                     }
                     #endif
                     providerReturn = artwork
@@ -573,6 +619,9 @@ private struct ArtworkDetailNavigation: ViewModifier {
                 return
             }
             bridge.arm(returnFlight: effect == nil ? nil : flight, sourceRadius: radius)
+            #if DEBUG
+            installVisualProbe(bridge.installVisualProbe(capture:report:))
+            #endif
         }
         route = ArtworkDetailRoute(destination: requested.destination, flight: flight, contentTransition: effect)
     }
