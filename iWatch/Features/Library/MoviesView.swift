@@ -177,7 +177,7 @@ final class MoviesScreenModel {
         if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_RELEASE_GROUPS") { return }
         #endif
         let needsReleaseStatus = watchlistItems.filter {
-            $0.releaseDate == nil && ($0.releaseStatus == nil || $0.releaseStatus == .unreleased)
+            $0.verifiedReleaseDate == nil && ($0.releaseStatus == nil || $0.releaseStatus == .unreleased)
         }.map(\.mediaID)
         let releaseIDs = Set(needsReleaseStatus)
         let missing = items.filter { $0.posterPath == nil && !releaseIDs.contains($0.mediaID) }
@@ -411,7 +411,7 @@ private struct MoviesViewBody: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(items) { item in
-                            let timing = MovieReleaseTiming(date: item.releaseDate, status: item.releaseStatus, now: now, calendar: calendar)
+                            let timing = MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus, now: now, calendar: calendar)
                             let badge = item.releaseStatus == .cancelled ? "Canceled" : timing.label(now: now, calendar: calendar)
                             movieTile(item, showTitle: true, previewsMotion: false, releaseBadge: badge)
                         }

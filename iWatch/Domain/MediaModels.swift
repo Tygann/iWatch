@@ -314,6 +314,53 @@ nonisolated enum MovieReleaseStatus: String, Codable, Sendable {
     }
 }
 
+/// Versioned movie-only metadata encoded in the existing optional status slot.
+/// Show records still retain their plain provider status.
+nonisolated struct MovieCatalogReleaseEvidence: Codable, Equatable {
+    private static let prefix = "movie-release-v1:"
+    let hasVerifiedDay: Bool
+    let providerStatus: String?
+
+    init(hasVerifiedDay: Bool, providerStatus: String?) {
+        self.hasVerifiedDay = hasVerifiedDay
+        self.providerStatus = providerStatus
+    }
+
+    init(stored: String?) {
+        if let stored, stored.hasPrefix(Self.prefix) {
+            let body = Data(stored.dropFirst(Self.prefix.count).utf8)
+            self = (try? JSONDecoder().decode(Self.self, from: body))
+                ?? Self(hasVerifiedDay: false, providerStatus: nil)
+        } else {
+            // Dates already in an older store may come from a Trakt year.
+            self.init(hasVerifiedDay: false, providerStatus: stored)
+        }
+    }
+
+    var stored: String {
+        let data = (try? JSONEncoder().encode(self)) ?? Data()
+        return Self.prefix + String(decoding: data, as: UTF8.self)
+    }
+
+    static func preservingDay(_ cached: Date?, fromTraktYear year: Int?, calendar: Calendar = .current) -> Date? {
+        cached ?? year.flatMap { calendar.date(from: DateComponents(year: $0)) }
+    }
+
+    static func preferredMetadata(
+        first: (date: Date?, status: String?), second: (date: Date?, status: String?)
+    ) -> (date: Date?, status: String?) {
+        let firstVerified = first.date != nil && Self(stored: first.status).hasVerifiedDay
+        let secondVerified = second.date != nil && Self(stored: second.status).hasVerifiedDay
+        if firstVerified && secondVerified {
+            return (first.date ?? .distantPast) >= (second.date ?? .distantPast) ? first : second
+        }
+        if firstVerified { return first }
+        if secondVerified { return second }
+        return (max(first.date ?? .distantPast, second.date ?? .distantPast) == .distantPast
+                ? nil : max(first.date ?? .distantPast, second.date ?? .distantPast), first.status ?? second.status)
+    }
+}
+
 nonisolated enum MovieReleaseTiming: Equatable {
     case datedUpcoming(Date)
     case undatedUpcoming
@@ -361,7 +408,7 @@ nonisolated struct MovieWatchlistReleaseGroups {
         var dated: [(LibraryMovieItem, Date)] = []
         var undated: [LibraryMovieItem] = []
         for item in items {
-            switch MovieReleaseTiming(date: item.releaseDate, status: item.releaseStatus, now: now, calendar: calendar) {
+            switch MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus, now: now, calendar: calendar) {
             case let .datedUpcoming(date): dated.append((item, date))
             case .undatedUpcoming: undated.append(item)
             case .released: toWatch.append(item)
@@ -386,6 +433,9 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     let playCount: Int
     let lastWatchedAt: Date?
     var releaseStatus: MovieReleaseStatus? = nil
+    var releaseDayVerified: Bool? = nil
+
+    var verifiedReleaseDate: Date? { releaseDayVerified == true ? releaseDate : nil }
 
     var id: Int { mediaID.id }
 

@@ -34,7 +34,7 @@ struct ArtworkAndPresentationTests {
         func item(_ id: Int, _ date: Date?, _ status: MovieReleaseStatus? = nil) -> LibraryMovieItem {
             LibraryMovieItem(mediaID: MediaID(kind: .movie, id: id), title: "Fixture \(id)",
                 posterPath: nil, releaseDate: date, listedAt: nil, isInWatchlist: true,
-                playCount: 0, lastWatchedAt: nil, releaseStatus: status)
+                playCount: 0, lastWatchedAt: nil, releaseStatus: status, releaseDayVerified: date != nil)
         }
         let groups = MovieWatchlistReleaseGroups(
             items: [item(1, farther), item(2, nil, .unreleased), item(3, nil), item(4, past), item(5, future), item(6, past)],
@@ -55,6 +55,30 @@ struct ArtworkAndPresentationTests {
         #expect(details.common.releaseDate == nil)
         #expect(details.common.posterPath == nil)
         #expect(MovieReleaseStatus(catalogStatus: details.statusRaw) == .unreleased)
+    }
+
+    @Test
+    func verifiedNewYearsDaySurvivesYearOnlySyncAndLegacyDatesAreUnconfirmed() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+        let jan1 = try #require(calendar.date(from: DateComponents(year: 2027, month: 1, day: 1)))
+        let importDate = MovieCatalogReleaseEvidence.preservingDay(nil, fromTraktYear: 2027, calendar: calendar)
+        #expect(importDate == jan1)
+        let evidence = MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Planned")
+        #expect(MovieCatalogReleaseEvidence(stored: evidence.stored) == evidence)
+        #expect(!MovieCatalogReleaseEvidence(stored: nil).hasVerifiedDay)
+        #expect(MovieCatalogReleaseEvidence(stored: "Planned").providerStatus == "Planned")
+        #expect(MovieCatalogReleaseEvidence.preservingDay(jan1, fromTraktYear: 2028, calendar: calendar) == jan1)
+        let laterYear = MovieCatalogReleaseEvidence.preservingDay(nil, fromTraktYear: 2028, calendar: calendar)
+        let merged = MovieCatalogReleaseEvidence.preferredMetadata(first: (laterYear, nil), second: (jan1, evidence.stored))
+        #expect(merged.date == jan1)
+        #expect(MovieCatalogReleaseEvidence(stored: merged.status).hasVerifiedDay)
+        let legacy = LibraryMovieItem(mediaID: MediaID(kind: .movie, id: 1), title: "Year Only",
+                                     posterPath: nil, releaseDate: importDate, listedAt: nil, isInWatchlist: true,
+                                     playCount: 0, lastWatchedAt: nil)
+        #expect(legacy.releaseDate == jan1)
+        #expect(legacy.verifiedReleaseDate == nil)
+        #expect(MovieReleaseTiming(date: jan1, status: .unreleased, now: jan1, calendar: calendar).label(now: jan1, calendar: calendar) == "Today")
     }
 
     // MARK: Artwork Loading

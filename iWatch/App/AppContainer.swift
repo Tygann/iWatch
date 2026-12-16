@@ -489,7 +489,8 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         ratingCount: 1240,
         genres: ["Drama", "Sci-Fi"],
         releaseDate: Calendar.current.date(from: DateComponents(year: 2024, month: 3, day: 1)),
-        runtimeMinutes: 118
+        runtimeMinutes: 118,
+        statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Released").stored
     )
     let watchedMovie = MediaRecord(
         kind: .movie,
@@ -600,7 +601,8 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         ]
         for (id, title, days, status) in fixtures {
             let date = days.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
-            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: date, statusRaw: status))
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: date,
+                                       statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: date != nil, providerStatus: status).stored))
             context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
         }
     }

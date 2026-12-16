@@ -128,7 +128,7 @@ final class LibraryRepository {
             guard let record = self.mediaRecord(for: id, context: context),
                   self.isMediaRecordComplete(record) else { return nil }
             let upcoming = (record.releaseDate.map { $0 > Date() } ?? false)
-                || (id.kind == .movie && MovieReleaseStatus(catalogStatus: record.statusRaw) == .unreleased)
+                || (id.kind == .movie && MovieReleaseStatus(catalogStatus: MovieCatalogReleaseEvidence(stored: record.statusRaw).providerStatus) == .unreleased)
             let ended = ["ended", "canceled", "cancelled"].contains(record.statusRaw?.lowercased() ?? "")
             let interval: TimeInterval = upcoming ? 6 * 3600 : (id.kind == .show && !ended ? 12 * 3600 : 7 * 86400)
             return (try self.mapMediaRecord(record), interval)
@@ -1047,6 +1047,9 @@ final class LibraryRepository {
     private func upsertMovie(_ movie: MovieDetails, requestedID: MediaID) throws {
         let context = persistence.makeContext()
         try removeExpiredMedia(keys: [requestedID.stableKey], in: context)
+        let status = MovieCatalogReleaseEvidence(
+            hasVerifiedDay: movie.common.releaseDate != nil, providerStatus: movie.statusRaw
+        ).stored
         let existing = mediaRecord(for: requestedID, context: context)
         if let existing {
             existing.traktID = requestedID.traktID ?? existing.traktID
@@ -1058,9 +1061,12 @@ final class LibraryRepository {
             existing.rating = movie.common.rating
             existing.ratingCount = movie.common.ratingCount
             existing.genres = movie.common.genres
-            existing.releaseDate = movie.common.releaseDate
+            let prior = MovieCatalogReleaseEvidence(stored: existing.statusRaw)
+            // Keep an imported year for the existing year display/sort, but
+            // never turn it into a confirmed day when TMDB gives no date.
+            existing.releaseDate = movie.common.releaseDate ?? (prior.hasVerifiedDay ? nil : existing.releaseDate)
             existing.runtimeMinutes = movie.runtimeMinutes
-            if let status = movie.statusRaw { existing.statusRaw = status }
+            existing.statusRaw = status
             existing.updatedAt = .now
         } else {
             context.insert(
@@ -1078,7 +1084,7 @@ final class LibraryRepository {
                     genres: movie.common.genres,
                     releaseDate: movie.common.releaseDate,
                     runtimeMinutes: movie.runtimeMinutes,
-                    statusRaw: movie.statusRaw,
+                    statusRaw: status,
                     updatedAt: .now
                 )
             )
@@ -1313,7 +1319,8 @@ final class LibraryRepository {
 
         switch record.kind {
         case .movie:
-            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes, statusRaw: record.statusRaw))
+            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes,
+                                       statusRaw: MovieCatalogReleaseEvidence(stored: record.statusRaw).providerStatus))
         case .show:
             let seasons = decodeSeasons(record.seasonsData)?.map {
                 ShowDetails.Season(
