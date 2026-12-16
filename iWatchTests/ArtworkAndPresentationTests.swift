@@ -81,6 +81,20 @@ struct ArtworkAndPresentationTests {
         #expect(MovieReleaseTiming(date: jan1, status: .unreleased, now: jan1, calendar: calendar).label(now: jan1, calendar: calendar) == "Today")
     }
 
+    @Test
+    func movieReleaseLookupBlocksRevisionsTriggeredByItsOwnMetadataUpdates() {
+        var throttle = MovieReleaseLookupThrottle()
+        let start = Date(timeIntervalSinceReferenceDate: 42_000)
+        #expect(MovieReleaseLookupThrottle.maximumBatchSize == 6)
+        #expect(!throttle.reserveBatch(candidateCount: 0, at: start))
+        #expect(throttle.reserveBatch(candidateCount: 6, at: start))
+        for callbackSecond in [0, 1, 10, 60, 599] {
+            #expect(!throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(Double(callbackSecond))))
+        }
+        #expect(throttle.reserveBatch(candidateCount: 1, at: start.addingTimeInterval(600)))
+        #expect(!throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(601)))
+    }
+
     // MARK: Artwork Loading
 
     @Test

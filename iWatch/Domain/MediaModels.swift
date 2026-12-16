@@ -399,6 +399,19 @@ nonisolated enum MovieReleaseTiming: Equatable {
     }
 }
 
+/// Reloads caused by the metadata fetch itself must share the same budget.
+nonisolated struct MovieReleaseLookupThrottle {
+    static let maximumBatchSize = 6
+    private var lastBatchAt: Date?
+
+    mutating func reserveBatch(candidateCount: Int, at now: Date) -> Bool {
+        guard candidateCount > 0 else { return false }
+        if let lastBatchAt, (0..<600).contains(now.timeIntervalSince(lastBatchAt)) { return false }
+        lastBatchAt = now
+        return true
+    }
+}
+
 nonisolated struct MovieWatchlistReleaseGroups {
     var comingUp: [LibraryMovieItem] = []
     var toWatch: [LibraryMovieItem] = []

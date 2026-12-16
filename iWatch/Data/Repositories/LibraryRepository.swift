@@ -22,6 +22,7 @@ final class LibraryRepository {
     private var showSnapshotTask: (revision: Int, scope: LibraryPreviewStore.Scope?, token: UUID, task: Task<ShowLibrarySnapshot, Error>)?
     private var detailRequests: [String: Task<MediaDetails, Error>] = [:]
     private let metadataFreshness: MetadataFreshnessStore
+    private var movieReleaseLookupThrottle = MovieReleaseLookupThrottle()
     private var refreshedSeasonArtworkKeys: Set<String> = []
 
     init(
@@ -908,9 +909,12 @@ final class LibraryRepository {
 
     /// Refresh a small watchlist batch only; no requests are tied to tile rendering.
     func refreshMissingMovieReleaseMetadata(for ids: [MediaID]) async -> Bool {
-        var refreshed = false
         let candidates = ids.lazy.filter { self.metadataFreshness.needsRefresh($0.stableKey, after: 24 * 3600) }
-        for id in Array(candidates.prefix(6)) {
+        let batch = Array(candidates.prefix(MovieReleaseLookupThrottle.maximumBatchSize))
+        guard !Task.isCancelled, movieReleaseLookupThrottle.reserveBatch(candidateCount: batch.count, at: .now)
+        else { return false }
+        var refreshed = false
+        for id in batch {
             guard !Task.isCancelled else { break }
             do {
                 _ = try await mediaDetails(for: id, forceRefresh: true)
