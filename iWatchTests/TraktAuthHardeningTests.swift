@@ -255,6 +255,40 @@ struct TraktAuthHardeningTests {
     }
 
     @Test
+    func syncSessionAcceptsVerifiedUUIDWithoutRekeyingLibrary() async throws {
+        let authStore = InMemoryTraktAuthStore()
+        await authStore.save(token: validToken())
+        MockTraktURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/users/settings")
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer valid-access")
+            let body = #"{"user":{"ids":{"trakt":42,"uuid":"A12B34CD-5678"}}}"#
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockTraktURLProtocol.handler = nil }
+        let service = makeTraktService(authStore: authStore)
+        let savedKey = "trakt:uuid:a12b34cd-5678"
+        let alternate = try await service.authorizeSync(accountKey: savedKey)
+        #expect(alternate?.accountKey == savedKey)
+        #expect(alternate?.accessToken == "valid-access")
+        let preferred = try await service.authorizeSync(accountKey: "trakt:42")
+        #expect(preferred?.accountKey == "trakt:42")
+
+        for wrongKey in ["trakt:43", "trakt:uuid:another-account", "trakt:uuid:"] {
+            await #expect(throws: TraktSyncAccountCheck.differentAccount) {
+                try await service.authorizeSync(accountKey: wrongKey)
+            }
+        }
+    }
+
+    @Test
+    func accountWithoutAnIDCannotMatchAnEmptyKey() {
+        let account = TraktAccount(username: nil, ids: TraktAccountIDs(trakt: nil, uuid: ""))
+        #expect(!account.matchesSyncKey("trakt:uuid:"))
+    }
+
+    @Test
     func authenticatedAccountUsesUUIDWhenLegacyTraktIDIsNull() async throws {
         let authStore = InMemoryTraktAuthStore()
         await authStore.save(token: validToken())
