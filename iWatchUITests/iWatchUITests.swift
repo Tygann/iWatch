@@ -845,7 +845,9 @@ final class iWatchUITests: XCTestCase {
         }
         func exitLab() {
             back()
-            back()
+            let close = app.buttons["Close Settings"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            close.tap()
         }
 
         openLab()
