@@ -227,17 +227,12 @@ private struct ShowsViewBody: View {
 
     var body: some View {
         NavigationStack {
-            if #available(iOS 27.1, *) {
-                ShowsToolbarEdgeReader { edge in
-                    showsContent(usesSideToolbar: edge != nil)
-                }
-            } else {
-                showsContent(usesSideToolbar: false)
-            }
+            showsContent
         }
     }
 
-    private func showsContent(usesSideToolbar: Bool) -> some View {
+    // Keep the native title on a stable stack root, independent of the toolbar axis.
+    private var showsContent: some View {
         Group {
             if model.isLoading {
                 ProgressView()
@@ -268,14 +263,12 @@ private struct ShowsViewBody: View {
                 }
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle("Shows")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            if #available(iOS 27.1, *), usesSideToolbar {
-                ToolbarItem(placement: .topBarPinnedTrailing) {
-                    AccountSettingsToolbarButton()
-                }
-                .axisBehavior(.verticalPreferred)
+            if #available(iOS 27.1, *) {
+                AxisAwareAccountToolbar()
             } else {
                 ToolbarItem(placement: .primaryAction) {
                     AccountSettingsToolbarButton()
@@ -578,6 +571,7 @@ private struct ShowCollectionView: View {
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -652,9 +646,15 @@ private struct ContinueWatchingCard<ExtraMenu: View>: View {
 }
 
 @available(iOS 27.1, *)
-private struct ShowsToolbarEdgeReader<Content: View>: View {
+struct AxisAwareAccountToolbar: ToolbarContent {
     @Environment(\.toolbarVerticalEdge) private var edge
-    @ViewBuilder let content: (HorizontalEdge?) -> Content
 
-    var body: some View { content(edge) }
+    var body: some ToolbarContent {
+        if edge != nil {
+            ToolbarItem(placement: .topBarPinnedTrailing) { AccountSettingsToolbarButton() }
+                .axisBehavior(.verticalPreferred)
+        } else {
+            ToolbarItem(placement: .primaryAction) { AccountSettingsToolbarButton() }
+        }
+    }
 }

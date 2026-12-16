@@ -23,9 +23,12 @@ struct SettingsPresentationTests {
         var diagnostics = SyncDiagnostics.empty
         diagnostics.changes = [SyncPendingChange(id: UUID(), title: "PRIVATE_TITLE", action: "PRIVATE_ACTION",
             createdAt: .now, state: .confirming, isOnThisDevice: true)]
+        diagnostics.interruption = SyncInterruption(stage: .watchlist,
+            error: AppError.httpStatus(code: 503, message: "PRIVATE_ERROR"))
         let report = SyncSupportReport.make(version: "1", build: "42", connected: true,
             cloudStatus: .failed("PRIVATE_ERROR token=secret"), lastCloudActivity: nil, diagnostics: diagnostics)
         #expect(report.contains("Unconfirmed changes: 1"))
+        #expect(report.contains("Watchlist download: Trakt returned a server error"))
         #expect(report.contains("iCloud status: Needs Attention"))
         #expect(!report.contains("PRIVATE"))
         #expect(!report.contains("secret"))

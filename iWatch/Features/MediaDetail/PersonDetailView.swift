@@ -69,6 +69,7 @@ struct PersonDetailView: View {
                 ProgressView()
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -255,29 +256,57 @@ private struct PersonDetailBody: View {
 private struct PersonCreditPosterTile: View {
     let credit: PersonDetails.Credit
     var width: CGFloat = 110
+    @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @State private var posterFrame: CGRect = .zero
 
     var body: some View {
-        NavigationLink {
-            MediaDetailView(ref: credit.media.mediaID)
-        } label: {
-            VStack(spacing: 6) {
-                PosterImage(path: credit.media.posterPath, width: width)
-
-                Text(credit.media.title)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-
-                Text(credit.role ?? credit.departments.first ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
+        Group {
+            if let openArtworkDetail {
+                Button {
+                    openArtworkDetail(ArtworkDetailRoute(destination: .media(credit.media.mediaID), flight: posterFlight))
+                } label: {
+                    label
+                }
+            } else {
+                NavigationLink {
+                    MediaDetailView(ref: credit.media.mediaID, fadesInFromPoster: true)
+                } label: {
+                    label
+                }
             }
-            .frame(width: width, alignment: .top)
-            .multilineTextAlignment(.center)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(creditAccessibilityLabel)
+    }
+
+    private var label: some View {
+        VStack(spacing: 6) {
+            PosterImage(path: credit.media.posterPath, width: width)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    posterFrame = $0
+                }
+
+            Text(credit.media.title)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true)
+
+            Text(credit.role ?? credit.departments.first ?? "")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2, reservesSpace: true)
+        }
+        .frame(width: width, alignment: .top)
+        .multilineTextAlignment(.center)
+    }
+
+    private var posterFlight: MoviePosterFlight? {
+        guard !reduceMotion, !posterFrame.isEmpty, let path = credit.media.posterPath,
+              let artwork = PosterImage.cachedTileArtwork(path: path, width: width, scale: displayScale)
+        else { return nil }
+        return MoviePosterFlight(path: path, artwork: artwork, source: posterFrame)
     }
 
     private var creditAccessibilityLabel: String {
@@ -367,6 +396,7 @@ private struct PersonFilmographyView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 24)
         }
+        .artworkDetailNavigation()
         .navigationTitle("Filmography")
         .navigationBarTitleDisplayMode(.inline)
         .overlay {

@@ -290,9 +290,91 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsProviderHeaderKeepsTitleWhileScrolled() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]
+        app.launch()
+        let search = app.tabBars.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+
+        let provider = app.buttons["Fixture Service"]
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        let scroll = app.scrollViews["provider-results-scroll"]
+        let header = app.staticTexts["provider-header-name"]
+        let title = app.navigationBars.staticTexts["Fixture Service"]
+        let filter = app.buttons["Filters"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.exists)
+        XCTAssertFalse(title.exists)
+        XCTAssertTrue(scroll.exists)
+        scroll.swipeUp()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        scroll.swipeUp()
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(filter.exists)
+        for _ in 0..<4 {
+            if !title.exists { break }
+            scroll.swipeDown()
+        }
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(header.isHittable)
+        XCTAssertTrue(filter.exists)
+    }
+
+    @MainActor
+    func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_PROVIDER_HEADER"]
+        app.launch()
+
+        let movieTile = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movieTile.waitForExistence(timeout: 10))
+        movieTile.tap()
+        let status = app.buttons["Viewing status: Watchlist"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        verifyArtworkReturn(in: app, destination: status, source: movieTile, backLabel: "Movies")
+
+        app.tabBars.buttons["Search"].tap()
+        let provider = app.buttons["Fixture Service"]
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        let header = app.staticTexts["provider-header-name"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Filters"].exists)
+        verifyArtworkReturn(in: app, destination: header, source: provider, backLabel: "Search")
+    }
+
+    @MainActor
+    private func verifyArtworkReturn(
+        in app: XCUIApplication, destination: XCUIElement, source: XCUIElement, backLabel: String
+    ) {
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.48))
+        edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.48))
+        edge.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
+
+        source.tap()
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        // Native back items can omit the previous screen name in some size classes.
+        let labeledBack = app.navigationBars.buttons[backLabel]
+        let back = labeledBack.exists ? labeledBack : app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.exists)
+        back.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
-        app.launchArguments.append("UITEST_MODE")
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]
         app.launch()
 
         let moviesTab = app.tabBars.buttons["Movies"]
@@ -318,13 +400,35 @@ final class iWatchUITests: XCTestCase {
         app.navigationBars.buttons["Movies"].tap()
         XCTAssertTrue(movieTile.waitForExistence(timeout: 5))
 
+        movieTile.tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        let leadingEdge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
+        let swipeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.48))
+        leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        XCTAssertTrue(movieTile.waitForExistence(timeout: 5))
+        XCTAssertFalse(status.exists)
+
         movieTile.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Mark as Watched"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Remove from Watchlist"].exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
 
+        app.buttons["Watched"].tap()
+        let collectionPoster = app.buttons["UI Test Watched Movie"]
+        XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
+        collectionPoster.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Watched"].tap()
+        XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Movies"].tap()
+
         showsTab.tap()
-        XCTAssertTrue(app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"].waitForExistence(timeout: 5))
+        let continueWatching = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(continueWatching.waitForExistence(timeout: 5))
+        continueWatching.tap()
+        XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForExistence(timeout: 5))
+        leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        XCTAssertTrue(continueWatching.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Coming Up"].exists)
         XCTAssertTrue(app.staticTexts["2 days"].exists)
 

@@ -1,11 +1,5 @@
-• Your profile photo now fills the Settings button in Movies, Shows, and Search.
-• On iPhone Duo, the Shows Settings button now sits on the right edge.
-• The Account row in Settings now uses the native row spacing.
-• Titles without a banner now start below the toolbar with a compact header. Check a movie or show with and without a banner.
-• On iPhone Duo, check that Sort sits below Settings on the Movies side toolbar and that the sort options still work.
-• On iPhone Duo, check that Movies fits three posters across beside the side controls and that the third poster opens normally.
-• On iPhone Duo, swipe the metadata strip and check that both horizontal dividers move with it and the vertical dividers are centered. Check that the last item scrolls clear of the side controls.
-• On iPhone Duo, check that show and episode artwork extends cleanly behind the side controls without a blurry strip, and that the rows still scroll clear of the controls.
-• Please test searching, opening movie and show details, and checking where to watch. iWatch now fetches catalog information through a new service.
-• Refined the Settings row icons for more consistent sizing.
-• iWatch resumes Trakt sync after an iPhone restore when the account matches. If it can’t confirm a match, review the account without replacing your library.
+• This preview can resume Trakt sync when the saved library matches either ID returned by the signed-in account. Keep Trakt connected. Check Sync Error Details or the Support Report to see whether sync resumed and pending edits cleared.
+• If Library Sync is stuck, tap Sync Now once, then check Sync Error Details or share the diagnostic report from Settings → About → Contact Support. The report names the failed step without exposing account or library details.
+• During a Watchlist server outage, a manual retry can confirm and send eligible watched changes for an already-verified library. Watchlist changes stay queued until their download works. Keep your existing Trakt connection.
+• Trakt sync now checks every Watchlist page and keeps changes queued when Trakt hasn’t confirmed them. If Trakt asks iWatch to slow down, it waits without dropping your changes.
+• This preview also includes the smoother Continue Watching banner. Try opening a Continue Watching item on Duo; the banner should settle without flashing or jumping. Poster and service-logo return experiments are not included.

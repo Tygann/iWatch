@@ -20,6 +20,8 @@ struct SettingsView: View {
     @Environment(AppSession.self) private var session
     @Environment(AppRouter.self) private var router
 
+    @State private var showsTransitionLab = false
+
     @AppStorage("appTheme") private var appTheme: AppTheme = .system
 
     // MARK: - Body
@@ -29,6 +31,13 @@ struct SettingsView: View {
             librarySection
             preferencesSection
             appSection
+            if showsTransitionLab {
+                Section("Internal Preview") {
+                    NavigationLink { TransitionLabView() } label: {
+                        SettingsNavigationLabel(title: "Transition Lab", systemImage: "play.rectangle", tint: .indigo)
+                    }
+                }
+            }
             #if DEBUG
             Section("Development") {
                 NavigationLink { ReferenceGallery() } label: {
@@ -37,6 +46,7 @@ struct SettingsView: View {
             }
             #endif
         }
+        .task { showsTransitionLab = await TransitionLabView.isAvailable() }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.libraryRevision) { await session.refreshSyncDiagnostics() }

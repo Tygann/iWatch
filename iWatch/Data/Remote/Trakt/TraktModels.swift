@@ -79,6 +79,13 @@ struct TraktAccount: Codable, Sendable {
         }
         return "trakt:uuid:\(ids.uuid.lowercased())"
     }
+
+    nonisolated func matchesSyncKey(_ savedKey: String) -> Bool {
+        if let traktID = ids.trakt, traktID > 0, savedKey == "trakt:\(traktID)" {
+            return true
+        }
+        return !ids.uuid.isEmpty && savedKey == "trakt:uuid:\(ids.uuid.lowercased())"
+    }
 }
 
 struct TraktAccountIDs: Codable, Sendable {
@@ -360,6 +367,47 @@ nonisolated enum TraktHistoryUploadError: LocalizedError {
         switch self {
         case .invalidPlay: "iWatch is missing information required to upload this watched play."
         case .itemNotFound: "Trakt couldn’t identify the movie or episode for this watched play."
+        }
+    }
+}
+
+nonisolated struct TraktWatchlistWriteResponse: Decodable {
+    struct Counts: Decodable {
+        let movies: Int?
+        let shows: Int?
+
+        func count(for kind: MediaKind) -> Int {
+            (kind == .movie ? movies : shows) ?? 0
+        }
+    }
+
+    struct NotFound: Decodable {
+        struct Item: Decodable { let ids: TraktIDs }
+        let movies: [Item]?
+        let shows: [Item]?
+        let seasons: [Item]?
+        let episodes: [Item]?
+    }
+
+    let added: Counts?
+    let existing: Counts?
+    let deleted: Counts?
+    let notFound: NotFound?
+
+    enum CodingKeys: String, CodingKey {
+        case added, existing, deleted
+        case notFound = "not_found"
+    }
+}
+
+nonisolated enum TraktWatchlistWriteError: LocalizedError, Equatable {
+    case invalidItem, itemNotFound, unconfirmed
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidItem: "iWatch is missing information for a Watchlist change."
+        case .itemNotFound: "Trakt couldn’t identify an item in a Watchlist change."
+        case .unconfirmed: "Trakt didn’t confirm a Watchlist change. It is still saved in iWatch."
         }
     }
 }

@@ -1,23 +1,52 @@
 // BackdropImage.swift
 import SwiftUI
+import UIKit
 
 struct BackdropImage: View {
     let path: String?
     var height: CGFloat = 220
+    var fadesIn: Bool = false
+    var waitsForReveal: Bool = false
+    var fallbackArtwork: UIImage?
+    @Environment(\.displayScale) private var displayScale
+
+    private static func decodeSize(height: CGFloat) -> CGSize {
+        CGSize(width: 780.0 / 3.0, height: height)
+    }
+
+    static func warm(path: String, displayScale: CGFloat) async {
+        guard let url = ImageURLBuilder.make(path, size: .backdrop) else { return }
+        _ = await ArtworkLoader.shared.image(
+            for: url, targetSize: decodeSize(height: 220), displayScale: displayScale
+        )
+    }
 
     var body: some View {
         let url = ImageURLBuilder.make(path, size: .backdrop)
+        let size = Self.decodeSize(height: height)
+        let initiallyCached = url.map {
+            let pixels = ArtworkLoader.pixelSize(for: size, displayScale: displayScale)
+            return ArtworkMemoryCache.shared.image(forKey: ArtworkLoader.cacheKey(url: $0, pixelSize: pixels)) != nil
+        } ?? false
 
         CachedArtworkImage(
             url: url,
-            targetSize: CGSize(width: 780.0 / 3.0, height: height)
+            targetSize: size,
+            fadesIn: fadesIn,
+            waitsForReveal: waitsForReveal,
+            initiallyCached: initiallyCached
         ) { image in
             image
                 .resizable()
                 .scaledToFill()
         } placeholder: {
-            Rectangle().fill(.gray.opacity(0.12))
+            if let fallbackArtwork {
+                Image(uiImage: fallbackArtwork).resizable().scaledToFill()
+            } else {
+                Rectangle().fill(.gray.opacity(0.12))
+            }
         }
+        .id(url)
         .frame(height: height)
         .clipped()
         .accessibilityHidden(true)
@@ -98,13 +127,17 @@ struct DetailRailCarousel<Content: View>: View {
 struct DetailRailBackdrop: View {
     let path: String
     let edge: HorizontalEdge
+    var fadesIn: Bool = false
+    var waitsForReveal: Bool = false
+    var fallbackArtwork: UIImage?
+    var onArtworkFrameChange: ((CGRect) -> Void)? = nil
 
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: 220)
             .background {
-                BackdropImage(path: path)
+                BackdropImage(path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal, fallbackArtwork: fallbackArtwork)
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: edge == .leading ? .leading : .trailing) {
                         LinearGradient(
@@ -113,6 +146,11 @@ struct DetailRailBackdrop: View {
                             endPoint: edge == .leading ? .trailing : .leading
                         )
                         .frame(width: 72)
+                    }
+                    .onGeometryChange(for: CGRect.self) { geometry in
+                        onArtworkFrameChange == nil ? .zero : geometry.frame(in: .global)
+                    } action: { frame in
+                        onArtworkFrameChange?(frame)
                     }
                     .ignoresSafeArea(.container, edges: edge == .leading ? .leading : .trailing)
             }

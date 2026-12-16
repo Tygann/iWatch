@@ -1,5 +1,19 @@
 // PosterImage.swift
 import SwiftUI
+import UIKit
+
+/// A copy of the tile's already-decoded artwork, in window coordinates.
+struct MoviePosterFlight {
+    let path: String
+    let artwork: UIImage
+    let source: CGRect
+    var sourceCornerRadius: CGFloat = PosterImage.defaultCornerRadius
+    let startedAt = ContinuousClock.now
+
+    var canStart: Bool {
+        startedAt.duration(to: .now) < .milliseconds(250)
+    }
+}
 
 struct PosterImage: View {
     static let aspectRatio: CGFloat = 2.0 / 3.0
@@ -9,6 +23,15 @@ struct PosterImage: View {
     let path: String?
     var width: CGFloat = 110
     var cornerRadius: CGFloat = Self.defaultCornerRadius
+    var fallbackArtwork: UIImage?
+
+    static func cachedTileArtwork(path: String, width: CGFloat, scale: CGFloat) -> UIImage? {
+        guard let url = ImageURLBuilder.make(path, size: width <= 120 ? .posterTile : .posterLarge)
+        else { return nil }
+        let size = CGSize(width: width, height: width / aspectRatio)
+        let pixels = ArtworkLoader.pixelSize(for: size, displayScale: scale)
+        return ArtworkMemoryCache.shared.image(forKey: ArtworkLoader.cacheKey(url: url, pixelSize: pixels))
+    }
 
     private var height: CGFloat {
         width / Self.aspectRatio
@@ -22,7 +45,13 @@ struct PosterImage: View {
                 .resizable()
                 .scaledToFill()
         } placeholder: {
-            placeholder
+            if let fallbackArtwork {
+                Image(uiImage: fallbackArtwork)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder
+            }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
