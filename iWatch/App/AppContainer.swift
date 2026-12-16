@@ -601,8 +601,13 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         ]
         for (id, title, days, status) in fixtures {
             let date = days.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            // Exercise a pre-151 catalog record through the real Movies snapshot.
+            // On a run around Jan 1 keep the countdown fixture explicitly tagged;
+            // the dedicated persistence test covers the legacy case on fixed dates.
+            let locallyRecoverable = MovieCatalogReleaseEvidence.hasUsableDay(date: date, stored: nil, importCalendar: calendar)
+            let useLegacy = id == 9102 && locallyRecoverable
             context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: date,
-                                       statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: date != nil, providerStatus: status).stored))
+                                       statusRaw: useLegacy ? nil : MovieCatalogReleaseEvidence(hasVerifiedDay: date != nil, providerStatus: status).stored))
             context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
         }
     }

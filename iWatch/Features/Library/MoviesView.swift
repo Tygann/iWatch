@@ -411,8 +411,10 @@ private struct MoviesViewBody: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(items) { item in
-                            let timing = MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus, now: now, calendar: calendar)
-                            let badge = item.releaseStatus == .cancelled ? "Canceled" : timing.label(now: now, calendar: calendar)
+                            let yearHint = item.releaseYearHint(in: calendar)
+                            let timing = MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus,
+                                                            now: now, calendar: calendar, yearHint: yearHint)
+                            let badge = item.releaseStatus == .cancelled ? "Canceled" : timing.label(now: now, calendar: calendar, yearHint: yearHint)
                             movieTile(item, showTitle: true, previewsMotion: false, releaseBadge: badge)
                         }
                     }
