@@ -201,43 +201,98 @@ struct MoviePushBridgeReader: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
 
-/// Observes the service destination's own native disappearance without
-/// keeping a replacement navigation delegate installed during swipe-back.
-private struct ProviderArtworkReturnReader: UIViewControllerRepresentable {
-    let artwork: ArtworkReturn
+/// Keeps the native controller's transition intact. Only the service logo
+/// travels in the coordinator's stationary container; neither page is copied.
+@MainActor
+private final class ProviderLogoReturn {
+    let flight: MoviePosterFlight
+    let sourceRadius: CGFloat
+    let windowSize: CGSize
+    weak var sourceController: UIViewController?
+    var target: CGRect = .zero
+    var targetRadius: CGFloat = 0
+    private var active = false
+    #if DEBUG
+    var report: ((String) -> Void)?
+    #endif
 
-    func makeUIViewController(context: Context) -> Reader { Reader(artwork: artwork) }
-    func updateUIViewController(_ reader: Reader, context: Context) { reader.artwork = artwork }
+    init(flight: MoviePosterFlight, sourceRadius: CGFloat, window: UIWindow, source: UIViewController) {
+        self.flight = flight
+        self.sourceRadius = sourceRadius
+        windowSize = window.bounds.size
+        sourceController = source
+    }
+
+    func observe(_ coordinator: (any UIViewControllerTransitionCoordinator)?) {
+        guard !active, let coordinator, let sourceController,
+              coordinator.viewController(forKey: .to) === sourceController,
+              coordinator.viewController(forKey: .from) != nil else { return }
+        let container = coordinator.containerView
+        guard let window = container.window ?? sourceController.viewIfLoaded?.window,
+              window.bounds.size == windowSize,
+              !target.isEmpty, !flight.source.isEmpty else { return }
+        let start = container.convert(target, from: window)
+        let finish = container.convert(flight.source, from: window)
+        let visible = container.bounds.insetBy(dx: -1, dy: -1)
+        guard !start.isEmpty, !finish.isEmpty,
+              visible.contains(start), visible.contains(finish) else { return }
+
+        let logo = UIImageView(image: flight.artwork)
+        logo.frame = start
+        logo.contentMode = .scaleAspectFill
+        logo.clipsToBounds = true
+        logo.layer.cornerCurve = .continuous
+        logo.layer.cornerRadius = targetRadius
+        logo.isUserInteractionEnabled = false
+        logo.accessibilityElementsHidden = true
+        container.addSubview(logo)
+        active = true
+        let registered = coordinator.animateAlongsideTransition(in: container, animation: { _ in
+            logo.frame = finish
+            logo.layer.cornerRadius = self.sourceRadius
+        }, completion: { context in
+            logo.removeFromSuperview()
+            self.active = false
+            #if DEBUG
+            let outcome = context.isCancelled ? "cancelled" : (context.initiallyInteractive ? "swipe" : "back")
+            if logo.frame == finish || context.isCancelled {
+                self.report?(outcome)
+            }
+            #endif
+        })
+        if !registered {
+            logo.removeFromSuperview()
+            active = false
+        }
+    }
+}
+
+private struct ProviderArtworkReturnReader: UIViewControllerRepresentable {
+    let artwork: ProviderLogoReturn?
+    let observesArrival: Bool
+
+    func makeUIViewController(context: Context) -> Reader { Reader() }
+    func updateUIViewController(_ reader: Reader, context: Context) {
+        reader.artwork = artwork
+        reader.observesArrival = observesArrival
+    }
 
     final class Reader: UIViewController {
-        var artwork: ArtworkReturn
+        var artwork: ProviderLogoReturn?
+        var observesArrival = false
 
-        init(artwork: ArtworkReturn) {
-            self.artwork = artwork
-            super.init(nibName: nil, bundle: nil)
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            if animated, observesArrival { observe() }
         }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError() }
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            guard animated,
-                  let navigationController,
-                  let coordinator = transitionCoordinator,
-                  let from = coordinator.viewController(forKey: .from),
-                  let to = coordinator.viewController(forKey: .to),
-                  navigationController.viewControllers.contains(to),
-                  from.isMovingFromParent || !navigationController.viewControllers.contains(from)
-            else { return }
-            var ancestor: UIViewController? = self
-            while let current = ancestor {
-                if current === from {
-                    artwork.animate(alongside: coordinator)
-                    return
-                }
-                ancestor = current.parent
-            }
+            if animated, !observesArrival { observe() }
+        }
+
+        private func observe() {
+            artwork?.observe(navigationController?.transitionCoordinator ?? transitionCoordinator)
         }
     }
 }
@@ -324,7 +379,10 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
     @State private var bridge = MoviePushBridge()
-    @State private var providerReturn: ArtworkReturn?
+    @State private var providerReturn: ProviderLogoReturn?
+    #if DEBUG
+    @State private var providerReturnOutcome = ""
+    #endif
     @State private var previewAvailable = false
     @AppStorage(InternalArtworkContentTransition.storageKey) private var previewEffect: InternalArtworkContentTransition = .blurReplace
 
@@ -337,19 +395,42 @@ private struct ArtworkDetailNavigation: ViewModifier {
                     .environment(\.reportArtworkReturnTarget, returnTargetReporter(for: route))
                     .background {
                         if case .provider = route.destination, let providerReturn {
-                            ProviderArtworkReturnReader(artwork: providerReturn)
+                            ProviderArtworkReturnReader(artwork: providerReturn, observesArrival: false)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
                     }
+                    #if DEBUG
+                    .overlay(alignment: .bottom) { providerReturnProbe }
+                    #endif
             }
             .task { previewAvailable = await TransitionLabView.routeExperimentsAvailable() }
+            .background {
+                ProviderArtworkReturnReader(artwork: providerReturn, observesArrival: true)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            #if DEBUG
+            .overlay(alignment: .bottom) { providerReturnProbe }
+            #endif
             .background {
                 MoviePushBridgeReader(bridge: bridge)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
     }
+
+    #if DEBUG
+    @ViewBuilder
+    private var providerReturnProbe: some View {
+        if ProcessInfo.processInfo.arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW"), !providerReturnOutcome.isEmpty {
+            Text(providerReturnOutcome)
+                .font(.caption2)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("provider-return-artwork-outcome")
+        }
+    }
+    #endif
 
     private func returnTargetReporter(for route: ArtworkDetailRoute) -> (@MainActor (CGRect, CGFloat) -> Void)? {
         guard route.contentTransition != nil else { return nil }
@@ -400,8 +481,16 @@ private struct ArtworkDetailNavigation: ViewModifier {
             case .episode: radius = flight?.sourceCornerRadius ?? 18
             case .provider:
                 radius = max(10, (flight?.source.width ?? 0) * 0.22)
-                if effect != nil, let flight, let window = bridge.reader?.view.window {
-                    providerReturn = ArtworkReturn(flight: flight, sourceRadius: radius, windowSize: window.bounds.size)
+                if effect != nil, let flight, let window = bridge.reader?.view.window,
+                   let source = bridge.reader?.navigationController?.topViewController {
+                    let artwork = ProviderLogoReturn(flight: flight, sourceRadius: radius, window: window, source: source)
+                    #if DEBUG
+                    providerReturnOutcome = ""
+                    artwork.report = { outcome in
+                        Task { @MainActor in providerReturnOutcome = outcome }
+                    }
+                    #endif
+                    providerReturn = artwork
                 }
                 if instant { bridge.arm(returnFlight: nil, sourceRadius: radius) }
                 route = ArtworkDetailRoute(destination: requested.destination, flight: flight, contentTransition: effect)
