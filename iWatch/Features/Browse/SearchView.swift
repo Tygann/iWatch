@@ -390,6 +390,7 @@ struct SearchCollectionView: View {
                         showTitle: true,
                         posterWidth: posterWidth
                     )
+                    .environment(\.movieCatalogEntryOrigin, .browse)
                     .frame(width: posterWidth)
                 }
             }

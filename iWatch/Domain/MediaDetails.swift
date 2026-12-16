@@ -69,3 +69,74 @@ extension MediaDetails {
         }
     }
 }
+
+/// The item the person actually tapped; never used as an alternate catalog key.
+nonisolated struct MovieCatalogSelection {
+    enum Origin: String { case savedLibrary = "Saved library", browse = "Browse", other = "Other entry point" }
+    let origin: Origin
+    let title: String
+    let posterPath: String?
+}
+
+nonisolated enum MovieCatalogLookupOutcome: Equatable {
+    case success(runtime: Int?)
+    case notFound, http(Int), decoding, offline, timedOut, rateLimited, other
+
+    init(error: Error) {
+        if let error = error as? AppError {
+            switch error {
+            case .httpStatus(404, _): self = .notFound
+            case .httpStatus(429, _), .rateLimited: self = .rateLimited
+            case let .httpStatus(code, _): self = (100...599).contains(code) ? .http(code) : .other
+            case .decoding: self = .decoding
+            case .network: self = .offline
+            default: self = .other
+            }
+        } else if let error = error as? URLError {
+            switch error.code {
+            case .timedOut: self = .timedOut
+            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost: self = .offline
+            default: self = .other
+            }
+        } else {
+            self = .other
+        }
+    }
+
+    var diagnosticText: String {
+        switch self {
+        case let .success(runtime): return runtime.map { "OK (runtime \($0) min)" } ?? "OK (runtime not provided)"
+        case .notFound: return "HTTP 404"
+        case let .http(code): return "HTTP \(code)"
+        case .decoding: return "Unreadable catalog data"
+        case .offline: return "Network unavailable"
+        case .timedOut: return "Network timeout"
+        case .rateLimited: return "Rate limited"
+        case .other: return "Other failure"
+        }
+    }
+
+    var savedEntryMessage: String {
+        switch self {
+        case .notFound: return "The catalog couldn’t find this saved movie ID. Your saved entry hasn’t changed."
+        case .offline, .timedOut: return "Couldn’t reach the catalog. Check your connection and try again. Your saved entry is still here."
+        case .decoding: return "The catalog returned unreadable details for this movie. Your saved entry hasn’t changed."
+        default: return "The catalog couldn’t load details for this movie. Your saved entry is still here."
+        }
+    }
+}
+
+nonisolated enum MovieCatalogDiagnostic {
+    static func report(ref: MediaID, origin: MovieCatalogSelection.Origin, outcome: MovieCatalogLookupOutcome,
+                       version: String, build: String) -> String {
+        // Only public title identifiers and a fixed error category. Never add
+        // a provider response body, account identifier, history or saved title.
+        var lines = [
+            "iWatch \(version) (\(build))", "Movie Catalog Details", "Entry: \(origin.rawValue)",
+            "TMDB movie ID: \(ref.tmdbID)"
+        ]
+        if let traktID = ref.traktID { lines.append("Trakt movie ID: \(traktID)") }
+        lines.append("Lookup: \(outcome.diagnosticText)")
+        return lines.joined(separator: "\n")
+    }
+}

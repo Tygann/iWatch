@@ -5,6 +5,17 @@ enum MediaTileTransitionID: Hashable {
     case episode(EpisodeRef)
 }
 
+private struct MovieCatalogEntryOriginKey: EnvironmentKey {
+    static let defaultValue: MovieCatalogSelection.Origin = .other
+}
+
+extension EnvironmentValues {
+    var movieCatalogEntryOrigin: MovieCatalogSelection.Origin {
+        get { self[MovieCatalogEntryOriginKey.self] }
+        set { self[MovieCatalogEntryOriginKey.self] = newValue }
+    }
+}
+
 struct MediaTile<Destination: View, ExtraMenu: View>: View {
     let ref: MediaRef
     let title: String
@@ -22,6 +33,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.movieCatalogEntryOrigin) private var movieCatalogEntryOrigin
     @Environment(AppContainer.self) private var container
     @State private var isPosterVisible = false
     @State private var posterFrame: CGRect = .zero
@@ -57,7 +69,9 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
                     openArtworkDetail(ArtworkDetailRoute(
                         destination: .media(ref),
                         flight: usesPreviewMotion ? nil : makePosterFlight(),
-                        previewNamespace: usesPreviewMotion ? navigation : nil
+                        previewNamespace: usesPreviewMotion ? navigation : nil,
+                        movieCatalogSelection: ref.kind == .movie
+                            ? MovieCatalogSelection(origin: movieCatalogEntryOrigin, title: title, posterPath: posterPath) : nil
                     ))
                 } label: {
                     tileLabel(measuresPoster: true)

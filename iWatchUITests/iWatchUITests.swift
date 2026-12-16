@@ -372,6 +372,32 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsSavedMovieKeepsSummaryWhenExactCatalogIDIsMissing() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_SAVED_MOVIE_CATALOG_404"]
+        app.launch()
+        let savedTile = app.buttons["UI Test Movie"]
+        XCTAssertTrue(savedTile.waitForExistence(timeout: 8))
+        savedTile.tap()
+
+        let unavailable = app.staticTexts["Catalog Details Unavailable"]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["UI Test Movie"].exists)
+        XCTAssertTrue(app.staticTexts["The catalog couldn’t find this saved movie ID. Your saved entry hasn’t changed."].exists)
+        app.buttons["Retry Catalog Lookup"].tap()
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        app.buttons["Copy Catalog Details"].tap()
+        let copied = app.alerts["Catalog details copied"]
+        XCTAssertTrue(copied.waitForExistence(timeout: 5))
+        copied.buttons["OK"].tap()
+
+        let back = app.navigationBars.buttons["BackButton"]
+        (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(savedTile.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "UI Test Movie").count, 1)
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]
