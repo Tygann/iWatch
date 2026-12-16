@@ -245,6 +245,40 @@ struct TraktAuthHardeningTests {
         #expect(TraktOAuthRedirect.migratingLegacy("other://callback") == "other://callback")
     }
 
+    @Test(arguments: [false, true])
+    func watchlistChecksPerItemAcknowledgment(removing: Bool) async throws {
+        let auth = InMemoryTraktAuthStore()
+        await auth.save(token: validToken())
+        let service = makeTraktService(authStore: auth)
+        let movie = MediaID(kind: .movie, id: 11)
+        let expectedPath = removing ? "/sync/watchlist/remove" : "/sync/watchlist"
+        func setResponse(_ body: String) {
+            MockTraktURLProtocol.handler = { request in
+                let url = try #require(request.url)
+                #expect(url.path == expectedPath)
+                #expect(request.httpMethod == "POST")
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                return (response, Data(body.utf8))
+            }
+        }
+        func update() async throws {
+            if removing { try await service.removeFromWatchlist([movie]) }
+            else { try await service.addToWatchlist([movie]) }
+        }
+        defer { MockTraktURLProtocol.handler = nil }
+
+        setResponse(removing ? #"{"deleted":{"movies":1}}"# : #"{"added":{"movies":1}}"#)
+        try await update()
+        if !removing {
+            setResponse(#"{"added":{"movies":0},"existing":{"movies":1}}"#)
+            try await update()
+        }
+        setResponse(#"{"not_found":{"movies":[{"ids":{"tmdb":11}}]}}"#)
+        await #expect(throws: TraktWatchlistWriteError.itemNotFound) { try await update() }
+        setResponse("{}")
+        await #expect(throws: TraktWatchlistWriteError.unconfirmed) { try await update() }
+    }
+
     // MARK: Account Identity
 
     @Test
@@ -256,7 +290,9 @@ struct TraktAuthHardeningTests {
             let url = try #require(request.url)
             if request.httpMethod == "POST" { writes.increment() }
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer valid-access")
-            let body = url.path == "/users/settings" ? #"{"user":{"ids":{"trakt":42,"uuid":"fixture"}}}"# : "{}"
+            let body = url.path == "/users/settings"
+                ? #"{"user":{"ids":{"trakt":42,"uuid":"fixture"}}}"#
+                : #"{"added":{"movies":1},"not_found":{}}"#
             return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
         }
         defer { MockTraktURLProtocol.handler = nil }

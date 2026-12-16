@@ -825,6 +825,7 @@ actor SyncEngine {
 
     private func isRetryable(_ error: Error) -> Bool {
         if error is TraktHistoryUploadError { return false }
+        if let error = error as? TraktWatchlistWriteError { return error == .unconfirmed }
         if let urlError = error as? URLError {
             return urlError.code != .cancelled && urlError.code != .unsupportedURL
         }

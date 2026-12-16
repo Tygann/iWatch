@@ -305,27 +305,61 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     }
 
     func addToWatchlist(_ items: [MediaID]) async throws {
-        try await refreshTokenIfNeeded()
-
-        let movies = items.filter { $0.kind == .movie }.map { TraktMoviePayload(ids: traktIDs(for: $0)) }
-        let shows = items.filter { $0.kind == .show }.map { TraktShowPayload(ids: traktIDs(for: $0)) }
-        let body = TraktSyncEnvelope(movies: movies.isEmpty ? nil : movies,
-                                     shows: shows.isEmpty ? nil : shows,
-                                     episodes: nil)
-        let req = try await request(path: "sync/watchlist", method: "POST", body: try encoder.encode(body))
-        _ = try await sendAuthorized(req, decode: TraktEmptyResponse.self)
+        try await writeWatchlist(items, removing: false)
     }
 
     func removeFromWatchlist(_ items: [MediaID]) async throws {
+        try await writeWatchlist(items, removing: true)
+    }
+
+    private func writeWatchlist(_ items: [MediaID], removing: Bool) async throws {
+        guard items.allSatisfy({ $0.kind == .movie || $0.kind == .show }) else {
+            throw TraktWatchlistWriteError.invalidItem
+        }
+        guard !items.isEmpty else { return }
         try await refreshTokenIfNeeded()
 
-        let movies = items.filter { $0.kind == .movie }.map { TraktMoviePayload(ids: traktIDs(for: $0)) }
-        let shows = items.filter { $0.kind == .show }.map { TraktShowPayload(ids: traktIDs(for: $0)) }
-        let body = TraktSyncEnvelope(movies: movies.isEmpty ? nil : movies,
-                                     shows: shows.isEmpty ? nil : shows,
-                                     episodes: nil)
-        let req = try await request(path: "sync/watchlist/remove", method: "POST", body: try encoder.encode(body))
-        _ = try await sendAuthorized(req, decode: TraktEmptyResponse.self)
+        // The queue sends one operation at a time. Keep any other caller's results
+        // attributable to individual items rather than trusting aggregate counts.
+        for item in items {
+            let ids = traktIDs(for: item)
+            let body = TraktSyncEnvelope(
+                movies: item.kind == .movie ? [TraktMoviePayload(ids: ids)] : nil,
+                shows: item.kind == .show ? [TraktShowPayload(ids: ids)] : nil,
+                episodes: nil
+            )
+            let path = removing ? "sync/watchlist/remove" : "sync/watchlist"
+            let request = try await request(path: path, method: "POST", body: try encoder.encode(body))
+            let result: TraktWatchlistWriteResponse
+            do {
+                result = try await sendAuthorized(request, decode: TraktWatchlistWriteResponse.self)
+            } catch is DecodingError {
+                throw TraktWatchlistWriteError.unconfirmed
+            }
+            let notFound = result.notFound
+            let rejected = item.kind == .movie ? notFound?.movies : notFound?.shows
+            if rejected?.contains(where: { rejected in
+                (ids.tmdb != nil && rejected.ids.tmdb == ids.tmdb) ||
+                (ids.trakt != nil && rejected.ids.trakt == ids.trakt)
+            }) == true {
+                throw TraktWatchlistWriteError.itemNotFound
+            }
+
+            let otherRejected = item.kind == .movie ? notFound?.shows : notFound?.movies
+            let hasUnattributedRejection = !(rejected ?? []).isEmpty || !(otherRejected ?? []).isEmpty
+                || !(notFound?.seasons ?? []).isEmpty || !(notFound?.episodes ?? []).isEmpty
+            let accepted: Bool
+            if removing {
+                accepted = result.deleted?.count(for: item.kind) == 1
+            } else {
+                let added = result.added?.count(for: item.kind) ?? 0
+                let existing = result.existing?.count(for: item.kind) ?? 0
+                accepted = (added == 1 && existing == 0) || (added == 0 && existing == 1)
+            }
+            guard accepted && !hasUnattributedRejection else {
+                throw TraktWatchlistWriteError.unconfirmed
+            }
+        }
     }
 
     func addToHistory(_ payload: SyncOperationPayload) async throws {
