@@ -28,7 +28,7 @@ struct SyncSupportView: View {
                     Label("Share Diagnostic Report", systemImage: "square.and.arrow.up")
                 }
             } footer: {
-                Text("Includes app version, sync status, transfer dates, and queue counts. Excludes account identifiers, credentials, library titles, and error messages. Nothing is sent automatically.")
+                Text("Includes app version, sync status, transfer dates, queue counts, and the stage where sync stopped. Excludes account details, library titles, and raw service errors. Nothing is sent automatically.")
             }
         }
         .navigationTitle("Contact Support")
@@ -52,6 +52,7 @@ enum SyncSupportReport {
         Initial Trakt import complete: \(diagnostics.initialBaselineComplete ? "Yes" : "No")
         Last Trakt download: \(date(diagnostics.lastSuccessfulPullAt))
         Last Trakt upload pass: \(date(diagnostics.lastSuccessfulPushAt))
+        Latest sync interruption: \(diagnostics.interruption?.summary ?? "Not recorded")
         Waiting uploads: \(diagnostics.pendingOperationCount)
         Processing uploads: \(diagnostics.processingOperationCount)
         Stopped uploads: \(diagnostics.deadletterOperationCount)

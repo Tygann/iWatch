@@ -13,7 +13,9 @@ enum AppError: LocalizedError {
         case .network(let m): return m
         case .httpStatus(let code, let msg): return "HTTP \(code): \(msg ?? "Unknown")"
         case let .rateLimited(retryAfter):
-            return retryAfter.map { "Rate limited. Retry after \(Int($0)) seconds." } ?? "Rate limited."
+            guard let retryAfter, retryAfter.isFinite, retryAfter >= 0,
+                  retryAfter < Double(Int.max) else { return "Rate limited." }
+            return "Rate limited. Retry after \(Int(retryAfter.rounded(.up))) seconds."
         case .decoding(let e): return "Decoding error: \(e.localizedDescription)"
         case .featureNotImplemented(let what): return "Not implemented: \(what)"
         case .unknown(let m): return m

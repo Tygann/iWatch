@@ -130,7 +130,6 @@ struct DetailRailBackdrop: View {
     var fadesIn: Bool = false
     var waitsForReveal: Bool = false
     var fallbackArtwork: UIImage?
-    var onArtworkFrameChange: ((CGRect) -> Void)? = nil
 
     var body: some View {
         Color.clear
@@ -146,11 +145,6 @@ struct DetailRailBackdrop: View {
                             endPoint: edge == .leading ? .trailing : .leading
                         )
                         .frame(width: 72)
-                    }
-                    .onGeometryChange(for: CGRect.self) { geometry in
-                        onArtworkFrameChange == nil ? .zero : geometry.frame(in: .global)
-                    } action: { frame in
-                        onArtworkFrameChange?(frame)
                     }
                     .ignoresSafeArea(.container, edges: edge == .leading ? .leading : .trailing)
             }

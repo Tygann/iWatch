@@ -336,52 +336,29 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         verifyArtworkReturn(in: app, destination: status, source: movieTile, backLabel: "Movies")
 
-        verifyProviderArtworkReturn(in: app, expectsArtwork: true)
-    }
-
-    @MainActor
-    func testLaunchTabsProviderKeepsNativeBackWithoutArtworkPreview() {
-        let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]
-        app.launch()
-        verifyProviderArtworkReturn(in: app, expectsArtwork: false)
-    }
-
-    @MainActor
-    private func verifyProviderArtworkReturn(in app: XCUIApplication, expectsArtwork: Bool) {
-        let search = app.tabBars.buttons["Search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap()
+        app.tabBars.buttons["Search"].tap()
         let provider = app.buttons["Fixture Service"]
         XCTAssertTrue(provider.waitForExistence(timeout: 5))
         provider.tap()
         let header = app.staticTexts["provider-header-name"]
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Filters"].exists)
-        verifyArtworkReturn(
-            in: app, destination: header, source: provider, backLabel: "Search",
-            swipeHeight: 0.28, expectsProviderArtwork: expectsArtwork
-        )
+        verifyArtworkReturn(in: app, destination: header, source: provider, backLabel: "Search")
     }
 
     @MainActor
     private func verifyArtworkReturn(
-        in app: XCUIApplication, destination: XCUIElement, source: XCUIElement, backLabel: String,
-        swipeHeight: CGFloat = 0.48, expectsProviderArtwork: Bool = false
+        in app: XCUIApplication, destination: XCUIElement, source: XCUIElement, backLabel: String
     ) {
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: swipeHeight))
-        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: swipeHeight))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.48))
         edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(destination.waitForExistence(timeout: 5))
-        assertProviderArtworkOutcome("cancelled")
 
-        // Explicit velocity and a long stroke exercise native interactive pop
-        // rather than relying on the simulator's default drag velocity.
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: swipeHeight))
-        edge.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.48))
+        edge.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
-        assertProviderArtworkOutcome("swipe")
 
         source.tap()
         XCTAssertTrue(destination.waitForExistence(timeout: 5))
@@ -392,14 +369,6 @@ final class iWatchUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
-        assertProviderArtworkOutcome("back")
-
-        func assertProviderArtworkOutcome(_ expected: String) {
-            guard expectsProviderArtwork else { return }
-            let outcome = app.staticTexts.matching(identifier: "provider-return-artwork-outcome")
-                .matching(NSPredicate(format: "label == %@", expected)).firstMatch
-            XCTAssertTrue(outcome.waitForExistence(timeout: 5), "Missing service artwork return: \(expected)")
-        }
     }
 
     @MainActor

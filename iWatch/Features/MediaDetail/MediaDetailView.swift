@@ -485,7 +485,7 @@ struct MediaDetailView: View {
 }
 
 // Soften the incoming content without fading or replacing the detail content’s identity.
-struct DetailEntranceAppearance: ViewModifier {
+private struct DetailEntranceAppearance: ViewModifier {
     let opacity: Double
     let softensIn: Bool
     let isSoftened: Bool
@@ -504,8 +504,6 @@ struct DetailEntranceAppearance: ViewModifier {
 // MARK: - Media Detail Content
 
 private struct MediaDetailBody: View {
-    @Environment(\.artworkContentTransition) private var contentTransition
-    @Environment(\.reportArtworkReturnTarget) private var reportArtworkReturnTarget
     private enum Layout {
         static let horizontalInset: CGFloat = 14
         static let compactHeaderTopInset: CGFloat = 16
@@ -588,7 +586,7 @@ private struct MediaDetailBody: View {
                         guard fadesInFromPoster || previewsBlurEntrance, !reduceMotion, !detailEntranceStarted else { return }
                         // Give the incoming content one frame at its initial appearance.
                         do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-                        withAnimation(.easeOut(duration: contentTransition == nil ? Layout.entranceFadeDuration : 0.20)) {
+                        withAnimation(.easeOut(duration: previewsBlurEntrance ? 0.27 : Layout.entranceFadeDuration)) {
                             detailEntranceStarted = true
                         }
                     }
@@ -723,7 +721,6 @@ private struct MediaDetailBody: View {
         if let posterFlight, details.posterPath == posterFlight.path {
             PosterImage(path: details.posterPath, fallbackArtwork: posterFlight.artwork)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                    reportArtworkReturnTarget?(frame, PosterImage.defaultCornerRadius)
                     guard !reduceMotion, !posterFlightFinished else { return }
                     if !posterTarget.isEmpty {
                         if frame.integral != posterTarget.integral { posterFlightFinished = true }

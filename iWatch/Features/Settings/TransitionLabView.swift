@@ -1,20 +1,6 @@
 import StoreKit
 import SwiftUI
 
-enum InternalArtworkContentTransition: String, CaseIterable {
-    case fade
-    case blurReplace
-
-    static let storageKey = "internalArtworkContentTransition"
-
-    var title: String {
-        switch self {
-        case .fade: "Fade"
-        case .blurReplace: "Blur Replace"
-        }
-    }
-}
-
 /// Temporary internal preview. Remove this screen and its Settings link before merging.
 struct TransitionLabView: View {
     private enum Effect: String, CaseIterable, Identifiable {
@@ -39,8 +25,6 @@ struct TransitionLabView: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(InternalArtworkContentTransition.storageKey)
-    private var artworkContentTransition: InternalArtworkContentTransition = .blurReplace
     @State private var effect: Effect = .iWatch
     @State private var replay = 0
 
@@ -67,20 +51,7 @@ struct TransitionLabView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Artwork Screens", selection: $artworkContentTransition) {
-                    ForEach(InternalArtworkContentTransition.allCases, id: \.self) { transition in
-                        Text(transition.title).tag(transition)
-                    }
-                }
-                .accessibilityIdentifier("transition-lab-artwork-effect")
-            } header: {
-                Text("In iWatch")
-            } footer: {
-                Text("Applied to the actual artwork screens in this internal build. The comparison below is separate.")
-            }
-
-            Section {
-                Picker("Demo Effect", selection: $effect) {
+                Picker("Effect", selection: $effect) {
                     ForEach(Effect.allCases) { Text($0.rawValue).tag($0) }
                 }
                 MockTransition(effect: effect, reduceMotion: reduceMotion)

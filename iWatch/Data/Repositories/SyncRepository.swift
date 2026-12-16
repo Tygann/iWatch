@@ -31,6 +31,8 @@ actor SyncEngine {
     private let resetGate: AppDataResetGate
     private let accountKeyProvider: @Sendable () -> String?
     private let reconciliationSchedule: HistoryReconciliationSchedule
+    private let rateLimitSchedule: TraktRateLimitSchedule
+    private let writeInterval: Duration
 
     private let suspiciousWatchlistRemovalThreshold = 25
     private let completedOperationRetention: TimeInterval = 24 * 60 * 60
@@ -41,7 +43,10 @@ actor SyncEngine {
     private var lastRunErrorDescription: String?
     private var lastRunFailure: SyncFailure?
     private var lastRunAccountKey: String?
+    private var currentStage: SyncInterruption.Stage = .account
+    private var lastInterruption: SyncInterruption?
     private var isRunning = false
+    private var nextOperationAt: ContinuousClock.Instant?
     private var missingHistoryIDs = Set<UUID>()
 
     struct HistoryRetry: Sendable {
@@ -59,13 +64,18 @@ actor SyncEngine {
          deviceIdentityStore: DeviceIdentityStore,
          resetGate: AppDataResetGate = AppDataResetGate(),
          accountKeyProvider: @escaping @Sendable () -> String? = { TraktLinkStore.activeAccountKey },
-         reconciliationSchedule: HistoryReconciliationSchedule? = nil) {
+         reconciliationSchedule: HistoryReconciliationSchedule? = nil,
+         rateLimitSchedule: TraktRateLimitSchedule? = nil,
+         writeInterval: Duration = .seconds(1)) {
         self.persistence = persistence
         self.trakt = trakt
         self.deviceIdentityStore = deviceIdentityStore
         self.resetGate = resetGate
         self.accountKeyProvider = accountKeyProvider
-        self.reconciliationSchedule = reconciliationSchedule ?? HistoryReconciliationSchedule(defaults: persistence.modelContainer.configurations.first?.isStoredInMemoryOnly == true ? nil : .standard)
+        let defaults: UserDefaults? = persistence.modelContainer.configurations.first?.isStoredInMemoryOnly == true ? nil : .standard
+        self.reconciliationSchedule = reconciliationSchedule ?? HistoryReconciliationSchedule(defaults: defaults)
+        self.rateLimitSchedule = rateLimitSchedule ?? TraktRateLimitSchedule(defaults: defaults)
+        self.writeInterval = writeInterval
     }
 
     // MARK: Sync Lifecycle
@@ -76,9 +86,15 @@ actor SyncEngine {
         defer { isRunning = false }
         guard await trakt.currentToken() != nil else { return }
         let account = accountKeyProvider()
-        let authorization = try await trakt.authorizeSync(accountKey: account)
-        try await TraktSyncSession.$current.withValue(authorization) {
-            _ = try await ensureInitialBaseline(account: account, progress: progress)
+        try checkRateLimit(for: account)
+        do {
+            let authorization = try await trakt.authorizeSync(accountKey: account)
+            try await TraktSyncSession.$current.withValue(authorization) {
+                _ = try await ensureInitialBaseline(account: account, progress: progress)
+            }
+        } catch {
+            rememberRateLimit(error, account: account)
+            throw error
         }
     }
 
@@ -119,12 +135,21 @@ actor SyncEngine {
             lastRunErrorDescription = nil
             lastRunFailure = nil
             lastRunAccountKey = accountKeyProvider()
+            currentStage = .account
+            lastInterruption = nil
 
             let account = lastRunAccountKey
-            let authorization = try await trakt.authorizeSync(accountKey: account)
-            try await TraktSyncSession.$current.withValue(authorization) {
-                try await runAuthorized(account: account, reason: reason, historyRetry: historyRetry,
-                                        libraryChanged: libraryChanged, progress: progress)
+            // Remember real 429s only. Skipping a run must not extend the server's pause.
+            try checkRateLimit(for: account)
+            do {
+                let authorization = try await trakt.authorizeSync(accountKey: account)
+                try await TraktSyncSession.$current.withValue(authorization) {
+                    try await runAuthorized(account: account, reason: reason, historyRetry: historyRetry,
+                                            libraryChanged: libraryChanged, progress: progress)
+                }
+            } catch {
+                rememberRateLimit(error, account: account)
+                throw error
             }
             return true
         } catch {
@@ -140,6 +165,7 @@ actor SyncEngine {
             } else {
                 lastRunFailure = .other
             }
+            lastInterruption = SyncInterruption(stage: currentStage, error: error)
             lastRunErrorDescription = descriptiveError(error)
             await progress?(.failed(lastRunErrorDescription ?? "Sync failed."))
             #if DEBUG
@@ -154,6 +180,7 @@ actor SyncEngine {
         libraryChanged: (@MainActor @Sendable () -> Void)?,
         progress: (@MainActor @Sendable (SyncProgress) async -> Void)?
     ) async throws {
+        currentStage = .local
         await progress?(.checkingLocalData)
         try await validateRun(account: account)
 
@@ -174,14 +201,31 @@ actor SyncEngine {
         let pullContext = persistence.makeContext()
         let state = syncState(context: pullContext)
         let reconcileHistory = reconciliationSchedule.shouldReconcile(account: state.accountKey, reason: reason, previousPull: state.lastSuccessfulPullAt)
-        let pulledLibrary = try await pullAndMerge(
-            into: pullContext,
-            state: state,
-            expectedAccount: account,
-            initialBaseline: false,
-            reconcileRemoteHistory: reconcileHistory,
-            progress: progress
-        )
+        let pulledLibrary: Bool
+        do {
+            pulledLibrary = try await pullAndMerge(
+                into: pullContext,
+                state: state,
+                expectedAccount: account,
+                initialBaseline: false,
+                reconcileRemoteHistory: reconcileHistory,
+                progress: progress
+            )
+        } catch {
+            // A manual retry may drain only history operations after an unrelated
+            // Watchlist service failure. Each play still has its own remote history
+            // check. Never do this on initial import, 401, 429, cancellation, or a
+            // history failure. Keep the failed download visible and its cursor unchanged.
+            if reason == .pendingChanges, account != nil, state.initialBaselineComplete,
+               currentStage == .watchlist, Self.isTraktServerError(error) {
+                try await validateRun(account: account)
+                currentStage = .upload
+                try await pushPendingOperations(account: account, historyRetry: historyRetry,
+                    resolveCancelledPlays: true, historyOnly: true, libraryChanged: libraryChanged)
+                currentStage = .watchlist
+            }
+            throw error
+        }
         try pullContext.save()
         if reconcileHistory { reconciliationSchedule.recordFullSync(account: state.accountKey) }
         if pulledLibrary { await libraryChanged?() }
@@ -189,10 +233,16 @@ actor SyncEngine {
         let pendingCount = allOperations(context: persistence.makeContext())
             .filter { $0.accountKey == account && ($0.status == .pending || $0.status == .processing) }
             .count
+        currentStage = .upload
         await progress?(.uploadingChanges(pendingCount))
         try await pushPendingOperations(account: account, historyRetry: historyRetry,
             resolveCancelledPlays: reason == .pendingChanges, libraryChanged: libraryChanged)
         await progress?(.complete)
+    }
+
+    private static func isTraktServerError(_ error: any Error) -> Bool {
+        guard case let .httpStatus(code, _) = error as? AppError else { return false }
+        return (500...599).contains(code)
     }
 
     private func validateRun(account: String?) async throws {
@@ -205,12 +255,14 @@ actor SyncEngine {
 
     func nextRetryDate(for account: String) async -> Date? {
         let device = await deviceIdentityStore.currentDeviceID()
-        return allOperations(context: persistence.makeContext()).compactMap { operation -> Date? in
+        let nextOperation = allOperations(context: persistence.makeContext()).compactMap { operation -> Date? in
             guard operation.accountKey == account, operation.status == .pending,
                   let payload = try? SyncPayloadCodec.decoder.decode(SyncOperationPayload.self, from: operation.payload),
                   payload.originDeviceID == device else { return nil }
             return operation.nextAttemptAt
         }.min()
+        let deadline = rateLimitSchedule.deadline(for: account)
+        return [nextOperation, deadline].compactMap { $0 }.max()
     }
 
     func snapshot() -> Snapshot {
@@ -253,7 +305,8 @@ actor SyncEngine {
             lastSeenRemoteActivityAt: state.lastSeenRemoteActivityAt,
             lastErrorDescription: lastRunAccountKey == account ? lastRunErrorDescription : nil,
             changes: pendingChanges(operations, device: device, context: context),
-            failure: lastRunAccountKey == account ? lastRunFailure : nil
+            failure: lastRunAccountKey == account ? lastRunFailure : nil,
+            interruption: lastRunAccountKey == account ? lastInterruption : nil
         )
     }
 
@@ -420,6 +473,7 @@ actor SyncEngine {
     private func clearRunDiagnostics() {
         lastRunErrorDescription = nil
         lastRunFailure = nil
+        lastInterruption = nil
         lastRunAccountKey = nil
     }
 
@@ -610,11 +664,17 @@ actor SyncEngine {
             || state.lastSuccessfulPullAt == nil
             || shouldPullHistory(remoteActivities, previousRelevantActivityAt: previousRelevantActivityAt)
 
-        if shouldPullWatchlist { await progress?(.downloadingWatchlist(0)) }
+        if shouldPullWatchlist {
+            currentStage = .watchlist
+            await progress?(.downloadingWatchlist(0))
+        }
         let remoteWatchlist = shouldPullWatchlist
             ? try await trakt.getWatchlist { count in await progress?(.downloadingWatchlist(count)) }
             : []
-        if shouldPullHistory { await progress?(.downloadingHistory(0)) }
+        if shouldPullHistory {
+            currentStage = .history
+            await progress?(.downloadingHistory(0))
+        }
         let remoteHistory = shouldPullHistory
             ? try await trakt.getHistory(
                 startAt: (initialBaseline || reconcileRemoteHistory) ? nil : state.lastSuccessfulPullAt
@@ -622,6 +682,7 @@ actor SyncEngine {
                 await progress?(.downloadingHistory(count))
             }
             : []
+        currentStage = .saving
         if shouldPullWatchlist || shouldPullHistory {
             await progress?(.saving(watchlistItems: remoteWatchlist.count, historyItems: remoteHistory.count))
         }
@@ -673,13 +734,14 @@ actor SyncEngine {
     }
 
     private func pushPendingOperations(account: String?, historyRetry: HistoryRetry?, resolveCancelledPlays: Bool,
-                                       libraryChanged: (@MainActor @Sendable () -> Void)?) async throws {
+                                       historyOnly: Bool = false, libraryChanged: (@MainActor @Sendable () -> Void)?) async throws {
         guard let accountKey = account else { return }
         try await validateRun(account: accountKey)
         let deviceID = await deviceIdentityStore.currentDeviceID()
         let now = Date()
         var firstHistoryFailure: (any Error)?
-        while let operationID = try await claimNextOperation(deviceID: deviceID, accountKey: accountKey) {
+        let clock = ContinuousClock()
+        while let operationID = try await claimNextOperation(deviceID: deviceID, accountKey: accountKey, historyOnly: historyOnly) {
             let processContext = persistence.makeContext()
             guard let operation = operationRecord(id: operationID, context: processContext),
                   operation.accountKey == accountKey,
@@ -689,7 +751,12 @@ actor SyncEngine {
             }
 
             do {
+                if let nextOperationAt, nextOperationAt > clock.now {
+                    try await clock.sleep(until: nextOperationAt)
+                }
                 try await validateOperation(operation)
+                // Keep bulk drains paced, including consecutive Watchlist-only writes.
+                defer { nextOperationAt = clock.now.advanced(by: writeInterval) }
                 let mayRetryMissingPlay = historyRetry?.account == accountKey && historyRetry?.ids.contains(operationID) == true
                 try await process(operation: operation, context: processContext, mayRetryMissingPlay: mayRetryMissingPlay,
                     resolveCancelledPlays: resolveCancelledPlays)
@@ -714,6 +781,8 @@ actor SyncEngine {
                 let waitingForAddition = (error as? HistoryReconciliationError) == .waitingForAddition
                 if !waitingForAddition { operation.attemptCount += 1 }
                 let attemptedAt = Date()
+                let delay = TraktRateLimitSchedule.retryDelay(attempt: operation.attemptCount, error: error)
+                rememberRateLimit(error, account: accountKey, delay: delay, now: attemptedAt)
                 operation.lastAttemptAt = attemptedAt
                 operation.claimedByDeviceID = nil
                 operation.claimedAt = nil
@@ -722,7 +791,7 @@ actor SyncEngine {
                     operation.nextAttemptAt = attemptedAt.addingTimeInterval(30)
                 } else if isRetryable(error), operation.attemptCount < 5 {
                     operation.status = .pending
-                    operation.nextAttemptAt = attemptedAt.addingTimeInterval(retryDelay(forAttempt: operation.attemptCount, error: error))
+                    operation.nextAttemptAt = attemptedAt.addingTimeInterval(delay)
                 } else {
                     operation.status = .deadletter
                     operation.nextAttemptAt = nil
@@ -736,6 +805,10 @@ actor SyncEngine {
             }
         }
 
+        if historyOnly {
+            if let firstHistoryFailure { throw firstHistoryFailure }
+            return // Do not mark the whole upload pass as successful or prune Watchlist changes.
+        }
         let cleanupContext = persistence.makeContext()
         _ = pruneCompletedOperations(context: cleanupContext, now: now)
         try cleanupContext.save()
@@ -771,17 +844,19 @@ actor SyncEngine {
         }
     }
 
-    private func claimNextOperation(deviceID: String, accountKey: String) async throws -> UUID? {
+    private func claimNextOperation(deviceID: String, accountKey: String, historyOnly: Bool) async throws -> UUID? {
         try await Self.claimCoordinator.claimNextOperation(
             in: persistence,
             deviceID: deviceID,
             accountKey: accountKey,
-            claimExpiration: 300
+            claimExpiration: 300,
+            historyOnly: historyOnly
         )
     }
 
     private func isRetryable(_ error: Error) -> Bool {
         if error is TraktHistoryUploadError { return false }
+        if let error = error as? TraktWatchlistWriteError { return error == .unconfirmed }
         if let urlError = error as? URLError {
             return urlError.code != .cancelled && urlError.code != .unsupportedURL
         }
@@ -793,11 +868,17 @@ actor SyncEngine {
         return true
     }
 
-    private func retryDelay(forAttempt attempt: Int, error: Error) -> TimeInterval {
-        if case let .rateLimited(retryAfter) = error as? AppError, let retryAfter {
-            return max(retryAfter, 1)
-        }
-        return min(pow(2, Double(max(attempt - 1, 0))) * 30, 30 * 60)
+    private func checkRateLimit(for account: String?) throws {
+        guard let account, let deadline = rateLimitSchedule.deadline(for: account) else { return }
+        throw AppError.rateLimited(retryAfter: max(0, deadline.timeIntervalSinceNow))
+    }
+
+    private func rememberRateLimit(_ error: Error, account: String?, delay: TimeInterval? = nil, now: Date = .now) {
+        guard let account, accountKeyProvider() == account,
+              TraktRateLimitSchedule.isRateLimit(error),
+              rateLimitSchedule.deadline(for: account, now: now) == nil else { return }
+        let delay = delay ?? TraktRateLimitSchedule.retryDelay(attempt: 1, error: error)
+        rateLimitSchedule.record(deadline: now.addingTimeInterval(delay), for: account)
     }
 
     private func canAcknowledge(_ operation: SyncOperationRecord, in context: ModelContext) -> Bool {
@@ -1511,7 +1592,10 @@ actor SyncEngine {
             case .succeeded where now.timeIntervalSince(operation.createdAt) > completedOperationRetention:
                 context.delete(operation)
                 pruned += 1
-            case .deadletter where now.timeIntervalSince(operation.createdAt) > deadletterRetention:
+            case .deadletter where now.timeIntervalSince(operation.createdAt) > deadletterRetention
+                && operation.kind != .addWatchlist && operation.kind != .removeWatchlist:
+                // An unacknowledged Watchlist edit stays available for explicit retry
+                // or supersession rather than disappearing because its date is old.
                 context.delete(operation)
                 pruned += 1
             default:
@@ -1923,7 +2007,8 @@ private actor SyncClaimCoordinator {
     func claimNextOperation(in persistence: Persistence,
                             deviceID: String,
                             accountKey: String,
-                            claimExpiration: TimeInterval) throws -> UUID? {
+                            claimExpiration: TimeInterval,
+                            historyOnly: Bool) throws -> UUID? {
         while true {
             let claimContext = persistence.makeContext()
             let claimTimestamp = Date()
@@ -1941,7 +2026,7 @@ private actor SyncClaimCoordinator {
             let watchlistGroups = Dictionary(grouping: intents.filter {
                 $0.row.kind == .addWatchlist || $0.row.kind == .removeWatchlist
             }, by: { $0.row.dedupeKey })
-            for (key, group) in watchlistGroups where key != nil && group.count > 1 {
+            for (key, group) in watchlistGroups where !historyOnly && key != nil && group.count > 1 {
                 let owned = group.filter { $0.owner == deviceID }
                 guard let newest = owned.max(by: { ($0.row.createdAt, $0.row.id.uuidString) < ($1.row.createdAt, $1.row.id.uuidString) })
                 else { continue }
@@ -1966,6 +2051,7 @@ private actor SyncClaimCoordinator {
             if claimContext.hasChanges { try claimContext.save() }
 
             let operations = ownedOperations.filter { operation in
+                if historyOnly && operation.kind != .addHistory && operation.kind != .removeHistory { return false }
                 if let nextAttemptAt = operation.nextAttemptAt, nextAttemptAt > claimTimestamp { return false }
                 if let key = operation.dedupeKey, let group = watchlistGroups[key], group.contains(where: {
                     $0.row !== operation && $0.row.status == .processing && $0.row.claimedByDeviceID == deviceID &&
@@ -2038,6 +2124,54 @@ nonisolated final class HistoryReconciliationSchedule: @unchecked Sendable {
         defer { lock.unlock() }
         dates[account] = now
         defaults?.set(now, forKey: "iWatch.fullHistorySync." + account)
+    }
+}
+
+// Keep server backoff across runs and app relaunches without replicating it with the outbox.
+nonisolated final class TraktRateLimitSchedule: @unchecked Sendable {
+    private let defaults: UserDefaults?
+    private let lock = NSLock()
+    private var deadlines: [String: Date] = [:]
+
+    init(defaults: UserDefaults? = nil) { self.defaults = defaults }
+
+    func deadline(for account: String, now: Date = .now) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = "iWatch.traktRateLimit." + account
+        guard let value = deadlines[account] ?? defaults?.object(forKey: key) as? Date else { return nil }
+        guard value > now else {
+            deadlines.removeValue(forKey: account)
+            defaults?.removeObject(forKey: key)
+            return nil
+        }
+        return value
+    }
+
+    func record(deadline: Date, for account: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = "iWatch.traktRateLimit." + account
+        if let previous = deadlines[account] ?? defaults?.object(forKey: key) as? Date,
+           previous >= deadline { return }
+        deadlines[account] = deadline
+        defaults?.set(deadline, forKey: key)
+    }
+
+    static func isRateLimit(_ error: Error) -> Bool {
+        if case .rateLimited = error as? AppError { return true }
+        if case .httpStatus(code: 429, message: _) = error as? AppError { return true }
+        return false
+    }
+
+    static func retryDelay(attempt: Int, error: Error, jitter: Double = Double.random(in: 0...1)) -> TimeInterval {
+        if case let .rateLimited(retryAfter) = error as? AppError,
+           let retryAfter, retryAfter.isFinite, retryAfter >= 0 {
+            return max(retryAfter, 1)
+        }
+        let exponent = min(max(attempt, 1) - 1, 6)
+        let ceiling = min(pow(2, Double(exponent)) * 30, 30 * 60)
+        return ceiling * (0.8 + 0.2 * min(max(jitter, 0), 1))
     }
 }
 
