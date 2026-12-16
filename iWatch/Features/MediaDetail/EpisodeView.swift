@@ -307,7 +307,10 @@ private struct EpisodeViewBody: View {
     @State private var observedLibraryRevision: Int?
     @State private var entranceStarted = false
     @State private var bannerTarget: CGRect = .zero
-    @State private var bannerArrived = false
+    @State private var bannerProgress: CGFloat = 0
+    @State private var bannerUsesRail = false
+    @State private var bannerOverlayOpacity = 1.0
+    @State private var showsSettledBanner = false
     @State private var bannerFinished = false
 
     private var bannerShape: UnevenRoundedRectangle {
@@ -338,16 +341,7 @@ private struct EpisodeViewBody: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
                             bannerSection(path: details.stillPath ?? bannerFlight?.path, railEdge: rail.edge)
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                                    guard bannerFlight != nil, !reduceMotion, !bannerFinished else { return }
-                                    if bannerTarget.isEmpty, !frame.isEmpty {
-                                        if bannerFlight?.canStart == true { bannerTarget = frame }
-                                        else { bannerFinished = true }
-                                    } else if frame.integral != bannerTarget.integral {
-                                        bannerFinished = true
-                                    }
-                                }
-                                .opacity(showsMovingBanner ? 0 : 1)
+                                .opacity(isWaitingForBannerHandoff ? 0 : 1)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -378,38 +372,41 @@ private struct EpisodeViewBody: View {
             }
         }
         .overlay {
-            if let bannerFlight, showsMovingBanner {
+            if let bannerFlight, hasBannerTarget, !bannerFinished, !reduceMotion {
                 GeometryReader { geometry in
                     let origin = geometry.frame(in: .global).origin
-                    let rect = bannerArrived ? bannerTarget : bannerFlight.source
-                    Image(uiImage: bannerFlight.artwork)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: rect.width, height: rect.height)
-                        .clipShape(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: bannerArrived ? 0 : 12,
-                                bottomLeadingRadius: bannerArrived ? 26 : 12,
-                                bottomTrailingRadius: bannerArrived ? 26 : 12,
-                                topTrailingRadius: bannerArrived ? 0 : 12
-                            )
-                        )
-                        .offset(x: rect.minX - origin.x, y: rect.minY - origin.y)
+                    EpisodeBannerFlightArtwork(
+                        artwork: bannerFlight.artwork, source: bannerFlight.source,
+                        target: bannerTarget, origin: origin,
+                        sourceRadius: bannerFlight.sourceCornerRadius, usesRail: bannerUsesRail,
+                        progress: bannerProgress
+                    )
                 }
+                .opacity(bannerOverlayOpacity)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
         }
-        .task(id: bannerTarget) {
-            guard showsMovingBanner else { return }
+        .task(id: hasBannerTarget) {
+            guard hasBannerTarget, !bannerFinished, !reduceMotion else { return }
             do {
                 try await Task.sleep(for: .milliseconds(20))
-                withAnimation(.easeInOut(duration: 0.27)) { bannerArrived = true }
-                try await Task.sleep(for: .milliseconds(290))
+                withAnimation(.easeInOut(duration: 0.27)) { bannerProgress = 1 }
+                try await Task.sleep(for: .milliseconds(280))
+                // Overlap the two copies at the measured crop, rather than
+                // removing a bright moving image before the rail scrim is visible.
+                showsSettledBanner = true
+                withAnimation(.easeOut(duration: 0.10)) { bannerOverlayOpacity = 0 }
+                try await Task.sleep(for: .milliseconds(110))
                 bannerFinished = true
             } catch {
                 // The episode was dismissed while the artwork was moving.
             }
+        }
+        .task {
+            guard bannerFlight != nil, !reduceMotion else { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            if !hasBannerTarget { bannerFinished = true }
         }
         .task(id: session.libraryRevision) {
             guard observedLibraryRevision != session.libraryRevision else { return }
@@ -441,19 +438,36 @@ private struct EpisodeViewBody: View {
     }
 
     // MARK: - Banner Section
-    private var showsMovingBanner: Bool {
-        bannerFlight != nil && !reduceMotion && !bannerTarget.isEmpty && !bannerFinished
+    private var hasBannerTarget: Bool { !bannerTarget.isEmpty }
+
+    private var isWaitingForBannerHandoff: Bool {
+        bannerFlight != nil && !reduceMotion && !bannerFinished && !showsSettledBanner
+    }
+
+    private func updateBannerTarget(_ frame: CGRect, usesRail: Bool) {
+        guard !frame.isEmpty else { return }
+        guard let bannerFlight, !reduceMotion, !bannerFinished, !showsSettledBanner,
+              hasBannerTarget || bannerFlight.canStart else { return }
+        bannerUsesRail = usesRail
+        bannerTarget = frame
     }
 
     @ViewBuilder
     private func bannerSection(path: String?, railEdge: HorizontalEdge?) -> some View {
         let fallback = bannerFlight?.path == path ? bannerFlight?.artwork : nil
         if let path, let railEdge {
-            DetailRailBackdrop(path: path, edge: railEdge, fallbackArtwork: fallback)
+            DetailRailBackdrop(path: path, edge: railEdge, fallbackArtwork: fallback) {
+                updateBannerTarget($0, usesRail: true)
+            }
         } else if let path {
             BackdropImage(path: path, fallbackArtwork: fallback)
                 .frame(height: 220)
                 .clipShape(bannerShape)
+                .onGeometryChange(for: CGRect.self) { geometry in
+                    bannerFlight == nil ? .zero : geometry.frame(in: .global)
+                } action: { frame in
+                    updateBannerTarget(frame, usesRail: false)
+                }
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
                     EmptyView()
@@ -739,3 +753,42 @@ private struct EpisodeViewBody: View {
 // Wednesday: 119051
 // Peacemaker: 110492
 // The Last of Us: 100088
+
+private struct EpisodeBannerFlightArtwork: View, Animatable {
+    let artwork: UIImage
+    let source: CGRect
+    let target: CGRect
+    let origin: CGPoint
+    let sourceRadius: CGFloat
+    let usesRail: Bool
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let width = mix(source.width, target.width)
+        let height = mix(source.height, target.height)
+        Image(uiImage: artwork)
+            .resizable()
+            .scaledToFill()
+            .frame(width: width, height: height)
+            .clipShape(UnevenRoundedRectangle(
+                topLeadingRadius: mix(sourceRadius, 0),
+                bottomLeadingRadius: mix(sourceRadius, usesRail ? 0 : 26),
+                bottomTrailingRadius: mix(sourceRadius, usesRail ? 0 : 26),
+                topTrailingRadius: mix(sourceRadius, 0),
+                style: .continuous
+            ))
+            .position(
+                x: mix(source.midX, target.midX) - origin.x,
+                y: mix(source.midY, target.midY) - origin.y
+            )
+    }
+
+    private func mix(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
+        start + (end - start) * progress
+    }
+}

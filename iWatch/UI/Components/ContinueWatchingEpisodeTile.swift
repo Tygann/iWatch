@@ -90,7 +90,7 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
         let pixels = ArtworkLoader.pixelSize(for: CGSize(width: width, height: height), displayScale: displayScale)
         guard let image = ArtworkMemoryCache.shared.image(forKey: ArtworkLoader.cacheKey(url: url, pixelSize: pixels))
         else { return nil }
-        return MoviePosterFlight(path: stillPath, artwork: image, source: artworkFrame)
+        return MoviePosterFlight(path: stillPath, artwork: image, source: artworkFrame, sourceCornerRadius: cornerRadius)
     }
 
     @ViewBuilder
