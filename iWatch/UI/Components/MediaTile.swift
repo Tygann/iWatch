@@ -24,7 +24,6 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     var showsWatchlistAction = true
     let posterWidth: CGFloat
     let transitionID: MediaTileTransitionID
-    private let previewsMovieMotion: Bool
 
     @ViewBuilder var destination: () -> Destination
     @ViewBuilder var extraMenu: () -> ExtraMenu
@@ -34,6 +33,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openArtworkDetail) private var openArtworkDetail
     @Environment(\.movieCatalogEntryOrigin) private var movieCatalogEntryOrigin
+    @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(AppContainer.self) private var container
     @State private var isPosterVisible = false
     @State private var posterFrame: CGRect = .zero
@@ -46,7 +46,6 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
         transitionID: MediaTileTransitionID,
-        previewsMovieMotion: Bool = false,
         @ViewBuilder destination: @escaping () -> Destination,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
@@ -57,7 +56,6 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         self.showsWatchlistAction = showsWatchlistAction
         self.posterWidth = posterWidth
         self.transitionID = transitionID
-        self.previewsMovieMotion = previewsMovieMotion
         self.destination = destination
         self.extraMenu = extraMenu
     }
@@ -69,7 +67,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
                     openArtworkDetail(ArtworkDetailRoute(
                         destination: .media(ref),
                         flight: usesPreviewMotion ? nil : makePosterFlight(),
-                        previewNamespace: usesPreviewMotion ? navigation : nil,
+                        zoomSource: usesPreviewMotion ? ArtworkZoomSource(id: AnyHashable(ref), namespace: navigation) : nil,
                         movieCatalogSelection: ref.kind == .movie
                             ? MovieCatalogSelection(origin: movieCatalogEntryOrigin, title: title, posterPath: posterPath) : nil
                     ))
@@ -116,7 +114,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     }
 
     private var usesPreviewMotion: Bool {
-        previewsMovieMotion && !reduceMotion && posterPath != nil
+        artworkZoomEnabled && !reduceMotion && posterPath != nil
     }
 
     private func tileLabel(measuresPoster: Bool) -> some View {
@@ -167,7 +165,6 @@ extension MediaTile where Destination == MediaDetailView {
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
-        previewsMovieMotion: Bool = false,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
         self.init(
@@ -178,7 +175,6 @@ extension MediaTile where Destination == MediaDetailView {
             showsWatchlistAction: showsWatchlistAction,
             posterWidth: posterWidth,
             transitionID: .media(ref),
-            previewsMovieMotion: previewsMovieMotion,
             destination: { MediaDetailView(ref: ref, fadesInFromPoster: true) },
             extraMenu: extraMenu
         )
