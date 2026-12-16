@@ -136,7 +136,7 @@ enum TMDbMappers {
             releaseDate: parseISODate(dto.releaseDate)
 //            releaseYear: dto.releaseDate.flatMap { String($0.prefix(4)) }
         )
-        return MovieDetails(common: common, runtimeMinutes: dto.runtime)
+        return MovieDetails(common: common, runtimeMinutes: dto.runtime, statusRaw: dto.status)
     }
 
     static func show(_ dto: TMDbShowDetailsDTO) -> ShowDetails {

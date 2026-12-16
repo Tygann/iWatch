@@ -372,6 +372,34 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsMoviesSeparateDatedUpcomingAndUnknownReleases() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_RELEASE_GROUPS"]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Coming Up"].waitForExistence(timeout: 8))
+        let soon = app.buttons["Soon Catalog Release"]
+        let later = app.buttons["Later Catalog Release"]
+        let undated = app.buttons["Planned With No Date"]
+        XCTAssertTrue(soon.exists)
+        XCTAssertTrue(later.exists)
+        XCTAssertTrue(undated.exists)
+        XCTAssertLessThan(soon.frame.minX, later.frame.minX)
+        XCTAssertLessThan(later.frame.minX, undated.frame.minX)
+        XCTAssertTrue(app.staticTexts["In 3 days"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "Planned With No Date").count, 1)
+        XCTAssertTrue(app.staticTexts["To Watch"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "UI Test Movie").count, 1)
+        for _ in 0..<3 {
+            if app.buttons["Unclassified Catalog Movie"].isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(app.staticTexts["Unknown Release"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "Unclassified Catalog Movie").count, 1)
+        XCTAssertTrue(app.buttons["Watched"].exists)
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]
