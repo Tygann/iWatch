@@ -8,6 +8,37 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct TraktAuthHardeningTests {
+    @Test
+    func retryAfterAcceptsDelayAndHTTPDate() throws {
+        func response(_ value: String, date: String? = nil) throws -> HTTPURLResponse {
+            var headers = ["Retry-After": value]
+            headers["Date"] = date
+            return try #require(HTTPURLResponse(url: URL(string: "https://example.invalid")!, statusCode: 429,
+                                               httpVersion: nil, headerFields: headers))
+        }
+        let now = Date(timeIntervalSince1970: 784_111_777) // Sun, 06 Nov 1994 08:49:37 GMT
+        #expect(APIClient.retryAfter(from: try response("7200"), now: now) == 7_200)
+        #expect(APIClient.retryAfter(from: try response("Sun, 06 Nov 1994 08:50:37 GMT"), now: now) == 60)
+        #expect(APIClient.retryAfter(from: try response("Sun, 06 Nov 1994 08:50:37 GMT",
+                                                       date: "Sun, 06 Nov 1994 08:50:07 GMT"), now: now) == 30)
+        #expect(APIClient.retryAfter(from: try response("Sun, 06 Nov 1994 08:49:36 GMT"), now: now) == 0)
+        for invalid in ["", "-1", "0.5", "NaN", "Infinity"] {
+            #expect(APIClient.retryAfter(from: try response(invalid), now: now) == nil)
+        }
+    }
+
+    @Test
+    func retryDelayHonorsServerAndBoundsFallbackJitter() {
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 8, error: AppError.rateLimited(retryAfter: 7_200),
+                                                 jitter: 0) == 7_200)
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 1, error: AppError.rateLimited(retryAfter: nil),
+                                                 jitter: 0) == 24)
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 2, error: AppError.rateLimited(retryAfter: nil),
+                                                 jitter: 1) == 60)
+        #expect(TraktRateLimitSchedule.retryDelay(attempt: 20, error: AppError.rateLimited(retryAfter: nil),
+                                                 jitter: 1) == 1_800)
+    }
+
     @Test(arguments: [false, true])
     func historyUploadReadsItemResult(rejected: Bool) async throws {
         let authStore = InMemoryTraktAuthStore()
@@ -30,6 +61,32 @@ struct TraktAuthHardeningTests {
         } else {
             try await service.addToHistory(play)
         }
+    }
+
+    @Test
+    func watchlistFollowsServerPageCountEvenWithShortPages() async throws {
+        let auth = InMemoryTraktAuthStore()
+        await auth.save(token: validToken())
+        let requests = LockedRequestCounter()
+        MockTraktURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/sync/watchlist")
+            let pageValue = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "page" }?.value
+            let page = try #require(pageValue.flatMap { Int($0) })
+            requests.increment()
+            let headerFields = ["X-Pagination-Page": String(page), "X-Pagination-Page-Count": "2",
+                                "X-Pagination-Limit": "1"]
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headerFields))
+            let body = """
+            [{"type":"movie","movie":{"title":"Fixture","ids":{"tmdb":\(page)}}}]
+            """
+            return (response, Data(body.utf8))
+        }
+        defer { MockTraktURLProtocol.handler = nil }
+        let watchlist = try await makeTraktService(authStore: auth).getWatchlist()
+        #expect(watchlist.count == 2)
+        #expect(requests.value == 2)
     }
 
     @Test
@@ -219,6 +276,40 @@ struct TraktAuthHardeningTests {
         #expect(TraktOAuthRedirect.migratingLegacy("other://callback") == "other://callback")
     }
 
+    @Test(arguments: [false, true])
+    func watchlistChecksPerItemAcknowledgment(removing: Bool) async throws {
+        let auth = InMemoryTraktAuthStore()
+        await auth.save(token: validToken())
+        let service = makeTraktService(authStore: auth)
+        let movie = MediaID(kind: .movie, id: 11)
+        let expectedPath = removing ? "/sync/watchlist/remove" : "/sync/watchlist"
+        func setResponse(_ body: String) {
+            MockTraktURLProtocol.handler = { request in
+                let url = try #require(request.url)
+                #expect(url.path == expectedPath)
+                #expect(request.httpMethod == "POST")
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                return (response, Data(body.utf8))
+            }
+        }
+        func update() async throws {
+            if removing { try await service.removeFromWatchlist([movie]) }
+            else { try await service.addToWatchlist([movie]) }
+        }
+        defer { MockTraktURLProtocol.handler = nil }
+
+        setResponse(removing ? #"{"deleted":{"movies":1}}"# : #"{"added":{"movies":1}}"#)
+        try await update()
+        if !removing {
+            setResponse(#"{"added":{"movies":0},"existing":{"movies":1}}"#)
+            try await update()
+        }
+        setResponse(#"{"not_found":{"movies":[{"ids":{"tmdb":11}}]}}"#)
+        await #expect(throws: TraktWatchlistWriteError.itemNotFound) { try await update() }
+        setResponse("{}")
+        await #expect(throws: TraktWatchlistWriteError.unconfirmed) { try await update() }
+    }
+
     // MARK: Account Identity
 
     @Test
@@ -230,7 +321,9 @@ struct TraktAuthHardeningTests {
             let url = try #require(request.url)
             if request.httpMethod == "POST" { writes.increment() }
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer valid-access")
-            let body = url.path == "/users/settings" ? #"{"user":{"ids":{"trakt":42,"uuid":"fixture"}}}"# : "{}"
+            let body = url.path == "/users/settings"
+                ? #"{"user":{"ids":{"trakt":42,"uuid":"fixture"}}}"#
+                : #"{"added":{"movies":1},"not_found":{}}"#
             return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
         }
         defer { MockTraktURLProtocol.handler = nil }

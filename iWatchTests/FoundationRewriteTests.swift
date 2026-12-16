@@ -1750,6 +1750,72 @@ struct FoundationRewriteTests {
         #expect(await engine.nextRetryDate(for: "default") != nil)
     }
 
+    @Test
+    func watchlistWritesArePacedWithinTheSameDrain() async throws {
+        let persistence = makePersistence()
+        let repository = makeLibraryRepository(persistence: persistence)
+        let now = Date()
+        let context = persistence.makeContext()
+        context.insert(SyncStateRecord(accountKey: "default", initialBaselineComplete: true,
+                                       lastSuccessfulPullAt: now))
+        try context.save()
+        try await repository.setWatchlist(true, for: MediaID(kind: .movie, id: 42))
+        try await repository.setWatchlist(true, for: MediaID(kind: .movie, id: 43))
+        let remote = FakeTraktSyncRemote(token: makeToken(),
+            lastActivities: makeLastActivities(watchlistAt: now, historyAt: now), watchlist: [], history: [])
+        let interval = Duration.milliseconds(30)
+        let engine = SyncEngine(persistence: persistence, trakt: remote,
+            deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" },
+            writeInterval: interval)
+        #expect(await engine.run(reason: .localMutation))
+        let writtenAt = await remote.observedWatchlistWriteTimes()
+        try #require(writtenAt.count == 2)
+        #expect(writtenAt[0].duration(to: writtenAt[1]) >= interval)
+    }
+
+    @Test
+    func rateLimitPreventsOtherQueuedWritesAfterEngineRestart() async throws {
+        let persistence = makePersistence()
+        let repository = makeLibraryRepository(persistence: persistence)
+        let now = Date()
+        let context = persistence.makeContext()
+        context.insert(SyncStateRecord(accountKey: "default", initialBaselineComplete: true,
+                                       lastSuccessfulPullAt: now, lastSuccessfulPushAt: now))
+        try context.save()
+        try await repository.setWatchlist(true, for: MediaID(kind: .movie, id: 42))
+        try await repository.setWatchlist(true, for: MediaID(kind: .movie, id: 43))
+        let remote = FakeTraktSyncRemote(token: makeToken(),
+            lastActivities: makeLastActivities(watchlistAt: now, historyAt: now), watchlist: [], history: [],
+            onAddWatchlist: { throw AppError.rateLimited(retryAfter: 7_200) })
+        let suite = "iwatch-tests-trakt-backoff-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let engine = SyncEngine(persistence: persistence, trakt: remote,
+            deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" },
+            rateLimitSchedule: TraktRateLimitSchedule(defaults: defaults))
+        #expect(await engine.run(reason: .userInitiated) == false)
+        let initial = await remote.snapshot()
+        #expect(initial.addWatchlistCalls == 1)
+        let schedule = TraktRateLimitSchedule(defaults: defaults)
+        let deadline = try #require(schedule.deadline(for: "default"))
+        #expect(deadline >= now.addingTimeInterval(7_200))
+        #expect(schedule.deadline(for: "differentAccount") == nil)
+
+        let restarted = SyncEngine(persistence: persistence, trakt: remote,
+            deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" },
+            rateLimitSchedule: schedule)
+        #expect(await restarted.run(reason: .pendingChanges) == false)
+        #expect(await restarted.nextRetryDate(for: "default") == deadline)
+        #expect(schedule.deadline(for: "default") == deadline)
+        let later = await remote.snapshot()
+        #expect(later.addWatchlistCalls == 1)
+        #expect(later.getLastActivitiesCalls == initial.getLastActivitiesCalls)
+        let operations = try fetchAll(SyncOperationRecord.self, from: persistence)
+        #expect(operations.count == 2)
+        #expect(operations.allSatisfy { $0.status == .pending })
+        #expect(operations.filter { $0.attemptCount == 0 }.count == 1)
+    }
+
     @Test(arguments: [false, true], [429, 503])
     func manualRecoveryOnlyUploadsVerifiedHistoryAfterUnrelatedWatchlistServerFailure(
         baselineComplete: Bool, watchlistStatus: Int
@@ -2135,6 +2201,33 @@ struct FoundationRewriteTests {
         #expect(pending.accountKey == "default")
         #expect(pending.status == .pending)
         #expect(pending.payload == payload)
+    }
+
+    @Test
+    func repairKeepsOldUnacknowledgedWatchlistEditsAvailableForRetry() async throws {
+        let persistence = makePersistence()
+        let context = persistence.makeContext()
+        let old = Date.now.addingTimeInterval(-31 * 86_400)
+        let payload = try SyncPayloadCodec.encoder.encode(SyncOperationPayload(
+            originDeviceID: "device-a", mutationAt: old, mediaKind: .movie, tmdbID: 42))
+        let unacknowledged = SyncOperationRecord(kind: .removeWatchlist, payload: payload,
+            dedupeKey: "watchlist:movie:42", accountKey: "default", status: .deadletter, createdAt: old)
+        let id = unacknowledged.id
+        context.insert(unacknowledged)
+        let confirmedPayload = try SyncPayloadCodec.encoder.encode(SyncOperationPayload(
+            originDeviceID: "device-a", mutationAt: old, mediaKind: .movie, tmdbID: 43))
+        context.insert(SyncOperationRecord(kind: .addWatchlist, payload: confirmedPayload,
+            dedupeKey: "watchlist:movie:43", accountKey: "default", status: .succeeded, createdAt: old))
+        try context.save()
+        let remote = FakeTraktSyncRemote(token: nil,
+            lastActivities: makeLastActivities(watchlistAt: old, historyAt: old), watchlist: [], history: [])
+        let engine = SyncEngine(persistence: persistence, trakt: remote,
+            deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" })
+
+        _ = try await engine.repairIntegrity()
+        let remaining = try fetchAll(SyncOperationRecord.self, from: persistence)
+        #expect(remaining.map(\.id) == [id])
+        #expect(remaining.first?.status == .deadletter)
     }
 
     @Test
@@ -2579,6 +2672,7 @@ private actor FakeTraktSyncRemote: TraktSyncing {
     private var getWatchlistCalls = 0
     private var getHistoryCalls = 0
     private var addWatchlistCalls = 0
+    private var watchlistWriteTimes: [ContinuousClock.Instant] = []
     private var removeWatchlistCalls = 0
     private var addHistoryCalls = 0
     private var removeHistoryCalls = 0
@@ -2647,6 +2741,7 @@ private actor FakeTraktSyncRemote: TraktSyncing {
 
     func addToWatchlist(_ items: [MediaID]) async throws {
         addWatchlistCalls += 1
+        watchlistWriteTimes.append(ContinuousClock().now)
         try await onAddWatchlist?()
         if addWatchlistDelayNanos > 0 {
             try await Task.sleep(nanoseconds: addWatchlistDelayNanos)
@@ -2674,6 +2769,8 @@ private actor FakeTraktSyncRemote: TraktSyncing {
         history = zip(snapshot, ids).filter { !historyIDs.contains($0.1) }.map { $0.0 }
         #expect(historyIDs.isEmpty == false)
     }
+
+    func observedWatchlistWriteTimes() -> [ContinuousClock.Instant] { watchlistWriteTimes }
 
     func snapshot() -> Snapshot {
         Snapshot(

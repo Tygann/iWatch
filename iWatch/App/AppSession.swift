@@ -810,7 +810,7 @@ final class AppSession {
             guard let self, let retryAt = await self.syncEngine.nextRetryDate(for: account) else { return }
             // An overdue row can survive an offline pull. Avoid an immediate retry loop.
             let remaining = retryAt.timeIntervalSinceNow
-            do { try await Task.sleep(for: .seconds(remaining > 0 ? remaining : 30)) } catch { return }
+            do { try await Task.sleep(for: .seconds(remaining > 0 ? min(remaining, 3_600) : 30)) } catch { return }
             guard !Task.isCancelled, self.foregroundActive, TraktLinkStore.activeAccountKey == account else { return }
             self.retryWakeupTask = nil
             await self.runSync(reason: .localMutation)
