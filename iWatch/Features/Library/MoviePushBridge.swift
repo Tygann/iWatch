@@ -116,18 +116,29 @@ enum ArtworkDetailDestination {
     case media(MediaRef)
     case episode(EpisodeRef)
     case provider(DiscoveryProvider, regionCode: String)
+    case labSample(ArtworkLabSample)
+}
+
+struct ArtworkZoomSource {
+    let id: AnyHashable
+    let namespace: Namespace.ID
 }
 
 struct ArtworkDetailRoute: Hashable {
     let id = UUID()
     let destination: ArtworkDetailDestination
     let flight: MoviePosterFlight?
-    let previewNamespace: Namespace.ID?
+    let zoomSource: ArtworkZoomSource?
+    let labStyle: ArtworkNavigationStyle?
 
-    init(destination: ArtworkDetailDestination, flight: MoviePosterFlight?, previewNamespace: Namespace.ID? = nil) {
+    init(
+        destination: ArtworkDetailDestination, flight: MoviePosterFlight?,
+        zoomSource: ArtworkZoomSource? = nil, labStyle: ArtworkNavigationStyle? = nil
+    ) {
         self.destination = destination
         self.flight = flight
-        self.previewNamespace = previewNamespace
+        self.zoomSource = zoomSource
+        self.labStyle = labStyle
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
@@ -138,7 +149,17 @@ private struct OpenArtworkDetailKey: EnvironmentKey {
     static let defaultValue: (@MainActor (ArtworkDetailRoute) -> Void)? = nil
 }
 
+private struct ArtworkZoomEnabledKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var artworkZoomEnabled: Bool {
+        get { self[ArtworkZoomEnabledKey.self] }
+        set { self[ArtworkZoomEnabledKey.self] = newValue }
+    }
+
+
     var openArtworkDetail: (@MainActor (ArtworkDetailRoute) -> Void)? {
         get { self[OpenArtworkDetailKey.self] }
         set { self[OpenArtworkDetailKey.self] = newValue }
@@ -157,35 +178,49 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
     @State private var bridge = MoviePushBridge()
+    @State private var labAvailable = false
+    @AppStorage(ArtworkNavigationStyle.storageKey) private var navStyle: ArtworkNavigationStyle = .automatic
+    @AppStorage(ArtworkNavigationStyle.slideKey) private var slidesArtwork = true
 
     func body(content: Content) -> some View {
         content
             .environment(\.openArtworkDetail, open)
+            .environment(\.artworkZoomEnabled, labAvailable && navStyle == .zoom && !reduceMotion)
+            .task { labAvailable = await TransitionLabView.routeExperimentsAvailable() }
             .navigationDestination(item: $route) { route in
-                switch route.destination {
-                case let .media(ref):
-                    if let namespace = route.previewNamespace {
-                        MediaDetailView(ref: ref, previewsBlurEntrance: true)
-                            .navigationTransition(.zoom(sourceID: ref, in: namespace))
-                    } else {
-                        MediaDetailView(ref: ref, posterFlight: route.flight, fadesInFromPoster: true)
-                    }
-                case let .episode(ref):
-                    EpisodeView(ref: ref, bannerFlight: route.flight, fadesInFromArtwork: true)
-                case let .provider(provider, regionCode):
-                    if let namespace = route.previewNamespace {
-                        ProviderResultsView(provider: provider, regionCode: regionCode, previewsBlurEntrance: true)
-                            .navigationTransition(.zoom(sourceID: provider.id, in: namespace))
-                    } else {
-                        ProviderResultsView(provider: provider, regionCode: regionCode, logoFlight: route.flight, fadesInFromLogo: true)
-                    }
-                }
+                labDestination(for: route)
             }
             .background {
                 MoviePushBridgeReader(bridge: bridge)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+    }
+
+    @ViewBuilder
+    private func labDestination(for route: ArtworkDetailRoute) -> some View {
+        if route.labStyle == .zoom, let source = route.zoomSource {
+            detail(for: route).navigationTransition(.zoom(sourceID: source.id, in: source.namespace))
+        } else if #available(iOS 27.0, *), route.labStyle == .crossFade {
+            detail(for: route).navigationTransition(.crossFade)
+        } else {
+            detail(for: route)
+        }
+    }
+
+    @ViewBuilder
+    private func detail(for route: ArtworkDetailRoute) -> some View {
+        let preserveEntrance = route.labStyle == nil || route.flight != nil
+        switch route.destination {
+        case let .media(ref):
+            MediaDetailView(ref: ref, posterFlight: route.flight, fadesInFromPoster: preserveEntrance)
+        case let .episode(ref):
+            EpisodeView(ref: ref, bannerFlight: route.flight, fadesInFromArtwork: preserveEntrance)
+        case let .provider(provider, regionCode):
+            ProviderResultsView(provider: provider, regionCode: regionCode, logoFlight: route.flight, fadesInFromLogo: preserveEntrance)
+        case let .labSample(sample):
+            ArtworkLabSampleDetail(sample: sample, flight: route.flight)
+        }
     }
 
     private func open(_ requested: ArtworkDetailRoute) {
@@ -195,8 +230,12 @@ private struct ArtworkDetailNavigation: ViewModifier {
                 for: ref, regionCode: ContentRepository.currentRegion
             )
         }
-        let flight = reduceMotion ? nil : requested.flight
-        let previewNamespace = reduceMotion ? nil : requested.previewNamespace
+        let resolved = labAvailable ? navStyle.resolved(
+            reduceMotion: reduceMotion, hasSource: requested.zoomSource != nil,
+            crossFadeSupported: ArtworkNavigationStyle.crossFadeSupported
+        ) : nil
+        let allowsSlide = !reduceMotion && (!labAvailable || (slidesArtwork && navStyle.allowsArtworkSlide(reduceMotion: reduceMotion)))
+        let flight = allowsSlide ? requested.flight : nil
         var instant = flight != nil
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -204,7 +243,8 @@ private struct ArtworkDetailNavigation: ViewModifier {
             instant = true
         }
         #endif
-        if instant && previewNamespace == nil { bridge.arm() }
-        route = ArtworkDetailRoute(destination: requested.destination, flight: flight, previewNamespace: previewNamespace)
+        if instant && (resolved == nil || resolved == .automatic) { bridge.arm() }
+        route = ArtworkDetailRoute(destination: requested.destination, flight: flight,
+                                   zoomSource: requested.zoomSource, labStyle: resolved)
     }
 }
