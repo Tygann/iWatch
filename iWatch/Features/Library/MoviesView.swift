@@ -431,8 +431,9 @@ private struct MoviesViewBody: View {
         }
     }
 
+    @ViewBuilder
     private func movieTile(_ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110, previewsMotion: Bool) -> some View {
-        MediaTile(
+        let tile = MediaTile(
             ref: item.mediaID,
             title: item.title,
             posterPath: item.posterPath,
@@ -479,6 +480,16 @@ private struct MoviesViewBody: View {
             }
         }
         .frame(width: posterWidth)
+
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+            tile.accessibilityIdentifier("actionable-movie-\(item.id)")
+        } else {
+            tile
+        }
+        #else
+        tile
+        #endif
     }
 }
 

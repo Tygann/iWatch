@@ -403,12 +403,11 @@ final class iWatchUITests: XCTestCase {
         app.launchArguments += ["UITEST_MODE", "UITEST_UNAVAILABLE_SAVED_MOVIES"]
         app.launch()
 
-        let pending = app.buttons["Single Miss Catalog Fixture"]
+        let pending = app.buttons["actionable-movie-410032"]
         XCTAssertTrue(pending.waitForExistence(timeout: 8))
+        XCTAssertEqual(pending.label, "Single Miss Catalog Fixture")
         XCTAssertTrue(pending.isHittable, "A single missing observation must leave the saved tile actionable")
-        let actionable = app.buttons.matching(NSPredicate(
-            format: "label == %@ AND identifier != %@", "Recoverable Catalog Fixture", "unavailable-movie-410031"
-        ))
+        let actionable = app.buttons.matching(identifier: "actionable-movie-410031")
         XCTAssertEqual(actionable.count, 0)
         let unavailable = app.staticTexts["saved-movies-unavailable"]
         for _ in 0..<5 {
@@ -435,6 +434,8 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(recovered.isHittable, "The original saved movie must return to the actionable grid")
         XCTAssertEqual(actionable.count, 1)
         XCTAssertTrue(pending.isHittable, "Retrying a different movie must not quarantine this single-miss tile")
+        XCTAssertEqual(pending.label, "Single Miss Catalog Fixture")
+        XCTAssertFalse(app.descendants(matching: .any)["unavailable-movie-410032"].firstMatch.exists)
     }
 
     @MainActor

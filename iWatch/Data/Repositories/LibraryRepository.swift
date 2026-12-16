@@ -200,6 +200,11 @@ final class LibraryRepository {
                 title: "Recoverable Catalog Fixture", overview: nil, tagline: nil, posterPath: nil, backdropPath: nil,
                 rating: nil, ratingCount: nil, genres: [], releaseDate: nil), runtimeMinutes: 100)
         }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES"), id.tmdbID == 410032 {
+            // This numeric ID also exists in the live catalog. Never let live
+            // metadata replace the single-miss fixture during the UI test.
+            throw AppError.httpStatus(code: 404, message: #"{"error":"not_found"}"#)
+        }
         #endif
         let fresh = try await tmdb.movieDetails(id: id.tmdbID)
         guard fresh.id == id.tmdbID else { throw AppError.unknown("Catalog response used a different movie ID.") }
