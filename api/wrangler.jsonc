@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "iwatch-tmdb-api",
+  "name": "iwatch-api",
   "main": "src/index.mjs",
   "compatibility_date": "2026-12-05",
   "workers_dev": false,
