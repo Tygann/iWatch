@@ -127,7 +127,8 @@ final class LibraryRepository {
         if !forceRefresh, let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval)? in
             guard let record = self.mediaRecord(for: id, context: context),
                   self.isMediaRecordComplete(record) else { return nil }
-            let upcoming = record.releaseDate.map { $0 > Date() } ?? false
+            let upcoming = (record.releaseDate.map { $0 > Date() } ?? false)
+                || (id.kind == .movie && MovieReleaseStatus(catalogStatus: record.statusRaw) == .unreleased)
             let ended = ["ended", "canceled", "cancelled"].contains(record.statusRaw?.lowercased() ?? "")
             let interval: TimeInterval = upcoming ? 6 * 3600 : (id.kind == .show && !ended ? 12 * 3600 : 7 * 86400)
             return (try self.mapMediaRecord(record), interval)
@@ -905,6 +906,22 @@ final class LibraryRepository {
         _ = try await mediaDetails(for: mediaID)
     }
 
+    /// Refresh a small watchlist batch only; no requests are tied to tile rendering.
+    func refreshMissingMovieReleaseMetadata(for ids: [MediaID]) async -> Bool {
+        var refreshed = false
+        let candidates = ids.lazy.filter { self.metadataFreshness.needsRefresh($0.stableKey, after: 24 * 3600) }
+        for id in Array(candidates.prefix(6)) {
+            guard !Task.isCancelled else { break }
+            do {
+                _ = try await mediaDetails(for: id, forceRefresh: true)
+                refreshed = true
+            } catch {
+                if error.isCancelled { break }
+            }
+        }
+        return refreshed
+    }
+
     func enrichShowProgress(for showID: MediaID) async throws {
         _ = try await mediaDetails(for: showID)
 
@@ -1043,6 +1060,7 @@ final class LibraryRepository {
             existing.genres = movie.common.genres
             existing.releaseDate = movie.common.releaseDate
             existing.runtimeMinutes = movie.runtimeMinutes
+            if let status = movie.statusRaw { existing.statusRaw = status }
             existing.updatedAt = .now
         } else {
             context.insert(
@@ -1060,6 +1078,7 @@ final class LibraryRepository {
                     genres: movie.common.genres,
                     releaseDate: movie.common.releaseDate,
                     runtimeMinutes: movie.runtimeMinutes,
+                    statusRaw: movie.statusRaw,
                     updatedAt: .now
                 )
             )
@@ -1234,7 +1253,7 @@ final class LibraryRepository {
             genres: details.common.genres,
             releaseDate: details.common.releaseDate
         )
-        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes)
+        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes, statusRaw: details.statusRaw)
     }
 
     private func merged(_ details: ShowDetails, requestedID: MediaID) -> ShowDetails {
@@ -1294,7 +1313,7 @@ final class LibraryRepository {
 
         switch record.kind {
         case .movie:
-            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes))
+            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes, statusRaw: record.statusRaw))
         case .show:
             let seasons = decodeSeasons(record.seasonsData)?.map {
                 ShowDetails.Season(

@@ -588,6 +588,24 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         watchedAt: Calendar.current.date(byAdding: .day, value: -3, to: .now) ?? .now
     )
 
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_RELEASE_GROUPS") {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let fixtures: [(Int, String, Int?, String?)] = [
+            (9101, "Later Catalog Release", 18, "Planned"),
+            (9102, "Soon Catalog Release", 3, "Post Production"),
+            (9103, "Planned With No Date", nil, "In Production"),
+            (9104, "Unclassified Catalog Movie", nil, nil)
+        ]
+        for (id, title, days, status) in fixtures {
+            let date = days.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: date, statusRaw: status))
+            context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
+        }
+    }
+    #endif
+
     context.insert(movie)
     context.insert(watchedMovie)
     context.insert(show)

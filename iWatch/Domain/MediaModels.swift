@@ -69,6 +69,7 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
 struct MovieDetails: Equatable, Sendable {
     let common: MediaCommon
     let runtimeMinutes: Int?
+    var statusRaw: String? = nil
 }
 
 struct ShowDetails: Equatable, Sendable {
@@ -300,6 +301,81 @@ struct WatchHistoryItem: Identifiable, Equatable, Sendable {
     let watchedAt: Date
 }
 
+nonisolated enum MovieReleaseStatus: String, Codable, Sendable {
+    case released, unreleased, cancelled
+
+    init?(catalogStatus: String?) {
+        switch catalogStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "released": self = .released
+        case "planned", "in production", "post production", "post-production": self = .unreleased
+        case "canceled", "cancelled": self = .cancelled
+        default: return nil
+        }
+    }
+}
+
+nonisolated enum MovieReleaseTiming: Equatable {
+    case datedUpcoming(Date)
+    case undatedUpcoming
+    case released
+    case unknown
+
+    init(date: Date?, status: MovieReleaseStatus?, now: Date, calendar: Calendar) {
+        if status == .cancelled {
+            self = .unknown
+        } else if let date, calendar.startOfDay(for: date) >= calendar.startOfDay(for: now) {
+            self = .datedUpcoming(date)
+        } else if status == .unreleased {
+            self = .undatedUpcoming
+        } else if date != nil || status == .released {
+            self = .released
+        } else {
+            self = .unknown
+        }
+    }
+
+    func label(now: Date, calendar: Calendar) -> String? {
+        switch self {
+        case let .datedUpcoming(date):
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+            if days == 0 { return "Today" }
+            if days == 1 { return "In 1 day" }
+            if days < 7 { return "In \(days) days" }
+            var format = Date.FormatStyle(date: .abbreviated, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+            if calendar.isDate(date, equalTo: now, toGranularity: .year) {
+                format = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+            }
+            return date.formatted(format)
+        case .undatedUpcoming, .unknown: return "Date TBD"
+        case .released: return nil
+        }
+    }
+}
+
+nonisolated struct MovieWatchlistReleaseGroups {
+    var comingUp: [LibraryMovieItem] = []
+    var toWatch: [LibraryMovieItem] = []
+    var unknown: [LibraryMovieItem] = []
+
+    init(items: [LibraryMovieItem], now: Date, calendar: Calendar) {
+        var dated: [(LibraryMovieItem, Date)] = []
+        var undated: [LibraryMovieItem] = []
+        for item in items {
+            switch MovieReleaseTiming(date: item.releaseDate, status: item.releaseStatus, now: now, calendar: calendar) {
+            case let .datedUpcoming(date): dated.append((item, date))
+            case .undatedUpcoming: undated.append(item)
+            case .released: toWatch.append(item)
+            case .unknown: unknown.append(item)
+            }
+        }
+        comingUp = dated.enumerated().sorted {
+            let first = calendar.startOfDay(for: $0.element.1)
+            let second = calendar.startOfDay(for: $1.element.1)
+            return first == second ? $0.offset < $1.offset : first < second
+        }.map { $0.element.0 } + undated
+    }
+}
+
 struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     let mediaID: MediaID
     let title: String
@@ -309,6 +385,7 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     let isInWatchlist: Bool
     let playCount: Int
     let lastWatchedAt: Date?
+    var releaseStatus: MovieReleaseStatus? = nil
 
     var id: Int { mediaID.id }
 

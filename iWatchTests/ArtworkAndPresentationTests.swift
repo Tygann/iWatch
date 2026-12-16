@@ -7,6 +7,56 @@ import UIKit
 
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
+    @Test
+    func watchlistReleaseClassifiesCatalogDatesAndStructuredStatuses() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 23)))
+        let today = calendar.startOfDay(for: now)
+        let future = try #require(calendar.date(byAdding: .day, value: 3, to: today))
+        let farther = try #require(calendar.date(byAdding: .day, value: 19, to: today))
+        let past = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        func timing(_ date: Date?, _ status: MovieReleaseStatus? = nil) -> MovieReleaseTiming {
+            MovieReleaseTiming(date: date, status: status, now: now, calendar: calendar)
+        }
+        #expect(timing(today) == .datedUpcoming(today))
+        #expect(timing(today).label(now: now, calendar: calendar) == "Today")
+        #expect(timing(future).label(now: now, calendar: calendar) == "In 3 days")
+        #expect(timing(past) == .released)
+        #expect(timing(nil, .released) == .released)
+        #expect(timing(nil, .unreleased) == .undatedUpcoming)
+        #expect(timing(past, .unreleased) == .undatedUpcoming)
+        #expect(timing(nil) == .unknown)
+        #expect(timing(future, .cancelled) == .unknown)
+        #expect(MovieReleaseStatus(catalogStatus: " Post Production ") == .unreleased)
+        #expect(MovieReleaseStatus(catalogStatus: "Rumored") == nil)
+
+        func item(_ id: Int, _ date: Date?, _ status: MovieReleaseStatus? = nil) -> LibraryMovieItem {
+            LibraryMovieItem(mediaID: MediaID(kind: .movie, id: id), title: "Fixture \(id)",
+                posterPath: nil, releaseDate: date, listedAt: nil, isInWatchlist: true,
+                playCount: 0, lastWatchedAt: nil, releaseStatus: status)
+        }
+        let groups = MovieWatchlistReleaseGroups(
+            items: [item(1, farther), item(2, nil, .unreleased), item(3, nil), item(4, past), item(5, future), item(6, past)],
+            now: now, calendar: calendar
+        )
+        #expect(groups.comingUp.map(\.id) == [5, 1, 2])
+        #expect(groups.toWatch.map(\.id) == [4, 6])
+        #expect(groups.unknown.map(\.id) == [3])
+        #expect(Set((groups.comingUp + groups.toWatch + groups.unknown).map(\.id)).count == 6)
+    }
+
+    @Test
+    func movieDetailsReadsCatalogStatusWithoutUsingArtworkOrDatesAsEvidence() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let payload = Data(#"{"id":9103,"title":"Fixture","genres":[],"status":"In Production","release_date":""}"#.utf8)
+        let details = TMDbMappers.movie(try decoder.decode(TMDbMovieDetailsDTO.self, from: payload))
+        #expect(details.common.releaseDate == nil)
+        #expect(details.common.posterPath == nil)
+        #expect(MovieReleaseStatus(catalogStatus: details.statusRaw) == .unreleased)
+    }
+
     // MARK: Artwork Loading
 
     @Test

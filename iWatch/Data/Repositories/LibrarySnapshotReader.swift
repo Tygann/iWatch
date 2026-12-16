@@ -223,7 +223,8 @@ actor LibrarySnapshotReader {
                 listedAt: row.flatMap { $0.listedAt ?? $0.localUpdatedAt },
                 isInWatchlist: row != nil,
                 playCount: playCountByID[tmdbID, default: 0],
-                lastWatchedAt: event?.watchedAt
+                lastWatchedAt: event?.watchedAt,
+                releaseStatus: MovieReleaseStatus(catalogStatus: media?.statusRaw)
             )
         }
     }
