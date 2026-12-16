@@ -405,6 +405,7 @@ final class iWatchUITests: XCTestCase {
 
         let pending = app.buttons["Single Miss Catalog Fixture"]
         XCTAssertTrue(pending.waitForExistence(timeout: 8))
+        XCTAssertTrue(pending.isHittable, "A single missing observation must leave the saved tile actionable")
         let actionable = app.buttons.matching(NSPredicate(
             format: "label == %@ AND identifier != %@", "Recoverable Catalog Fixture", "unavailable-movie-410031"
         ))
@@ -420,13 +421,20 @@ final class iWatchUITests: XCTestCase {
         app.buttons["Retry Recoverable Catalog Fixture"].tap()
 
         XCTAssertTrue(unavailable.waitForNonExistence(timeout: 8))
-        for _ in 0..<5 {
-            if app.buttons["Recoverable Catalog Fixture"].isHittable { break }
-            app.swipeDown()
+        let recovered = actionable.firstMatch
+        let toWatch = app.staticTexts["To Watch"]
+        let movieScroll = app.scrollViews.firstMatch
+        XCTAssertTrue(movieScroll.exists)
+        // Retry removes the bottom section and can leave Movies at its old scroll
+        // anchor. Return to To Watch and materialize both tiles in the lazy grid.
+        for _ in 0..<8 {
+            if toWatch.isHittable && recovered.isHittable && pending.isHittable { break }
+            movieScroll.swipeDown(velocity: .fast)
         }
-        XCTAssertTrue(app.buttons["Recoverable Catalog Fixture"].exists)
+        XCTAssertTrue(toWatch.isHittable, "Return to the actionable To Watch section")
+        XCTAssertTrue(recovered.isHittable, "The original saved movie must return to the actionable grid")
         XCTAssertEqual(actionable.count, 1)
-        XCTAssertTrue(app.buttons["Single Miss Catalog Fixture"].exists)
+        XCTAssertTrue(pending.isHittable, "Retrying a different movie must not quarantine this single-miss tile")
     }
 
     @MainActor
