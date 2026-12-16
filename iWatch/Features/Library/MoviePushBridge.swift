@@ -201,6 +201,47 @@ struct MoviePushBridgeReader: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
 
+/// Observes the service destination's own native disappearance without
+/// keeping a replacement navigation delegate installed during swipe-back.
+private struct ProviderArtworkReturnReader: UIViewControllerRepresentable {
+    let artwork: ArtworkReturn
+
+    func makeUIViewController(context: Context) -> Reader { Reader(artwork: artwork) }
+    func updateUIViewController(_ reader: Reader, context: Context) { reader.artwork = artwork }
+
+    final class Reader: UIViewController {
+        var artwork: ArtworkReturn
+
+        init(artwork: ArtworkReturn) {
+            self.artwork = artwork
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            guard animated,
+                  let navigationController,
+                  let coordinator = transitionCoordinator,
+                  let from = coordinator.viewController(forKey: .from),
+                  let to = coordinator.viewController(forKey: .to),
+                  navigationController.viewControllers.contains(to),
+                  from.isMovingFromParent || !navigationController.viewControllers.contains(from)
+            else { return }
+            var ancestor: UIViewController? = self
+            while let current = ancestor {
+                if current === from {
+                    artwork.animate(alongside: coordinator)
+                    return
+                }
+                ancestor = current.parent
+            }
+        }
+    }
+}
+
 @MainActor
 private final class InstantMoviePush: NSObject, UIViewControllerAnimatedTransitioning {
     func transitionDuration(using transitionContext: (any UIViewControllerContextTransitioning)?) -> TimeInterval {
@@ -283,6 +324,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
     @State private var bridge = MoviePushBridge()
+    @State private var providerReturn: ArtworkReturn?
     @State private var previewAvailable = false
     @AppStorage(InternalArtworkContentTransition.storageKey) private var previewEffect: InternalArtworkContentTransition = .blurReplace
 
@@ -293,6 +335,13 @@ private struct ArtworkDetailNavigation: ViewModifier {
                 destination(for: route)
                     .environment(\.artworkContentTransition, route.contentTransition)
                     .environment(\.reportArtworkReturnTarget, returnTargetReporter(for: route))
+                    .background {
+                        if case .provider = route.destination, let providerReturn {
+                            ProviderArtworkReturnReader(artwork: providerReturn)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
             }
             .task { previewAvailable = await TransitionLabView.routeExperimentsAvailable() }
             .background {
@@ -304,6 +353,13 @@ private struct ArtworkDetailNavigation: ViewModifier {
 
     private func returnTargetReporter(for route: ArtworkDetailRoute) -> (@MainActor (CGRect, CGFloat) -> Void)? {
         guard route.contentTransition != nil else { return nil }
+        if case .provider = route.destination {
+            guard let providerReturn else { return nil }
+            return { frame, radius in
+                providerReturn.target = frame
+                providerReturn.targetRadius = radius
+            }
+        }
         return { frame, radius in bridge.recordReturnTarget(frame, radius: radius) }
     }
 
@@ -336,12 +392,20 @@ private struct ArtworkDetailNavigation: ViewModifier {
             instant = true
         }
         #endif
+        providerReturn = nil
         if instant || effect != nil {
             let radius: CGFloat
             switch requested.destination {
             case .media: radius = PosterImage.defaultCornerRadius
             case .episode: radius = flight?.sourceCornerRadius ?? 18
-            case .provider: radius = max(10, (flight?.source.width ?? 0) * 0.22)
+            case .provider:
+                radius = max(10, (flight?.source.width ?? 0) * 0.22)
+                if effect != nil, let flight, let window = bridge.reader?.view.window {
+                    providerReturn = ArtworkReturn(flight: flight, sourceRadius: radius, windowSize: window.bounds.size)
+                }
+                if instant { bridge.arm(returnFlight: nil, sourceRadius: radius) }
+                route = ArtworkDetailRoute(destination: requested.destination, flight: flight, contentTransition: effect)
+                return
             }
             bridge.arm(returnFlight: effect == nil ? nil : flight, sourceRadius: radius)
         }
