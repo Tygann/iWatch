@@ -326,7 +326,7 @@ final class iWatchUITests: XCTestCase {
     @MainActor
     func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_PROVIDER_HEADER"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_ARTWORK_RETURN_FRAMES", "UITEST_PROVIDER_HEADER"]
         app.launch()
 
         let movieTile = app.buttons["UI Test Movie"]
@@ -398,7 +398,11 @@ final class iWatchUITests: XCTestCase {
             guard expectsProviderArtwork else { return }
             let outcome = app.staticTexts.matching(identifier: "provider-return-artwork-outcome")
                 .matching(NSPredicate(format: "label == %@", expected)).firstMatch
-            XCTAssertTrue(outcome.waitForExistence(timeout: 5), "Missing service artwork return: \(expected)")
+            XCTAssertTrue(outcome.waitForExistence(timeout: 5), "Missing mid-transition service artwork frame: \(expected)")
+            let frame = XCTAttachment(screenshot: app.screenshot())
+            frame.name = "Service artwork return, captured presentation frame (\(expected))"
+            frame.lifetime = .keepAlways
+            add(frame)
         }
     }
 
