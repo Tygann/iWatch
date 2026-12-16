@@ -7,6 +7,31 @@ import UIKit
 
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
+    @Test
+    func catalogReportIncludesOnlyTheTappedMovieAndSafeLookupOutcome() {
+        let saved = MediaID(kind: .movie, id: 42, traktID: 17)
+        let errorResult = MovieCatalogLookupOutcome(
+            error: AppError.httpStatus(code: 404, message: "private-response-token")
+        )
+        let savedReport = MovieCatalogDiagnostic.report(
+            ref: saved, origin: .savedLibrary, outcome: errorResult, version: "1.1.1", build: "149"
+        )
+        #expect(errorResult == .notFound)
+        #expect(savedReport.contains("TMDB movie ID: 42"))
+        #expect(savedReport.contains("Trakt movie ID: 17"))
+        #expect(savedReport.contains("HTTP 404"))
+        #expect(!savedReport.contains("private-response-token"))
+        let browseReport = MovieCatalogDiagnostic.report(
+            ref: MediaID(kind: .movie, id: 99), origin: .browse, outcome: .success(runtime: 1),
+            version: "1.1.1", build: "149"
+        )
+        #expect(browseReport.contains("TMDB movie ID: 99"))
+        #expect(browseReport.contains("runtime 1 min"))
+        #expect(!browseReport.contains("Trakt movie ID:"))
+        #expect(MovieCatalogLookupOutcome(error: URLError(.notConnectedToInternet)) == .offline)
+        #expect(MovieCatalogLookupOutcome(error: AppError.decoding(URLError(.badServerResponse))) == .decoding)
+    }
+
     // MARK: Artwork Loading
 
     @Test

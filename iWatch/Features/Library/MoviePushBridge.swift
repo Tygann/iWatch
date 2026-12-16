@@ -123,11 +123,14 @@ struct ArtworkDetailRoute: Hashable {
     let destination: ArtworkDetailDestination
     let flight: MoviePosterFlight?
     let previewNamespace: Namespace.ID?
+    let movieCatalogSelection: MovieCatalogSelection?
 
-    init(destination: ArtworkDetailDestination, flight: MoviePosterFlight?, previewNamespace: Namespace.ID? = nil) {
+    init(destination: ArtworkDetailDestination, flight: MoviePosterFlight?, previewNamespace: Namespace.ID? = nil,
+         movieCatalogSelection: MovieCatalogSelection? = nil) {
         self.destination = destination
         self.flight = flight
         self.previewNamespace = previewNamespace
+        self.movieCatalogSelection = movieCatalogSelection
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
@@ -165,10 +168,10 @@ private struct ArtworkDetailNavigation: ViewModifier {
                 switch route.destination {
                 case let .media(ref):
                     if let namespace = route.previewNamespace {
-                        MediaDetailView(ref: ref, previewsBlurEntrance: true)
+                        MediaDetailView(ref: ref, previewsBlurEntrance: true, movieCatalogSelection: route.movieCatalogSelection)
                             .navigationTransition(.zoom(sourceID: ref, in: namespace))
                     } else {
-                        MediaDetailView(ref: ref, posterFlight: route.flight, fadesInFromPoster: true)
+                        MediaDetailView(ref: ref, posterFlight: route.flight, fadesInFromPoster: true, movieCatalogSelection: route.movieCatalogSelection)
                     }
                 case let .episode(ref):
                     EpisodeView(ref: ref, bannerFlight: route.flight, fadesInFromArtwork: true)
@@ -205,6 +208,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
         }
         #endif
         if instant && previewNamespace == nil { bridge.arm() }
-        route = ArtworkDetailRoute(destination: requested.destination, flight: flight, previewNamespace: previewNamespace)
+        route = ArtworkDetailRoute(destination: requested.destination, flight: flight, previewNamespace: previewNamespace,
+                                   movieCatalogSelection: requested.movieCatalogSelection)
     }
 }
