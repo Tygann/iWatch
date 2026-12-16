@@ -377,14 +377,29 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
 
         while true {
             let request = try await requestForPage(page)
-            let pageItems = try await sendAuthorized(
-                request,
-                decode: [Item].self
-            )
+            let (pageItems, response) = try await sendAuthorizedWithResponse(request, decode: [Item].self)
+            let reportedPage = response.value(forHTTPHeaderField: "X-Pagination-Page")
+            let reportedPageCount = response.value(forHTTPHeaderField: "X-Pagination-Page-Count")
+            if let reportedPage, Int(reportedPage) != page {
+                throw AppError.network("Trakt returned an unexpected page. No partial snapshot was used.")
+            }
+            let morePages: Bool
+            if let reportedPageCount {
+                guard let pageCount = Int(reportedPageCount),
+                      pageCount >= page || (page == 1 && pageCount == 0 && pageItems.isEmpty) else {
+                    throw AppError.network("Trakt returned inconsistent pagination. No partial snapshot was used.")
+                }
+                morePages = page < pageCount
+                guard !morePages || !pageItems.isEmpty else {
+                    throw AppError.network("Trakt returned an empty intermediate page. No partial snapshot was used.")
+                }
+            } else {
+                // Compatibility fallback for responses without pagination metadata.
+                morePages = pageItems.count >= Self.syncPageSize
+            }
             items.append(contentsOf: pageItems)
             await progress?(items.count)
-
-            guard pageItems.count == Self.syncPageSize else { return items }
+            guard morePages else { return items }
             page += 1
         }
     }
@@ -413,9 +428,16 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     }
 
     private func sendAuthorized<T: Decodable>(_ request: URLRequest, decode: T.Type) async throws -> T {
+        let result = try await sendAuthorizedWithResponse(request, decode: decode)
+        return result.value
+    }
+
+    private func sendAuthorizedWithResponse<T: Decodable>(
+        _ request: URLRequest, decode: T.Type
+    ) async throws -> (value: T, response: HTTPURLResponse) {
         do {
             try await validateSyncAuthorization()
-            let result = try await api.send(request, decode: decode, decoder: .trakt)
+            let result = try await api.sendWithResponse(request, decode: decode, decoder: .trakt)
             try await validateSyncAuthorization()
             return result
         } catch let error as AppError {

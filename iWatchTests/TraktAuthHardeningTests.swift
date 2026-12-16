@@ -33,6 +33,32 @@ struct TraktAuthHardeningTests {
     }
 
     @Test
+    func watchlistFollowsServerPageCountEvenWithShortPages() async throws {
+        let auth = InMemoryTraktAuthStore()
+        await auth.save(token: validToken())
+        let requests = LockedRequestCounter()
+        MockTraktURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/sync/watchlist")
+            let pageValue = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "page" }?.value
+            let page = try #require(pageValue.flatMap { Int($0) })
+            requests.increment()
+            let headerFields = ["X-Pagination-Page": String(page), "X-Pagination-Page-Count": "2",
+                                "X-Pagination-Limit": "1"]
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headerFields))
+            let body = """
+            [{"type":"movie","movie":{"title":"Fixture","ids":{"tmdb":\(page)}}}]
+            """
+            return (response, Data(body.utf8))
+        }
+        defer { MockTraktURLProtocol.handler = nil }
+        let watchlist = try await makeTraktService(authStore: auth).getWatchlist()
+        #expect(watchlist.count == 2)
+        #expect(requests.value == 2)
+    }
+
+    @Test
     func disconnectCannotBeUndoneByAnInFlightRefresh() async throws {
         let auth = InMemoryTraktAuthStore()
         await auth.save(token: TokenResponse(accessToken: "old", tokenType: "bearer", expiresIn: 1,

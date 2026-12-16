@@ -61,6 +61,15 @@ final class APIClient {
         decode: T.Type,
         decoder: JSONDecoder? = nil
     ) async throws -> T {
+        let result = try await sendWithResponse(request, decode: decode, decoder: decoder)
+        return result.value
+    }
+
+    nonisolated func sendWithResponse<T: Decodable>(
+        _ request: URLRequest,
+        decode: T.Type,
+        decoder: JSONDecoder? = nil
+    ) async throws -> (value: T, response: HTTPURLResponse) {
         let (data, resp) = try await dataLoader.data(for: request, session: session)
         guard let http = resp as? HTTPURLResponse else { throw AppError.network("No response") }
         guard (200..<300).contains(http.statusCode) else {
@@ -91,7 +100,7 @@ final class APIClient {
             }
             dec = d
         }
-        return try dec.decode(T.self, from: data)
+        return (try dec.decode(T.self, from: data), http)
     }
 }
 
