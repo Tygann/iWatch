@@ -11,19 +11,13 @@ final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
     private weak var originalDelegate: (any UINavigationControllerDelegate)?
     private var armed = false
     private var expiry: Task<Void, Never>?
-    private var artworkReturn: ArtworkReturn?
-    private weak var artworkDestination: UIViewController?
-
-    func arm(returnFlight: MoviePosterFlight?, sourceRadius: CGFloat) {
+    func arm() {
         restore()
         guard let navigation = reader?.navigationController,
               navigation.transitionCoordinator == nil,
               let origin = navigation.topViewController else { return }
         self.navigation = navigation
         self.origin = origin
-        if let returnFlight, let window = navigation.view.window {
-            artworkReturn = ArtworkReturn(flight: returnFlight, sourceRadius: sourceRadius, windowSize: window.bounds.size, source: origin.viewIfLoaded)
-        }
         originalDelegate = navigation.delegate
         armed = true
         navigation.delegate = self
@@ -34,13 +28,6 @@ final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
         }
     }
 
-    #if DEBUG
-    func installVisualProbe(capture: @escaping (UIImage) -> Void, report: @escaping (String) -> Void) {
-        artworkReturn?.renderedSample = capture
-        artworkReturn?.report = report
-    }
-    #endif
-
     private func restore() {
         expiry?.cancel()
         expiry = nil
@@ -48,8 +35,6 @@ final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
             navigation.delegate = originalDelegate
         }
         armed = false
-        artworkReturn = nil
-        artworkDestination = nil
         origin = nil
         navigation = nil
         originalDelegate = nil
@@ -63,7 +48,6 @@ final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
     ) -> (any UIViewControllerAnimatedTransitioning)? {
         if armed, operation == .push, fromVC === origin {
             armed = false
-            artworkDestination = artworkReturn == nil ? nil : toVC
             return InstantMoviePush()
         }
         return originalDelegate?.navigationController?(
@@ -85,28 +69,13 @@ final class MoviePushBridge: NSObject, UINavigationControllerDelegate {
         _ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool
     ) {
         originalDelegate?.navigationController?(navigationController, willShow: viewController, animated: animated)
-        guard animated, viewController === origin, let artworkDestination,
-              let coordinator = navigationController.transitionCoordinator,
-              coordinator.viewController(forKey: .from) === artworkDestination
-        else { return }
-        artworkReturn?.animate(alongside: coordinator)
-    }
-
-    func recordReturnTarget(_ frame: CGRect, radius: CGFloat) {
-        artworkReturn?.target = frame
-        artworkReturn?.targetRadius = radius
     }
 
     func navigationController(
         _ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool
     ) {
         originalDelegate?.navigationController?(navigationController, didShow: viewController, animated: animated)
-        if artworkDestination != nil, viewController !== origin {
-            expiry?.cancel()
-            expiry = nil
-        } else {
-            restore()
-        }
+        restore()
     }
 }
 
@@ -167,7 +136,7 @@ private final class ArtworkReturn {
             #endif
             return
         }
-        let outgoing = from.snapshotView(afterScreenUpdates: false) ?? Self.renderedSnapshot(of: from)
+        let outgoing = Self.renderedSnapshot(of: from) ?? from.snapshotView(afterScreenUpdates: false)
         let incoming = visibleSourceSnapshot ?? to.snapshotView(afterScreenUpdates: false) ?? Self.renderedSnapshot(of: to)
         guard let outgoing, let incoming else {
             #if DEBUG
@@ -206,15 +175,29 @@ private final class ArtworkReturn {
         #if DEBUG
         let visualProbe = renderedSample.map { capture in
             ArtworkReturnVisualProbe(overlay: overlay, artwork: artwork, outgoing: outgoing, incoming: incoming,
-                                     start: start, finish: finish, capture: capture)
+                                     start: start, finish: finish, isInteractive: coordinator.initiallyInteractive, capture: capture)
         }
         #endif
+        let applyProgress: (CGFloat) -> Void = { progress in
+            func interpolate(_ start: CGFloat, _ finish: CGFloat) -> CGFloat {
+                start + (finish - start) * progress
+            }
+            incoming.alpha = progress
+            outgoing.alpha = 1 - progress
+            artwork.frame = CGRect(
+                x: interpolate(start.minX, finish.minX), y: interpolate(start.minY, finish.minY),
+                width: interpolate(start.width, finish.width), height: interpolate(start.height, finish.height)
+            )
+            artwork.layer.cornerRadius = interpolate(self.targetRadius, self.sourceRadius)
+        }
+        let isInteractive = coordinator.initiallyInteractive
+        let progressDriver = isInteractive ? NativeArtworkProgressDriver(
+            coordinator: coordinator, from: from, applyProgress: applyProgress
+        ) : nil
         let registered = coordinator.animateAlongsideTransition(in: container, animation: { _ in
-            incoming.alpha = 1
-            outgoing.alpha = 0
-            artwork.frame = finish
-            artwork.layer.cornerRadius = self.sourceRadius
+            if !isInteractive { applyProgress(1) }
         }, completion: { context in
+            progressDriver?.stop()
             #if DEBUG
             visualProbe?.stop()
             if let visualProbe {
@@ -225,6 +208,7 @@ private final class ArtworkReturn {
             overlay.removeFromSuperview()
             self.active = false
         })
+        if registered { progressDriver?.start() }
         #if DEBUG
         if registered { visualProbe?.startCapture() }
         else { report?("visual proof skipped: native coordinator rejected alongside animation") }
@@ -260,9 +244,63 @@ struct MoviePushBridgeReader: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
 
-/// Observes service return without replacing or steering native navigation.
+/// Uses UIKit's current progress while a swipe is held. SwiftUI's native
+/// gesture can drive the page without creating presentation-layer tweens for
+/// alongside UIViews, so the compositor must track that progress explicitly.
 @MainActor
-private final class ProviderLogoReturn {
+private final class NativeArtworkProgressDriver: NSObject {
+    private let coordinator: any UIViewControllerTransitionCoordinator
+    private let from: UIView
+    private let applyProgress: (CGFloat) -> Void
+    private let startX: CGFloat
+    private var link: CADisplayLink?
+    private var lastProgress: CGFloat = 0
+
+    init(coordinator: any UIViewControllerTransitionCoordinator, from: UIView,
+         applyProgress: @escaping (CGFloat) -> Void) {
+        self.coordinator = coordinator
+        self.from = from
+        self.applyProgress = applyProgress
+        self.startX = from.layer.presentation()?.frame.minX ?? from.frame.minX
+    }
+
+    func start() {
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        self.link = link
+        link.add(to: .main, forMode: .common)
+        coordinator.notifyWhenInteractionChanges { [weak self] context in
+            guard let self else { return }
+            self.stop()
+            let finalProgress: CGFloat = context.isCancelled ? 0 : 1
+            let remaining = Double(abs(finalProgress - self.lastProgress))
+            // This only settles the visual overlay. UIKit still decides and
+            // completes the navigation, and owns cleanup timing.
+            UIView.animate(withDuration: context.transitionDuration * remaining,
+                           delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                self.applyProgress(finalProgress)
+            }
+        }
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let observed = coordinator.percentComplete
+        let translation = from.layer.presentation().map {
+            abs($0.frame.minX - startX) / max(1, coordinator.containerView.bounds.width)
+        } ?? 0
+        let progress = min(1, max(0, observed > 0 ? observed : translation))
+        lastProgress = progress
+        UIView.performWithoutAnimation { applyProgress(progress) }
+    }
+}
+
+/// Observes artwork return without replacing or steering native navigation.
+@MainActor
+private final class CoordinatedArtworkReturn {
     private let composite: ArtworkReturn
     weak var sourceController: UIViewController?
 
@@ -315,6 +353,7 @@ private final class ArtworkReturnVisualProbe: NSObject {
     private let start: CGRect
     private let finish: CGRect
     private let capture: (UIImage) -> Void
+    private let isInteractive: Bool
     private var displayLink: CADisplayLink?
     private(set) var didCapture = false
     private var ticks = 0
@@ -329,7 +368,7 @@ private final class ArtworkReturnVisualProbe: NSObject {
     }
 
     init(overlay: UIView, artwork: UIImageView, outgoing: UIView, incoming: UIView,
-         start: CGRect, finish: CGRect, capture: @escaping (UIImage) -> Void) {
+         start: CGRect, finish: CGRect, isInteractive: Bool, capture: @escaping (UIImage) -> Void) {
         self.overlay = overlay
         self.artwork = artwork
         self.outgoing = outgoing
@@ -337,6 +376,7 @@ private final class ArtworkReturnVisualProbe: NSObject {
         self.start = start
         self.finish = finish
         self.capture = capture
+        self.isInteractive = isInteractive
     }
 
     func startCapture() {
@@ -355,7 +395,8 @@ private final class ArtworkReturnVisualProbe: NSObject {
         guard let logo = artwork.layer.presentation(),
               let leaving = outgoing.layer.presentation(),
               let arriving = incoming.layer.presentation(),
-              let window = overlay.window, !overlay.isHidden else { return }
+              let presentation = overlay.layer.presentation(),
+              overlay.window != nil, !overlay.isHidden else { return }
         layers += 1
         guard leaving.opacity > 0.03, leaving.opacity < 0.97,
               arriving.opacity > 0.03, arriving.opacity < 0.97 else { return }
@@ -367,13 +408,15 @@ private final class ArtworkReturnVisualProbe: NSObject {
         let lengthSquared = delta.dx * delta.dx + delta.dy * delta.dy
         guard lengthSquared > 100 else { return }
         let progress = ((logo.frame.midX - start.midX) * delta.dx + (logo.frame.midY - start.midY) * delta.dy) / lengthSquared
-        guard progress > 0.03, progress < 0.97 else { return }
+        let lowerBound: CGFloat = isInteractive ? 0.035 : 0.22
+        guard progress > lowerBound, progress < 0.78 else { return }
         moving += 1
-        var drewFrame = false
-        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            drewFrame = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        // Draw the exact live presentation tree used in the compositor, not
+        // UIKit's model-tree endpoint that window.drawHierarchy can sample.
+        let image = UIGraphicsImageRenderer(bounds: presentation.bounds).image { rendered in
+            presentation.render(in: rendered.cgContext)
         }
-        guard drewFrame else { failedDraws += 1; return }
+        guard image.cgImage != nil else { failedDraws += 1; return }
         didCapture = true
         stop()
         capture(image)
@@ -381,8 +424,8 @@ private final class ArtworkReturnVisualProbe: NSObject {
 }
 #endif
 
-private struct ProviderArtworkReturnReader: UIViewControllerRepresentable {
-    let artwork: ProviderLogoReturn?
+private struct ArtworkReturnReader: UIViewControllerRepresentable {
+    let artwork: CoordinatedArtworkReturn?
     let observesArrival: Bool
 
     func makeUIViewController(context: Context) -> Reader { Reader() }
@@ -392,7 +435,7 @@ private struct ProviderArtworkReturnReader: UIViewControllerRepresentable {
     }
 
     final class Reader: UIViewController {
-        var artwork: ProviderLogoReturn?
+        var artwork: CoordinatedArtworkReturn?
         var observesArrival = false
 
         override func viewWillAppear(_ animated: Bool) {
@@ -493,7 +536,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
     @State private var bridge = MoviePushBridge()
-    @State private var providerReturn: ProviderLogoReturn?
+    @State private var coordinatedReturn: CoordinatedArtworkReturn?
     #if DEBUG
     @State private var artworkReturnOutcome = ""
     @State private var artworkReturnImage: UIImage?
@@ -509,8 +552,8 @@ private struct ArtworkDetailNavigation: ViewModifier {
                     .environment(\.artworkContentTransition, route.contentTransition)
                     .environment(\.reportArtworkReturnTarget, returnTargetReporter(for: route))
                     .background {
-                        if case .provider = route.destination, let providerReturn {
-                            ProviderArtworkReturnReader(artwork: providerReturn, observesArrival: false)
+                        if let coordinatedReturn {
+                            ArtworkReturnReader(artwork: coordinatedReturn, observesArrival: false)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
@@ -521,7 +564,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
             }
             .task { previewAvailable = await TransitionLabView.routeExperimentsAvailable() }
             .background {
-                ProviderArtworkReturnReader(artwork: providerReturn, observesArrival: true)
+                ArtworkReturnReader(artwork: coordinatedReturn, observesArrival: true)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -574,14 +617,11 @@ private struct ArtworkDetailNavigation: ViewModifier {
 
     private func returnTargetReporter(for route: ArtworkDetailRoute) -> (@MainActor (CGRect, CGFloat) -> Void)? {
         guard route.contentTransition != nil else { return nil }
-        if case .provider = route.destination {
-            guard let providerReturn else { return nil }
-            return { frame, radius in
-                providerReturn.target = frame
-                providerReturn.targetRadius = radius
-            }
+        guard let coordinatedReturn else { return nil }
+        return { frame, radius in
+            coordinatedReturn.target = frame
+            coordinatedReturn.targetRadius = radius
         }
-        return { frame, radius in bridge.recordReturnTarget(frame, radius: radius) }
     }
 
     @ViewBuilder
@@ -613,33 +653,26 @@ private struct ArtworkDetailNavigation: ViewModifier {
             instant = true
         }
         #endif
-        providerReturn = nil
+        coordinatedReturn = nil
         if instant || effect != nil {
             let radius: CGFloat
             switch requested.destination {
             case .media: radius = PosterImage.defaultCornerRadius
             case .episode: radius = flight?.sourceCornerRadius ?? 18
-            case .provider:
-                radius = max(10, (flight?.source.width ?? 0) * 0.22)
-                if effect != nil, let flight, let window = bridge.reader?.view.window,
-                   let source = bridge.reader?.navigationController?.topViewController {
-                    let artwork = ProviderLogoReturn(flight: flight, sourceRadius: radius, window: window, source: source)
-                    #if DEBUG
-                    installVisualProbe { capture, report in
-                        artwork.renderedSample = capture
-                        artwork.report = report
-                    }
-                    #endif
-                    providerReturn = artwork
-                }
-                if instant { bridge.arm(returnFlight: nil, sourceRadius: radius) }
-                route = ArtworkDetailRoute(destination: requested.destination, flight: flight, contentTransition: effect)
-                return
+            case .provider: radius = max(10, (flight?.source.width ?? 0) * 0.22)
             }
-            bridge.arm(returnFlight: effect == nil ? nil : flight, sourceRadius: radius)
-            #if DEBUG
-            installVisualProbe(bridge.installVisualProbe(capture:report:))
-            #endif
+            if effect != nil, let flight, let window = bridge.reader?.view.window,
+               let source = bridge.reader?.navigationController?.topViewController {
+                let artwork = CoordinatedArtworkReturn(flight: flight, sourceRadius: radius, window: window, source: source)
+                #if DEBUG
+                installVisualProbe { capture, report in
+                    artwork.renderedSample = capture
+                    artwork.report = report
+                }
+                #endif
+                coordinatedReturn = artwork
+            }
+            if instant { bridge.arm() }
         }
         route = ArtworkDetailRoute(destination: requested.destination, flight: flight, contentTransition: effect)
     }
