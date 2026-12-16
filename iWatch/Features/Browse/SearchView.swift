@@ -48,6 +48,13 @@ final class SearchScreenModel {
 
     func bootstrap() async {
         guard trending.isEmpty && providers.isEmpty else { return }
+        #if DEBUG
+        if ProviderHeaderTestFixture.isEnabled {
+            ProviderHeaderTestFixture.seedLogo()
+            providers = [ProviderHeaderTestFixture.provider]
+            return
+        }
+        #endif
         async let loadedTrending = try? repository.mixedTrending()
         async let loadedProviders = try? repository.watchProviders(regionCode: regionCode)
         let (trending, providers) = await (loadedTrending, loadedProviders)
@@ -117,6 +124,7 @@ struct SearchView: View {
                     ProgressView()
                 }
             }
+            .artworkDetailNavigation()
         }
         .searchable(
             text: Binding(
@@ -186,8 +194,12 @@ private struct SearchViewBody: View {
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                AccountSettingsToolbarButton()
+            if #available(iOS 27.1, *) {
+                AxisAwareAccountToolbar()
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    AccountSettingsToolbarButton()
+                }
             }
         }
     }
@@ -259,15 +271,9 @@ private struct SearchViewBody: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
                         ForEach(previewProviders) { provider in
-                            NavigationLink {
-                                ProviderResultsView(
-                                    provider: provider,
-                                    regionCode: model.regionCode
-                                )
-                            } label: {
-                                CompactProviderLogo(provider: provider)
-                            }
-                            .buttonStyle(.plain)
+                            ProviderArtworkLink(
+                                provider: provider, regionCode: model.regionCode, size: 64, showsCaption: false
+                            )
                         }
                     }
                     .padding(.horizontal)
@@ -332,19 +338,6 @@ private struct SearchViewBody: View {
 
 // MARK: - Discovery Components
 
-private struct CompactProviderLogo: View {
-    let provider: DiscoveryProvider
-
-    var body: some View {
-        ServiceProviderTile(
-            name: provider.name,
-            logoPath: provider.logoPath,
-            size: 64,
-            caption: nil
-        )
-    }
-}
-
 private struct ScopedDiscoveryGrid: View {
     let title: String
     let items: [SearchItem]
@@ -399,6 +392,7 @@ struct SearchCollectionView: View {
             }
             .padding(.top, 12)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

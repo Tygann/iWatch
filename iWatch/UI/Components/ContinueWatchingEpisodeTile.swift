@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
     let showTitle: String
@@ -12,6 +13,9 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
 
     @Namespace private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.displayScale) private var displayScale
+    @State private var artworkFrame: CGRect = .zero
 
     private let width: CGFloat = 176
     private let height: CGFloat = 99
@@ -20,29 +24,21 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
     }
 
     var body: some View {
-        NavigationLink {
-            EpisodeView(ref: episodeRef)
-                .navigationTransition(.zoom(sourceID: transitionID, in: navigation))
-        } label: {
-            ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 4) {
-                    artwork
-                        .matchedTransitionSource(id: transitionID, in: navigation)
-                    Text(showTitle)
-                        .font(.caption)
-                        .lineLimit(1)
-                        .foregroundStyle(.primary)
-                    Text(episodeName ?? "")
-                        .font(.caption)
-                        .lineLimit(1)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(episodeName?.isEmpty != false)
+        Group {
+            if let openArtworkDetail {
+                Button {
+                    openArtworkDetail(ArtworkDetailRoute(destination: .episode(episodeRef), flight: bannerFlight))
+                } label: {
+                    tileLabel(usesNativeZoom: false)
                 }
-                .frame(width: width, alignment: .leading)
-                .id(episodeRef)
-                .transition(.opacity)
+            } else {
+                NavigationLink {
+                    EpisodeView(ref: episodeRef)
+                        .navigationTransition(.zoom(sourceID: transitionID, in: navigation))
+                } label: {
+                    tileLabel(usesNativeZoom: true)
+                }
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: episodeRef)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(showTitle), Season \(episodeRef.season) Episode \(episodeRef.episode), Continue Watching")
@@ -58,6 +54,43 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
             }
             extraMenu()
         }
+    }
+
+    private func tileLabel(usesNativeZoom: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 4) {
+                if usesNativeZoom {
+                    artwork.matchedTransitionSource(id: transitionID, in: navigation)
+                } else {
+                    artwork.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        artworkFrame = $0
+                    }
+                }
+                Text(showTitle)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+                Text(episodeName ?? "")
+                    .font(.caption)
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(episodeName?.isEmpty != false)
+            }
+            .frame(width: width, alignment: .leading)
+            .id(episodeRef)
+            .transition(.opacity)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: episodeRef)
+    }
+
+    private var bannerFlight: MoviePosterFlight? {
+        guard !reduceMotion, !artworkFrame.isEmpty, let stillPath,
+              let url = ImageURLBuilder.make(stillPath, size: .episodeStill)
+        else { return nil }
+        let pixels = ArtworkLoader.pixelSize(for: CGSize(width: width, height: height), displayScale: displayScale)
+        guard let image = ArtworkMemoryCache.shared.image(forKey: ArtworkLoader.cacheKey(url: url, pixelSize: pixels))
+        else { return nil }
+        return MoviePosterFlight(path: stillPath, artwork: image, source: artworkFrame, sourceCornerRadius: cornerRadius)
     }
 
     @ViewBuilder

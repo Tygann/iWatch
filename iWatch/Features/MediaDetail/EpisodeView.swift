@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import UIKit
 import SwiftData
 
 // MARK: - Episode State
@@ -222,6 +223,8 @@ struct EpisodeView: View {
 
     let ref: EpisodeRef
     let onClose: (() -> Void)?
+    private let bannerFlight: MoviePosterFlight?
+    private let fadesInFromArtwork: Bool
 
     @State private var model: EpisodeScreenModel?
 
@@ -229,15 +232,26 @@ struct EpisodeView: View {
         MediaID(kind: .show, id: ref.showId, traktID: ref.showTraktID)
     }
 
-    init(ref: EpisodeRef, onClose: (() -> Void)? = nil) {
+    init(
+        ref: EpisodeRef,
+        onClose: (() -> Void)? = nil,
+        bannerFlight: MoviePosterFlight? = nil,
+        fadesInFromArtwork: Bool = false
+    ) {
         self.ref = ref
         self.onClose = onClose
+        self.bannerFlight = bannerFlight
+        self.fadesInFromArtwork = fadesInFromArtwork
     }
 
     var body: some View {
         Group {
             if let model {
-                EpisodeViewBody(model: model)
+                EpisodeViewBody(
+                    model: model,
+                    bannerFlight: model.ref == ref ? bannerFlight : nil,
+                    fadesInFromArtwork: model.ref == ref && fadesInFromArtwork
+                )
             } else {
                 ProgressView()
             }
@@ -282,12 +296,24 @@ struct EpisodeView: View {
 
 private struct EpisodeViewBody: View {
     @Bindable var model: EpisodeScreenModel
+    let bannerFlight: MoviePosterFlight?
+    let fadesInFromArtwork: Bool
     @Environment(AppSession.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.artworkContentTransition) private var artworkContentTransition
+    @Environment(\.reportArtworkReturnTarget) private var reportArtworkReturnTarget
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var showsNavigationTitle = false
     @State private var observedLibraryRevision: Int?
+    @State private var entranceStarted = false
+    @State private var bannerTarget: CGRect = .zero
+    @State private var bannerProgress: CGFloat = 0
+    @State private var bannerUsesRail = false
+    @State private var bannerOverlayOpacity = 1.0
+    @State private var showsSettledBanner = false
+    @State private var bannerFinished = false
 
     private var bannerShape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
@@ -316,7 +342,8 @@ private struct EpisodeViewBody: View {
                 DetailToolbarLayout { rail in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            bannerSection(details, railEdge: rail.edge)
+                            bannerSection(path: details.stillPath ?? bannerFlight?.path, railEdge: rail.edge)
+                                .opacity(isWaitingForBannerHandoff ? 0 : 1)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -327,18 +354,63 @@ private struct EpisodeViewBody: View {
                                 creditsSection(details, rail: rail)
                             }
                             .padding(.horizontal, 20)
+                            .modifier(entranceAppearance)
                         }
                         .padding(.bottom, 28)
                     }
                     .navigationTitle(showsNavigationTitle ? model.episodeTitle : "")
                     .navigationBarTitleDisplayMode(.inline)
-                    .ignoresSafeArea(edges: details.stillPath == nil ? [] : .top)
-                    .scrollClipDisabled(rail.edge != nil && (details.stillPath != nil || rail.inset > 0))
+                    .ignoresSafeArea(edges: details.stillPath == nil && bannerFlight == nil ? [] : .top)
+                    .scrollClipDisabled(rail.edge != nil && (details.stillPath != nil || bannerFlight != nil || rail.inset > 0))
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
+                    .task {
+                        guard fadesInFromArtwork, !reduceMotion, !entranceStarted else { return }
+                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                        withAnimation(.easeOut(duration: artworkContentTransition == nil ? 0.15 : 0.20)) {
+                            entranceStarted = true
+                        }
+                    }
                 }
             }
+        }
+        .overlay {
+            if let bannerFlight, hasBannerTarget, !bannerFinished, !reduceMotion {
+                GeometryReader { geometry in
+                    let origin = geometry.frame(in: .global).origin
+                    EpisodeBannerFlightArtwork(
+                        artwork: bannerFlight.artwork, source: bannerFlight.source,
+                        target: bannerTarget, origin: origin,
+                        sourceRadius: bannerFlight.sourceCornerRadius, usesRail: bannerUsesRail,
+                        progress: bannerProgress
+                    )
+                }
+                .opacity(bannerOverlayOpacity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .task(id: hasBannerTarget) {
+            guard hasBannerTarget, !bannerFinished, !reduceMotion else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+                withAnimation(.easeInOut(duration: 0.27)) { bannerProgress = 1 }
+                try await Task.sleep(for: .milliseconds(280))
+                // Overlap the two copies at the measured crop, rather than
+                // removing a bright moving image before the rail scrim is visible.
+                showsSettledBanner = true
+                withAnimation(.easeOut(duration: 0.10)) { bannerOverlayOpacity = 0 }
+                try await Task.sleep(for: .milliseconds(110))
+                bannerFinished = true
+            } catch {
+                // The episode was dismissed while the artwork was moving.
+            }
+        }
+        .task {
+            guard bannerFlight != nil, !reduceMotion else { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            if !hasBannerTarget { bannerFinished = true }
         }
         .task(id: session.libraryRevision) {
             guard observedLibraryRevision != session.libraryRevision else { return }
@@ -370,14 +442,47 @@ private struct EpisodeViewBody: View {
     }
 
     // MARK: - Banner Section
+    private var entranceAppearance: DetailEntranceAppearance {
+        let startsSoft = fadesInFromArtwork && !reduceMotion && !entranceStarted
+        let softensIn = fadesInFromArtwork && !reduceMotion && artworkContentTransition == .blurReplace
+        return DetailEntranceAppearance(
+            opacity: startsSoft ? 0.25 : 1,
+            softensIn: softensIn,
+            isSoftened: softensIn && startsSoft
+        )
+    }
+
+    private var hasBannerTarget: Bool { !bannerTarget.isEmpty }
+
+    private var isWaitingForBannerHandoff: Bool {
+        bannerFlight != nil && !reduceMotion && !bannerFinished && !showsSettledBanner
+    }
+
+    private func updateBannerTarget(_ frame: CGRect, usesRail: Bool) {
+        guard !frame.isEmpty else { return }
+        reportArtworkReturnTarget?(frame, 0)
+        guard let bannerFlight, !reduceMotion, !bannerFinished, !showsSettledBanner,
+              hasBannerTarget || bannerFlight.canStart else { return }
+        bannerUsesRail = usesRail
+        bannerTarget = frame
+    }
+
     @ViewBuilder
-    private func bannerSection(_ details: EpisodeDetails, railEdge: HorizontalEdge?) -> some View {
-        if let stillPath = details.stillPath, let railEdge {
-            DetailRailBackdrop(path: stillPath, edge: railEdge)
-        } else if let stillPath = details.stillPath {
-            BackdropImage(path: stillPath)
+    private func bannerSection(path: String?, railEdge: HorizontalEdge?) -> some View {
+        let fallback = bannerFlight?.path == path ? bannerFlight?.artwork : nil
+        if let path, let railEdge {
+            DetailRailBackdrop(path: path, edge: railEdge, fallbackArtwork: fallback) {
+                updateBannerTarget($0, usesRail: true)
+            }
+        } else if let path {
+            BackdropImage(path: path, fallbackArtwork: fallback)
                 .frame(height: 220)
                 .clipShape(bannerShape)
+                .onGeometryChange(for: CGRect.self) { geometry in
+                    bannerFlight == nil && reportArtworkReturnTarget == nil ? .zero : geometry.frame(in: .global)
+                } action: { frame in
+                    updateBannerTarget(frame, usesRail: false)
+                }
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
                     EmptyView()
@@ -663,3 +768,43 @@ private struct EpisodeViewBody: View {
 // Wednesday: 119051
 // Peacemaker: 110492
 // The Last of Us: 100088
+
+
+private struct EpisodeBannerFlightArtwork: View, Animatable {
+    let artwork: UIImage
+    let source: CGRect
+    let target: CGRect
+    let origin: CGPoint
+    let sourceRadius: CGFloat
+    let usesRail: Bool
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let width = mix(source.width, target.width)
+        let height = mix(source.height, target.height)
+        Image(uiImage: artwork)
+            .resizable()
+            .scaledToFill()
+            .frame(width: width, height: height)
+            .clipShape(UnevenRoundedRectangle(
+                topLeadingRadius: mix(sourceRadius, 0),
+                bottomLeadingRadius: mix(sourceRadius, usesRail ? 0 : 26),
+                bottomTrailingRadius: mix(sourceRadius, usesRail ? 0 : 26),
+                topTrailingRadius: mix(sourceRadius, 0),
+                style: .continuous
+            ))
+            .position(
+                x: mix(source.midX, target.midX) - origin.x,
+                y: mix(source.midY, target.midY) - origin.y
+            )
+    }
+
+    private func mix(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
+        start + (end - start) * progress
+    }
+}

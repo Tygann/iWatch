@@ -117,6 +117,12 @@ final class LibraryRepository {
 
     // MARK: Details
 
+    func cachedBackdropPath(for id: MediaID) async throws -> String? {
+        try await detailReader.readMetadata { context in
+            self.mediaRecord(for: id, context: context)?.backdropPath
+        }
+    }
+
     func mediaDetails(for id: MediaID, forceRefresh: Bool = false) async throws -> MediaDetails {
         if !forceRefresh, let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval)? in
             guard let record = self.mediaRecord(for: id, context: context),

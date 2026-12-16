@@ -71,6 +71,9 @@ final class MediaDetailScreenModel {
         self.contentRepository = contentRepository
         self.libraryRepository = libraryRepository
         self.session = session
+        self.supplementaryDetails = contentRepository.cachedSupplementaryDetails(
+            for: ref, regionCode: ContentRepository.currentRegion
+        )
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         var failFirstSeasonLoad = arguments.contains("UITEST_MODE") && arguments.contains("UITEST_FAIL_FIRST_SEASON_LOAD")
@@ -155,14 +158,16 @@ final class MediaDetailScreenModel {
 
     func loadSupplementaryDetails() async {
         guard supplementaryDetails == nil else { return }
-        let regionCode = Locale.current.region?.identifier ?? "US"
+        let regionCode = ContentRepository.currentRegion
         do {
             let details = try await contentRepository.supplementaryDetails(
                 for: ref,
                 regionCode: regionCode
             )
             try Task.checkCancellation()
-            supplementaryDetails = details
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { supplementaryDetails = details }
         } catch {
             // Core details remain useful offline or when optional TMDb blocks fail.
             guard !error.isCancelled else { return }
@@ -388,6 +393,9 @@ final class MediaDetailScreenModel {
 struct MediaDetailView: View {
     let ref: MediaRef
     let onClose: (() -> Void)?
+    private let posterFlight: MoviePosterFlight?
+    private let fadesInFromPoster: Bool
+    private let previewsBlurEntrance: Bool
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSession.self) private var session
@@ -400,15 +408,30 @@ struct MediaDetailView: View {
         return URL(string: "https://www.themoviedb.org/\(mediaPath)/\(ref.tmdbID)")!
     }
 
-    init(ref: MediaRef, onClose: (() -> Void)? = nil) {
+    init(
+        ref: MediaRef,
+        onClose: (() -> Void)? = nil,
+        posterFlight: MoviePosterFlight? = nil,
+        fadesInFromPoster: Bool = false,
+        previewsBlurEntrance: Bool = false
+    ) {
         self.ref = ref
         self.onClose = onClose
+        self.posterFlight = posterFlight
+        self.fadesInFromPoster = fadesInFromPoster
+        self.previewsBlurEntrance = previewsBlurEntrance
     }
 
     var body: some View {
         Group {
             if let model {
-                MediaDetailBody(model: model, onClose: onClose)
+                MediaDetailBody(
+                    model: model,
+                    onClose: onClose,
+                    posterFlight: posterFlight,
+                    fadesInFromPoster: fadesInFromPoster,
+                    previewsBlurEntrance: previewsBlurEntrance
+                )
             } else {
                 ProgressView()
             }
@@ -422,7 +445,11 @@ struct MediaDetailView: View {
                     session: session
                 )
             }
-            await model?.load()
+            guard let model else { return }
+            // Fetch the content rating alongside core details without gating navigation.
+            async let supplementary: Void = model.loadSupplementaryDetails()
+            await model.load()
+            await supplementary
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -457,16 +484,45 @@ struct MediaDetailView: View {
     }
 }
 
+// Soften the incoming content without fading or replacing the detail content’s identity.
+struct DetailEntranceAppearance: ViewModifier {
+    let opacity: Double
+    let softensIn: Bool
+    let isSoftened: Bool
+
+    func body(content: Content) -> some View {
+        if softensIn {
+            content
+                .blur(radius: isSoftened ? 8 : 0)
+                .scaleEffect(isSoftened ? 0.99 : 1)
+        } else {
+            content.opacity(opacity)
+        }
+    }
+}
+
 // MARK: - Media Detail Content
 
 private struct MediaDetailBody: View {
+    @Environment(\.artworkContentTransition) private var contentTransition
+    @Environment(\.reportArtworkReturnTarget) private var reportArtworkReturnTarget
     private enum Layout {
         static let horizontalInset: CGFloat = 14
         static let compactHeaderTopInset: CGFloat = 16
+        static let entranceFadeDuration: Double = 0.15
     }
 
     @Bindable var model: MediaDetailScreenModel
     let onClose: (() -> Void)?
+    let posterFlight: MoviePosterFlight?
+    let fadesInFromPoster: Bool
+    let previewsBlurEntrance: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var posterTarget: CGRect = .zero
+    @State private var posterArrived = false
+    @State private var posterFlightFinished = false
+    @State private var detailEntranceStarted = false
+
     @Environment(AppSession.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var seasonIndicatorNamespace
@@ -474,6 +530,7 @@ private struct MediaDetailBody: View {
 
     @State private var showsNavigationTitle = false
     @State private var overviewFullLines = 0
+    @State private var metadataWidth: CGFloat = 0
     @State private var observedLibraryRevision: Int?
     @State private var seasonRetry = 0
 
@@ -498,6 +555,7 @@ private struct MediaDetailBody: View {
                     ScrollView {
                         VStack(spacing: 16) {
                             bannerSection(backdropPath: backdropPath, railEdge: rail.edge)
+                                .modifier(detailEntranceAppearance)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -505,10 +563,15 @@ private struct MediaDetailBody: View {
                             VStack(alignment: .leading, spacing: 16) {
                                 introSection(details)
                                 metadataSection(details, rail: rail)
+                                    .modifier(detailEntranceAppearance)
                                 overviewSection(details)
+                                    .modifier(detailEntranceAppearance)
                                 whereToWatchSection(rail: rail)
+                                    .modifier(detailEntranceAppearance)
                                 seasonsSection(details, rail: rail)
+                                    .modifier(detailEntranceAppearance)
                                 creditsSection(rail: rail)
+                                    .modifier(detailEntranceAppearance)
                             }
                             .padding(.horizontal, Layout.horizontalInset)
                         }
@@ -521,8 +584,49 @@ private struct MediaDetailBody: View {
                     .scrollIndicators(.hidden)
                     .scrollContentBackground(.hidden)
                     .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
-                    .task { await model.loadSupplementaryDetails() }
+                    .task {
+                        guard fadesInFromPoster || previewsBlurEntrance, !reduceMotion, !detailEntranceStarted else { return }
+                        // Give the incoming content one frame at its initial appearance.
+                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                        withAnimation(.easeOut(duration: contentTransition == nil ? Layout.entranceFadeDuration : 0.20)) {
+                            detailEntranceStarted = true
+                        }
+                    }
                 }
+            }
+        }
+        .overlay {
+            if let posterFlight, showsMovingPoster {
+                GeometryReader { geometry in
+                    let origin = geometry.frame(in: .global).origin
+                    let rect = posterArrived ? posterTarget : posterFlight.source
+                    Image(uiImage: posterFlight.artwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: rect.width, height: rect.height)
+                        .clipShape(.rect(cornerRadius: PosterImage.defaultCornerRadius))
+                        .offset(x: rect.minX - origin.x, y: rect.minY - origin.y)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .task {
+            guard posterFlight != nil, !reduceMotion else { return }
+            // Fall back to the static poster if its destination never lays out in time.
+            do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
+            if posterTarget.isEmpty { posterFlightFinished = true }
+        }
+        .task(id: posterTarget) {
+            guard showsMovingPoster else { return }
+            // Render the first frame at the tile before advancing to the header.
+            do {
+                try await Task.sleep(for: .milliseconds(20))
+                withAnimation(.easeInOut(duration: 0.27)) { posterArrived = true }
+                try await Task.sleep(for: .milliseconds(290))
+                posterFlightFinished = true
+            } catch {
+                // The detail disappeared or its layout moved during the animation.
             }
         }
         .task(id: session.libraryRevision) {
@@ -559,9 +663,9 @@ private struct MediaDetailBody: View {
     @ViewBuilder
     private func bannerSection(backdropPath: String?, railEdge: HorizontalEdge?) -> some View {
         if let backdropPath, let railEdge {
-            DetailRailBackdrop(path: backdropPath, edge: railEdge)
+            DetailRailBackdrop(path: backdropPath, edge: railEdge, fadesIn: true)
         } else if let backdropPath {
-            BackdropImage(path: backdropPath)
+            BackdropImage(path: backdropPath, fadesIn: true)
                 .backgroundExtensionEffect()
                 .safeAreaInset(edge: .top) {
                     EmptyView()
@@ -579,9 +683,12 @@ private struct MediaDetailBody: View {
             VStack(alignment: .leading, spacing: 16) {
                 poster(for: details)
                     .frame(maxWidth: .infinity)
-                introText(for: details)
-                detailActions
-                    .frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 16) {
+                    introText(for: details)
+                    detailActions
+                        .frame(maxWidth: .infinity)
+                }
+                .modifier(detailEntranceAppearance)
             }
         } else {
             HStack(alignment: .top, spacing: 16) {
@@ -593,14 +700,47 @@ private struct MediaDetailBody: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 9)
+                .modifier(detailEntranceAppearance)
             }
         }
     }
 
+    private var detailEntranceAppearance: DetailEntranceAppearance {
+        let startsSoft = !reduceMotion && !detailEntranceStarted
+        return DetailEntranceAppearance(
+            opacity: fadesInFromPoster && startsSoft ? 0.25 : 1,
+            softensIn: previewsBlurEntrance && !reduceMotion,
+            isSoftened: previewsBlurEntrance && startsSoft
+        )
+    }
+
+    private var showsMovingPoster: Bool {
+        !reduceMotion && !posterTarget.isEmpty && !posterFlightFinished
+    }
+
+    @ViewBuilder
     private func poster(for details: MediaDetails) -> some View {
-        PosterImage(path: details.posterPath)
-            .frame(height: 180)
-            .shadow(radius: 6)
+        if let posterFlight, details.posterPath == posterFlight.path {
+            PosterImage(path: details.posterPath, fallbackArtwork: posterFlight.artwork)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    reportArtworkReturnTarget?(frame, PosterImage.defaultCornerRadius)
+                    guard !reduceMotion, !posterFlightFinished else { return }
+                    if !posterTarget.isEmpty {
+                        if frame.integral != posterTarget.integral { posterFlightFinished = true }
+                    } else if !frame.isEmpty, posterFlight.canStart {
+                        posterTarget = frame
+                    } else {
+                        posterFlightFinished = true
+                    }
+                }
+                .opacity(showsMovingPoster ? 0 : 1)
+                .frame(height: 180)
+                .shadow(radius: 6)
+        } else {
+            PosterImage(path: details.posterPath)
+                .frame(height: 180)
+                .shadow(radius: 6)
+        }
     }
 
     private func introText(for details: MediaDetails) -> some View {
@@ -775,92 +915,79 @@ private struct MediaDetailBody: View {
     }
 
     // MARK: - Metadata Section
+    private enum DetailMetric: Identifiable {
+        case audienceRating(value: Double, count: Int?)
+        case text(title: String, value: String, caption: String?)
+
+        var id: String {
+            switch self {
+            case .audienceRating: "AUDIENCE"
+            case let .text(title, _, _): title
+            }
+        }
+    }
+
+    private func detailMetrics(for details: MediaDetails) -> [DetailMetric] {
+        var metrics: [DetailMetric] = []
+
+        if let rating = details.rating, rating.isFinite, rating > 0,
+           details.ratingCount.map({ $0 > 0 }) ?? true {
+            metrics.append(.audienceRating(value: rating, count: details.ratingCount))
+        }
+
+        if let date = details.releaseDate {
+            metrics.append(.text(title: "RELEASE",
+                                 value: date.formatted(.dateTime.year()),
+                                 caption: date.formatted(.dateTime.month(.abbreviated).day())))
+        }
+
+        if let runtime = details.movieRuntimeMinutes, runtime > 0 {
+            metrics.append(.text(title: "RUNTIME", value: "\(runtime)", caption: "Minutes"))
+        }
+
+        if let status = details.showStatusDisplayName, !status.isEmpty {
+            metrics.append(.text(title: "STATUS", value: status, caption: "Series"))
+        }
+
+        let genres = details.genres.filter { !$0.isEmpty }
+        if let primary = genres.first {
+            let remaining = genres.count - 2
+            let caption = genres.dropFirst().first.map { secondary in
+                remaining > 0 ? "\(secondary) + \(remaining) more" : secondary
+            }
+            metrics.append(.text(title: "GENRE", value: primary, caption: caption))
+        }
+
+        return metrics
+    }
+
     @ViewBuilder
     private func metadataSection(_ details: MediaDetails, rail: DetailRailLayout) -> some View {
-        let hasMetadata = details.rating != nil
-            || details.releaseDate != nil
-            || details.movieRuntimeMinutes != nil
-            || details.showStatusDisplayName != nil
-            || model.supplementaryDetails?.certification != nil
-            || !details.genres.isEmpty
+        let primaryMetrics = detailMetrics(for: details)
+        let rating = model.supplementaryDetails?.certification
+        let certification = rating.flatMap {
+            $0.isEmpty ? nil : DetailMetric.text(title: "RATING", value: $0, caption: "Content")
+        }
+        let metrics = primaryMetrics + (certification.map { [$0] } ?? [])
+        // The optional rating stays at the end and never changes existing column widths.
+        let dividerWidth: CGFloat = 25
+        let availableWidth = metadataWidth - CGFloat(max(0, primaryMetrics.count - 1)) * dividerWidth
+        let columnWidth = primaryMetrics.count < 3 && !dynamicTypeSize.isAccessibilitySize
+            ? max(0, availableWidth) / CGFloat(max(1, primaryMetrics.count))
+            : 0
 
-        if hasMetadata {
+        if !metrics.isEmpty {
             DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                 HStack(alignment: .center, spacing: 0) {
-                    if let rating = details.rating {
-                        VStack(spacing: 4) {
-                            HStack(spacing: 3) {
-                                if let ratingCount = details.ratingCount {
-                                    Text(ratingCount, format: .number.notation(.compactName))
-                                }
-                                Text("RATINGS")
-                            }
-                            .font(.caption.bold())
-
-                            Text(String(format: "%.1f", rating))
-                                .font(.title3.bold())
-                                .fontDesign(.rounded)
-                                .monospacedDigit()
-
-                            Text("TMDb")
-                                .font(.caption)
-                        }
-                        .foregroundStyle(.gray)
-
-                        if details.releaseDate != nil
-                            || details.movieRuntimeMinutes != nil
-                            || details.showStatusDisplayName != nil
-                            || model.supplementaryDetails?.certification != nil
-                            || !details.genres.isEmpty {
-                            metricDivider
-                        }
+                    ForEach(primaryMetrics) { metric in
+                        if metric.id != primaryMetrics.first?.id { metricDivider }
+                        detailMetric(metric)
+                            .frame(minWidth: columnWidth)
                     }
-
-                    if let releaseDate = details.releaseDate {
-                        metric(title: "RELEASE",
-                               value: releaseDate.formatted(.dateTime.year()),
-                               caption: releaseDate.formatted(.dateTime.month(.abbreviated).day()))
-                        if details.movieRuntimeMinutes != nil
-                            || details.showStatusDisplayName != nil
-                            || model.supplementaryDetails?.certification != nil
-                            || !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if let runtime = details.movieRuntimeMinutes {
-                        metric(title: "RUNTIME", value: "\(runtime)", caption: "Minutes")
-                        if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if let status = details.showStatusDisplayName {
-                        metric(title: "STATUS", value: status, caption: "Series")
-                        if model.supplementaryDetails?.certification != nil || !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if let certification = model.supplementaryDetails?.certification {
-                        metric(title: "RATING", value: certification, caption: "Content")
-                        if !details.genres.isEmpty {
-                            metricDivider
-                        }
-                    }
-
-                    if !details.genres.isEmpty {
-                        let genres = details.genres
-                        let primary = genres.first ?? ""
-                        let secondary = genres.dropFirst().first ?? ""
-                        let remaining = max(0, genres.count - 2)
-                        metric(
-                            title: "GENRE",
-                            value: primary,
-                            caption: secondary.isEmpty
-                                ? "—"
-                                : remaining > 0 ? "\(secondary) + \(remaining) more" : secondary
-                        )
+                    if let certification {
+                        if !primaryMetrics.isEmpty { metricDivider }
+                        detailMetric(certification)
+                            .frame(minWidth: columnWidth)
                     }
                 }
                 .padding(.vertical, 12)
@@ -868,6 +995,38 @@ private struct MediaDetailBody: View {
                 .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
                 .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataWidth = $0 }
+        }
+    }
+
+    @ViewBuilder
+    private func detailMetric(_ entry: DetailMetric) -> some View {
+        switch entry {
+        case let .audienceRating(rating, ratingCount):
+            VStack(spacing: 4) {
+                HStack(spacing: 3) {
+                    if let ratingCount {
+                        Text(ratingCount, format: .number.notation(.compactName))
+                        Text("RATINGS")
+                    } else {
+                        Text("RATING")
+                    }
+                }
+                .font(.caption.bold())
+
+                Text(String(format: "%.1f", rating))
+                    .font(.title3.bold())
+                    .fontDesign(.rounded)
+                    .monospacedDigit()
+
+                Text("TMDb")
+                    .font(.caption)
+            }
+            .foregroundStyle(.gray)
+            .fixedSize(horizontal: true, vertical: false)
+
+        case let .text(title, value, caption):
+            metric(title: title, value: value, caption: caption)
         }
     }
 
@@ -1185,7 +1344,7 @@ private struct MediaDetailBody: View {
             .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 20 : 12)
     }
 
-    private func metric(title: String, value: String, caption: String) -> some View {
+    private func metric(title: String, value: String, caption: String?) -> some View {
         VStack(spacing: 4) {
             Text(title)
                 .font(.caption.bold())
@@ -1194,10 +1353,12 @@ private struct MediaDetailBody: View {
                 .font(.title3.bold())
                 .fontDesign(.rounded)
                 .lineLimit(1)
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if let caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: true, vertical: false)

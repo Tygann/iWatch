@@ -255,6 +255,7 @@ private struct MoviesViewBody: View {
     @Bindable var model: MoviesScreenModel
     @Environment(AppSession.self) private var session
 
+
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
 
@@ -316,6 +317,7 @@ private struct MoviesViewBody: View {
                 }
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -340,6 +342,8 @@ private struct MoviesViewBody: View {
                     settingsButton
                 }
             }
+        }
+        .task {
         }
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
@@ -382,8 +386,9 @@ private struct MoviesViewBody: View {
                 )
                 .frame(maxWidth: .infinity, minHeight: 220)
             } else {
+                let items = sortedWatchlistItems
                 MediaPosterGrid { posterWidth in
-                    ForEach(sortedWatchlistItems) { item in
+                    ForEach(items) { item in
                         movieTile(item, showTitle: true, posterWidth: posterWidth)
                     }
                 }
@@ -395,15 +400,16 @@ private struct MoviesViewBody: View {
     @ViewBuilder
     private var watchedSection: some View {
         if !model.watchedItems.isEmpty {
+            let items = sortedWatchedItems
             MediaCollectionRow(title: "Watched") {
                 MovieCollectionView(
                     title: "Watched",
-                    items: sortedWatchedItems,
+                    items: items,
                     showsReleaseYear: sortOption == .releaseDate,
                     markUnwatched: model.markUnwatched
                 )
             } content: {
-                ForEach(sortedWatchedItems.prefix(12)) { item in
+                ForEach(items.prefix(12)) { item in
                     movieTile(item, showTitle: false)
                 }
             }
@@ -556,6 +562,7 @@ private struct MovieCollectionView: View {
             }
             .padding(.top, 12)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

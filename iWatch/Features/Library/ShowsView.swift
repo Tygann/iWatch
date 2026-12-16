@@ -268,6 +268,7 @@ private struct ShowsViewBody: View {
                 }
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle("Shows")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -578,6 +579,7 @@ private struct ShowCollectionView: View {
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -657,4 +659,18 @@ private struct ShowsToolbarEdgeReader<Content: View>: View {
     @ViewBuilder let content: (HorizontalEdge?) -> Content
 
     var body: some View { content(edge) }
+}
+
+@available(iOS 27.1, *)
+struct AxisAwareAccountToolbar: ToolbarContent {
+    @Environment(\.toolbarVerticalEdge) private var edge
+
+    var body: some ToolbarContent {
+        if edge != nil {
+            ToolbarItem(placement: .topBarPinnedTrailing) { AccountSettingsToolbarButton() }
+                .axisBehavior(.verticalPreferred)
+        } else {
+            ToolbarItem(placement: .primaryAction) { AccountSettingsToolbarButton() }
+        }
+    }
 }
