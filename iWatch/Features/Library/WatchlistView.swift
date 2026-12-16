@@ -224,6 +224,7 @@ private struct WatchlistBody: View {
                                     }
                                 }
                             )
+                            .environment(\.movieCatalogEntryOrigin, .savedLibrary)
                             .frame(width: posterWidth)
                         }
                     } else {

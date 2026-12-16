@@ -1,6 +1,7 @@
 import Observation
 import SwiftUI
 import SwiftData
+import UIKit
 
 // MARK: - Media Detail State
 
@@ -15,7 +16,10 @@ final class MediaDetailScreenModel {
     }
 
     let ref: MediaID
+    let movieCatalogSelection: MovieCatalogSelection?
+    var movieCatalogOutcome: MovieCatalogLookupOutcome?
 
+    private let loadCoreDetails: @MainActor (MediaID, Bool) async throws -> MediaDetails
     private let contentRepository: ContentRepository
     private let libraryRepository: LibraryRepository
     private let session: AppSession
@@ -66,8 +70,18 @@ final class MediaDetailScreenModel {
          contentRepository: ContentRepository,
          libraryRepository: LibraryRepository,
          session: AppSession,
+         movieCatalogSelection: MovieCatalogSelection? = nil,
          loadEpisodes: SeasonLoader? = nil) {
         self.ref = ref
+        self.movieCatalogSelection = movieCatalogSelection
+        self.loadCoreDetails = { id, forceRefresh in
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("UITEST_SAVED_MOVIE_CATALOG_404"), id.kind == .movie, id.tmdbID == 101 {
+                throw AppError.httpStatus(code: 404, message: nil)
+            }
+            #endif
+            return try await contentRepository.details(for: id, forceRefresh: forceRefresh)
+        }
         self.contentRepository = contentRepository
         self.libraryRepository = libraryRepository
         self.session = session
@@ -110,13 +124,15 @@ final class MediaDetailScreenModel {
         defer { if detailsTask == token { detailsTask = nil } }
         let previous = loadState == .loading ? .idle : loadState
         operationError = nil
+        movieCatalogOutcome = nil
         if currentDetails == nil { loadState = .loading }
 
         do {
-            let details = try await contentRepository.details(for: ref, forceRefresh: forceRefresh)
+            let details = try await loadCoreDetails(ref, forceRefresh)
             try Task.checkCancellation()
             guard detailsTask == token else { return }
             loadState = .loaded(details)
+            if ref.kind == .movie { movieCatalogOutcome = .success(runtime: details.movieRuntimeMinutes) }
             await refreshLibraryState()
             guard detailsTask == token else { return }
 
@@ -152,6 +168,7 @@ final class MediaDetailScreenModel {
                 if loadState == .loading { loadState = previous }
                 return
             }
+            if ref.kind == .movie { movieCatalogOutcome = MovieCatalogLookupOutcome(error: error) }
             present(error, context: .details)
         }
     }
@@ -396,12 +413,14 @@ struct MediaDetailView: View {
     private let posterFlight: MoviePosterFlight?
     private let fadesInFromPoster: Bool
     private let previewsBlurEntrance: Bool
+    private let movieCatalogSelection: MovieCatalogSelection?
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSession.self) private var session
     @Environment(\.openURL) private var openURL
 
     @State private var model: MediaDetailScreenModel?
+    @State private var copiedCatalogDetails = false
 
     private var shareURL: URL {
         let mediaPath = ref.kind == .movie ? "movie" : "tv"
@@ -413,13 +432,15 @@ struct MediaDetailView: View {
         onClose: (() -> Void)? = nil,
         posterFlight: MoviePosterFlight? = nil,
         fadesInFromPoster: Bool = false,
-        previewsBlurEntrance: Bool = false
+        previewsBlurEntrance: Bool = false,
+        movieCatalogSelection: MovieCatalogSelection? = nil
     ) {
         self.ref = ref
         self.onClose = onClose
         self.posterFlight = posterFlight
         self.fadesInFromPoster = fadesInFromPoster
         self.previewsBlurEntrance = previewsBlurEntrance
+        self.movieCatalogSelection = movieCatalogSelection
     }
 
     var body: some View {
@@ -430,7 +451,8 @@ struct MediaDetailView: View {
                     onClose: onClose,
                     posterFlight: posterFlight,
                     fadesInFromPoster: fadesInFromPoster,
-                    previewsBlurEntrance: previewsBlurEntrance
+                    previewsBlurEntrance: previewsBlurEntrance,
+                    copyCatalogDetails: copyCatalogDetails
                 )
             } else {
                 ProgressView()
@@ -442,7 +464,8 @@ struct MediaDetailView: View {
                     ref: ref,
                     contentRepository: container.contentRepository,
                     libraryRepository: container.libraryRepository,
-                    session: session
+                    session: session,
+                    movieCatalogSelection: movieCatalogSelection
                 )
             }
             guard let model else { return }
@@ -451,6 +474,9 @@ struct MediaDetailView: View {
             await model.load()
             await supplementary
         }
+        .alert("Catalog details copied", isPresented: $copiedCatalogDetails) {
+            Button("OK", role: .cancel) {}
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
@@ -458,6 +484,11 @@ struct MediaDetailView: View {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
 
+                    if ref.kind == .movie, model?.movieCatalogOutcome != nil {
+                        Button(action: copyCatalogDetails) {
+                            Label("Copy Catalog Details", systemImage: "doc.on.doc")
+                        }
+                    }
                     Divider()
                     Button {
                         if let destination = model?.supplementaryDetails?.trailer?.destinationURL {
@@ -482,6 +513,22 @@ struct MediaDetailView: View {
             }
         }
     }
+
+    private func copyCatalogDetails() {
+        guard let outcome = model?.movieCatalogOutcome else { return }
+        let info = Bundle.main.infoDictionary
+        let report = MovieCatalogDiagnostic.report(
+            ref: ref, origin: movieCatalogSelection?.origin ?? .other, outcome: outcome,
+            version: (info?["CFBundleShortVersionString"] as? String) ?? "unknown",
+            build: (info?["CFBundleVersion"] as? String) ?? "unknown"
+        )
+        UIPasteboard.general.setItems(
+            [["public.utf8-plain-text": report]],
+            options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(300)]
+        )
+        copiedCatalogDetails = true
+    }
+
 }
 
 // Soften the incoming content without fading or replacing the detail content’s identity.
@@ -515,6 +562,7 @@ private struct MediaDetailBody: View {
     let posterFlight: MoviePosterFlight?
     let fadesInFromPoster: Bool
     let previewsBlurEntrance: Bool
+    let copyCatalogDetails: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
@@ -532,6 +580,32 @@ private struct MediaDetailBody: View {
     @State private var observedLibraryRevision: Int?
     @State private var seasonRetry = 0
 
+    private func savedMovieFallback(_ selection: MovieCatalogSelection, outcome: MovieCatalogLookupOutcome) -> some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                PosterImage(path: selection.posterPath, width: 100)
+                Text(selection.title == "Unknown" || selection.title.isEmpty ? "Saved Movie" : selection.title)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("Catalog Details Unavailable")
+                    .font(.headline)
+                Text(outcome.savedEntryMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Retry Catalog Lookup") {
+                    Task { await model.load(forceRefresh: true) }
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Copy Catalog Details", action: copyCatalogDetails)
+                    .buttonStyle(.bordered)
+            }
+            .multilineTextAlignment(.center)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
     // MARK: - Body
     var body: some View {
         Group {
@@ -541,8 +615,13 @@ private struct MediaDetailBody: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             case .failed(let message):
-                RetryUnavailableView(title: "Unable to Load", message: message) {
-                    Task { await model.load(forceRefresh: true) }
+                if let saved = model.movieCatalogSelection, saved.origin == .savedLibrary,
+                   let outcome = model.movieCatalogOutcome {
+                    savedMovieFallback(saved, outcome: outcome)
+                } else {
+                    RetryUnavailableView(title: "Unable to Load", message: message) {
+                        Task { await model.load(forceRefresh: true) }
+                    }
                 }
 
             case .loaded(let details):

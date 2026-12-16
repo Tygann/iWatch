@@ -441,6 +441,7 @@ private struct MoviesViewBody: View {
                 }
             }
         )
+        .environment(\.movieCatalogEntryOrigin, .savedLibrary)
         .overlay(alignment: .topTrailing) {
             if sortOption == .releaseDate, let releaseDate = item.releaseDate {
                 Text(releaseDate.formatted(.dateTime.year()))
@@ -549,6 +550,7 @@ private struct MovieCollectionView: View {
                             }
                         }
                     )
+                    .environment(\.movieCatalogEntryOrigin, .savedLibrary)
                     .overlay(alignment: .topTrailing) {
                         if showsReleaseYear, let releaseDate = item.releaseDate {
                             Text(releaseDate.formatted(.dateTime.year()))
