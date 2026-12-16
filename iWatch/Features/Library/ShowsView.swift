@@ -227,12 +227,17 @@ private struct ShowsViewBody: View {
 
     var body: some View {
         NavigationStack {
-            showsContent
+            if #available(iOS 27.1, *) {
+                ShowsToolbarEdgeReader { edge in
+                    showsContent(usesSideToolbar: edge != nil)
+                }
+            } else {
+                showsContent(usesSideToolbar: false)
+            }
         }
     }
 
-    // Keep the native title on a stable stack root, independent of the toolbar axis.
-    private var showsContent: some View {
+    private func showsContent(usesSideToolbar: Bool) -> some View {
         Group {
             if model.isLoading {
                 ProgressView()
@@ -267,8 +272,11 @@ private struct ShowsViewBody: View {
         .navigationTitle("Shows")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            if #available(iOS 27.1, *) {
-                AxisAwareAccountToolbar()
+            if #available(iOS 27.1, *), usesSideToolbar {
+                ToolbarItem(placement: .topBarPinnedTrailing) {
+                    AccountSettingsToolbarButton()
+                }
+                .axisBehavior(.verticalPreferred)
             } else {
                 ToolbarItem(placement: .primaryAction) {
                     AccountSettingsToolbarButton()
@@ -643,6 +651,14 @@ private struct ContinueWatchingCard<ExtraMenu: View>: View {
             }
         }
     }
+}
+
+@available(iOS 27.1, *)
+private struct ShowsToolbarEdgeReader<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    @ViewBuilder let content: (HorizontalEdge?) -> Content
+
+    var body: some View { content(edge) }
 }
 
 @available(iOS 27.1, *)

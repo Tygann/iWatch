@@ -55,7 +55,6 @@ struct SyncDiagnostics: Equatable, Sendable {
 
     var changes: [SyncPendingChange] = []
     var failure: SyncFailure?
-    var interruption: SyncInterruption?
 
     nonisolated var hasPendingWork: Bool {
         pendingOperationCount > 0 || processingOperationCount > 0
@@ -125,60 +124,6 @@ nonisolated struct SyncPendingChange: Equatable, Sendable, Identifiable {
 
     enum State: Equatable, Sendable {
         case waiting, uploading, failed, confirming
-    }
-}
-
-/// Stable, share-safe diagnostics. No identifiers, payloads, provider text, or credentials.
-nonisolated struct SyncInterruption: Equatable, Sendable {
-    enum Stage: String, Sendable {
-        case account = "Account check"
-        case local = "Local library check"
-        case watchlist = "Watchlist download"
-        case history = "History download"
-        case saving = "Saving downloaded changes"
-        case upload = "Uploading queued changes"
-    }
-
-    enum Cause: String, Sendable {
-        case accountChanged = "Signed-in account does not match the linked library"
-        case noLinkedAccount = "Library account link unavailable"
-        case cancelled = "Sync was interrupted"
-        case rateLimited = "Trakt requested a pause"
-        case network = "Network request interrupted"
-        case server = "Trakt returned a server error"
-        case other = "Sync request failed"
-    }
-
-    let stage: Stage
-    let cause: Cause
-
-    init(stage: Stage, error: any Error) {
-        self.stage = stage
-        if let accountCheck = error as? TraktSyncAccountCheck {
-            cause = accountCheck == .differentAccount ? .accountChanged : .noLinkedAccount
-        } else if let error = error as? AppError {
-            switch error {
-            case .rateLimited: cause = .rateLimited
-            case let .httpStatus(code, _) where (500...599).contains(code): cause = .server
-            default: cause = .other
-            }
-        } else {
-            cause = error.isCancelled ? .cancelled : (error is URLError ? .network : .other)
-        }
-    }
-
-    var summary: String { "\(stage.rawValue): \(cause.rawValue)" }
-}
-
-nonisolated enum TraktSyncAccountCheck: LocalizedError, Equatable {
-    case notLinked
-    case differentAccount
-
-    var errorDescription: String? {
-        switch self {
-        case .notLinked: "iWatch couldn’t verify the linked Trakt account. Pending changes are still saved."
-        case .differentAccount: "The signed-in Trakt account doesn’t match this library. No changes were sent."
-        }
     }
 }
 

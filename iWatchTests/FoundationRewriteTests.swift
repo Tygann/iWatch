@@ -1750,46 +1750,6 @@ struct FoundationRewriteTests {
         #expect(await engine.nextRetryDate(for: "default") != nil)
     }
 
-    @Test(arguments: [false, true], [429, 503])
-    func manualRecoveryOnlyUploadsVerifiedHistoryAfterUnrelatedWatchlistServerFailure(
-        baselineComplete: Bool, watchlistStatus: Int
-    ) async throws {
-        let persistence = makePersistence()
-        let repository = makeLibraryRepository(persistence: persistence)
-        let watched = Date(timeIntervalSince1970: 1_700_000_039)
-        let context = persistence.makeContext()
-        context.insert(SyncStateRecord(accountKey: "default", initialBaselineComplete: baselineComplete,
-            lastSuccessfulPullAt: watched, lastSuccessfulPushAt: watched))
-        try context.save()
-        try await repository.addWatchEvent(for: MediaID(kind: .movie, id: 11), watchedAt: watched)
-        try await repository.setWatchlist(true, for: MediaID(kind: .movie, id: 42))
-        let remote = FakeTraktSyncRemote(token: makeToken(),
-            lastActivities: makeLastActivities(watchlistAt: .now, historyAt: .now), watchlist: [], history: [],
-            historyAfterUpload: [makeMovieHistoryItem(historyID: 999, watchedAt: Date(timeIntervalSince1970: 1_699_999_980))],
-            watchlistDownloadStatus: watchlistStatus)
-        let engine = SyncEngine(persistence: persistence, trakt: remote,
-            deviceIdentityStore: FixedDeviceIdentityStore(id: "device-a"), accountKeyProvider: { "default" })
-
-        #expect(await engine.run(reason: .pendingChanges) == false)
-        let recoveredHistory = baselineComplete && watchlistStatus == 503
-        let requests = await remote.snapshot()
-        #expect(requests.addWatchlistCalls == 0)
-        #expect(requests.addHistoryCalls == (recoveredHistory ? 1 : 0))
-        let pending = try fetchAll(SyncOperationRecord.self, from: persistence)
-        #expect(pending.first { $0.kind == .addWatchlist }?.status == .pending)
-        #expect(pending.first { $0.kind == .addHistory }?.status == (recoveredHistory ? .succeeded : .pending))
-        let diagnostics = await engine.diagnostics()
-        #expect(diagnostics.lastSuccessfulPullAt == watched)
-        #expect(diagnostics.lastSuccessfulPushAt == watched)
-        #expect(diagnostics.interruption?.stage == .watchlist)
-        #expect(diagnostics.interruption?.cause == (watchlistStatus == 429 ? .rateLimited : .server))
-        if recoveredHistory {
-            // Retry after another failed download must not post the confirmed play again.
-            #expect(await engine.run(reason: .pendingChanges) == false)
-            #expect(await remote.snapshot().addHistoryCalls == 1)
-        }
-    }
-
     @Test(arguments: [false, true])
     func libraryReplacementCommitsOnlyAfterBothDownloadsSucceed(historyFails: Bool) async throws {
         let persistence = makePersistence()
@@ -2573,7 +2533,6 @@ private actor FakeTraktSyncRemote: TraktSyncing {
     private let addWatchlistDelayNanos: UInt64
     private let onAddWatchlist: (@Sendable () async throws -> Void)?
     private let historyDownloadFails: Bool
-    private let watchlistDownloadStatus: Int?
 
     private var getLastActivitiesCalls = 0
     private var getWatchlistCalls = 0
@@ -2592,8 +2551,7 @@ private actor FakeTraktSyncRemote: TraktSyncing {
          historyAfterUpload: [TraktHistoryItemDTO]? = nil,
          loseHistoryResponse: Bool = false,
          onAddHistory: (@Sendable () async throws -> Void)? = nil,
-         historyDownloadFails: Bool = false,
-         watchlistDownloadStatus: Int? = nil) {
+         historyDownloadFails: Bool = false) {
         self.token = token
         self.lastActivities = lastActivities
         self.watchlist = watchlist
@@ -2604,7 +2562,6 @@ private actor FakeTraktSyncRemote: TraktSyncing {
         self.loseHistoryResponse = loseHistoryResponse
         self.onAddHistory = onAddHistory
         self.historyDownloadFails = historyDownloadFails
-        self.watchlistDownloadStatus = watchlistDownloadStatus
     }
 
     func authorizeSync(accountKey: String?) async throws -> TraktSyncSession? { nil }
@@ -2622,10 +2579,6 @@ private actor FakeTraktSyncRemote: TraktSyncing {
 
     func getWatchlist() async throws -> [TraktWatchlistItemDTO] {
         getWatchlistCalls += 1
-        if let watchlistDownloadStatus {
-            if watchlistDownloadStatus == 429 { throw AppError.rateLimited(retryAfter: 30) }
-            throw AppError.httpStatus(code: watchlistDownloadStatus, message: nil)
-        }
         return watchlist
     }
 

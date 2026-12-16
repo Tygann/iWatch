@@ -79,13 +79,6 @@ struct TraktAccount: Codable, Sendable {
         }
         return "trakt:uuid:\(ids.uuid.lowercased())"
     }
-
-    nonisolated func matchesSyncKey(_ savedKey: String) -> Bool {
-        if let traktID = ids.trakt, traktID > 0, savedKey == "trakt:\(traktID)" {
-            return true
-        }
-        return !ids.uuid.isEmpty && savedKey == "trakt:uuid:\(ids.uuid.lowercased())"
-    }
 }
 
 struct TraktAccountIDs: Codable, Sendable {

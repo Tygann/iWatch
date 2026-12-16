@@ -31,12 +31,10 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     }
 
     func authorizeSync(accountKey: String?) async throws -> TraktSyncSession? {
-        guard let accountKey else { throw TraktSyncAccountCheck.notLinked }
+        guard let accountKey else { throw CancellationError() }
         let verified = try await verifiedSession()
-        guard verified.account.matchesSyncKey(accountKey) else { throw TraktSyncAccountCheck.differentAccount }
-        // Keep the library's existing key so queued edits stay with their original owner.
-        return TraktSyncSession(accountKey: accountKey, generation: verified.session.generation,
-                                accessToken: verified.session.accessToken)
+        guard verified.account.syncKey == accountKey else { throw CancellationError() }
+        return verified.session
     }
 
     func validateSyncAuthorization() async throws {
