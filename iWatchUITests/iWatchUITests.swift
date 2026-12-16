@@ -945,21 +945,15 @@ final class iWatchUITests: XCTestCase {
             close.tap()
         }
 
-        func trySample(_ kind: String) {
-            let entry = app.buttons["transition-lab-sample-\(kind)"]
-            XCTAssertTrue(entry.waitForExistence(timeout: 5))
-            entry.tap()
-            let detail = app.staticTexts["transition-lab-detail-\(kind)"]
-            XCTAssertTrue(detail.waitForExistence(timeout: 5))
-            back()
-            XCTAssertTrue(entry.waitForExistence(timeout: 5))
-            XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
-        }
-
         openLab()
+        XCTAssertFalse(app.staticTexts["Try It"].exists)
+        XCTAssertFalse(app.buttons["transition-lab-sample-poster"].exists)
+        let slide = app.switches["transition-lab-slide"]
+        XCTAssertTrue(slide.isEnabled)
+        slide.tap()
+        XCTAssertEqual(slide.value as? String, "0")
         choose("Zoom")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
-        trySample("poster")
         exitLab()
         let movie = app.buttons["UI Test Movie"]
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
@@ -975,7 +969,6 @@ final class iWatchUITests: XCTestCase {
                       || (app.buttons["transition-lab-navigation"].value as? String) == "Zoom")
         choose("Crossfade")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
-        trySample("service")
         exitLab()
 
         app.tabBars.buttons["Search"].tap()
@@ -987,6 +980,14 @@ final class iWatchUITests: XCTestCase {
         back()
         XCTAssertTrue(service.waitForExistence(timeout: 5))
         XCTAssertTrue(providerHeader.waitForNonExistence(timeout: 5))
+
+        openLab()
+        choose("Automatic")
+        XCTAssertTrue(slide.isEnabled)
+        XCTAssertEqual(slide.value as? String, "0")
+        slide.tap()
+        XCTAssertEqual(slide.value as? String, "1")
+        exitLab()
 
         app.tabBars.buttons["Shows"].tap()
         let banner = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
