@@ -34,14 +34,14 @@ private final class WatchlistScreenModel {
         self.loadedRevision = initialRevision
     }
 
-    func load(revision: Int) async {
-        guard loadedRevision != revision else { return }
+    func load(revision: Int, forceRefresh: Bool = false) async {
+        guard forceRefresh || loadedRevision != revision else { return }
         isLoading = movieItems.isEmpty && showItems.isEmpty
         defer { isLoading = false }
 
         do {
             if kind == .movie {
-                movieItems = try await repository.movieLibraryItems(revision: revision)
+                movieItems = try await repository.movieLibraryItems(revision: revision, forceRefresh: forceRefresh)
                     .filter(\.isInWatchlist)
             } else {
                 let items = try await repository.showLibrarySnapshot(revision: revision).continueWatching
@@ -60,6 +60,25 @@ private final class WatchlistScreenModel {
             guard !error.isCancelled else { return }
             errorText = error.localizedDescription
         }
+    }
+
+    var availableMovies: [LibraryMovieItem] { movieItems.filter { !$0.isCatalogUnavailable } }
+    var unavailableMovies: [LibraryMovieItem] { movieItems.filter(\.isCatalogUnavailable) }
+
+    func recheckKnownCatalogEntries() async {
+        guard kind == .movie else { return }
+        await repository.recheckKnownSavedMovieCatalog(movieItems)
+    }
+
+    func retryCatalog(_ item: LibraryMovieItem) async throws {
+        _ = try await repository.mediaDetails(for: item.mediaID, forceRefresh: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
+    }
+
+    func removeUnavailableMovie(_ item: LibraryMovieItem) async throws {
+        try await repository.setWatchlist(false, for: item.mediaID)
+        session.markLibraryUpdated(syncIfConnected: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
     }
 
     var title: String { kind == .movie ? "Watchlist" : "Continue Watching" }
@@ -208,7 +227,7 @@ private struct WatchlistBody: View {
             } else {
                 MediaPosterGrid { posterWidth in
                     if model.kind == .movie {
-                        ForEach(model.movieItems) { item in
+                        ForEach(model.availableMovies) { item in
                             MediaTile(
                                 ref: item.mediaID,
                                 title: item.title,
@@ -263,6 +282,10 @@ private struct WatchlistBody: View {
                     }
                 }
                 .padding(.top, 12)
+                if model.kind == .movie {
+                    UnavailableMoviesSection(items: model.unavailableMovies, retry: model.retryCatalog,
+                                             remove: model.removeUnavailableMovie)
+                }
             }
         }
         .artworkDetailNavigation()
@@ -270,6 +293,7 @@ private struct WatchlistBody: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
+            await model.recheckKnownCatalogEntries()
         }
     }
 
@@ -452,5 +476,80 @@ private struct WatchlistPreview: View {
         .environment(container.session)
         .environment(container.router)
         .modelContainer(container.persistence.modelContainer)
+    }
+}
+
+/// Separate from actionable movie grids and watch history. Opening is a
+/// catalog lookup only; removal goes through the regular Watchlist command.
+struct UnavailableMoviesSection: View {
+    let items: [LibraryMovieItem]
+    let retry: (LibraryMovieItem) async throws -> Void
+    let remove: (LibraryMovieItem) async throws -> Void
+
+    @State private var selectedForRemoval: LibraryMovieItem?
+    @State private var working: Int?
+    @State private var note: String?
+
+    var body: some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Unavailable")
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("saved-movies-unavailable")
+                Text("These movies are still saved. The catalog no longer returns their details.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                ForEach(items) { item in
+                    HStack(alignment: .top, spacing: 12) {
+                        PosterImage(path: item.posterPath, width: 44)
+                        VStack(alignment: .leading, spacing: 8) {
+                            NavigationLink {
+                                MediaDetailView(ref: item.mediaID, movieCatalogSelection: MovieCatalogSelection(
+                                    origin: .savedLibrary, title: item.title, posterPath: item.posterPath
+                                ))
+                            } label: {
+                                Text(item.title).font(.headline)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("unavailable-movie-\(item.id)")
+                            HStack {
+                                Button("Retry") { Task { await run(retry, for: item) } }
+                                    .accessibilityLabel("Retry \(item.title)")
+                                Button("Remove", role: .destructive) { selectedForRemoval = item }
+                                    .accessibilityLabel("Remove \(item.title)")
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(working != nil)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 12)
+            .confirmationDialog(
+                "Remove from Watchlist?",
+                isPresented: Binding(get: { selectedForRemoval != nil }, set: { if !$0 { selectedForRemoval = nil } }),
+                titleVisibility: .visible, presenting: selectedForRemoval
+            ) { item in
+                Button("Remove from Watchlist", role: .destructive) { Task { await run(remove, for: item) } }
+            } message: { item in
+                Text(item.title)
+            }
+        }
+    }
+
+    private func run(_ action: (LibraryMovieItem) async throws -> Void, for item: LibraryMovieItem) async {
+        guard working == nil else { return }
+        working = item.id
+        note = nil
+        defer { working = nil }
+        do {
+            try await action(item)
+        } catch {
+            guard !error.isCancelled else { return }
+            note = UserFacingError.message(for: error, context: .details)
+        }
     }
 }

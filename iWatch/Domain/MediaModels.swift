@@ -309,7 +309,9 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     let isInWatchlist: Bool
     let playCount: Int
     let lastWatchedAt: Date?
+    var catalogUnavailable: Bool? = nil
 
+    var isCatalogUnavailable: Bool { catalogUnavailable == true }
     var id: Int { mediaID.id }
 
     var isWatched: Bool { playCount > 0 }

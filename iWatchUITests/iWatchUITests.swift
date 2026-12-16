@@ -398,6 +398,38 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsConfirmedMissingMovieIsSeparateAndRetryRestoresSameSavedTile() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_UNAVAILABLE_SAVED_MOVIES"]
+        app.launch()
+
+        let pending = app.buttons["Single Miss Catalog Fixture"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 8))
+        let actionable = app.buttons.matching(NSPredicate(
+            format: "label == %@ AND identifier != %@", "Recoverable Catalog Fixture", "unavailable-movie-410031"
+        ))
+        XCTAssertEqual(actionable.count, 0)
+        let unavailable = app.staticTexts["saved-movies-unavailable"]
+        for _ in 0..<5 {
+            if unavailable.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(unavailable.isHittable)
+        XCTAssertTrue(app.descendants(matching: .any)["unavailable-movie-410031"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Remove Recoverable Catalog Fixture"].exists)
+        app.buttons["Retry Recoverable Catalog Fixture"].tap()
+
+        XCTAssertTrue(unavailable.waitForNonExistence(timeout: 8))
+        for _ in 0..<5 {
+            if app.buttons["Recoverable Catalog Fixture"].isHittable { break }
+            app.swipeDown()
+        }
+        XCTAssertTrue(app.buttons["Recoverable Catalog Fixture"].exists)
+        XCTAssertEqual(actionable.count, 1)
+        XCTAssertTrue(app.buttons["Single Miss Catalog Fixture"].exists)
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]

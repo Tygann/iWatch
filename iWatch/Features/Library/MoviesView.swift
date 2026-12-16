@@ -173,7 +173,7 @@ final class MoviesScreenModel {
             }
         }
 
-        let missing = items.filter { $0.posterPath == nil }
+        let missing = items.filter { $0.posterPath == nil && repository.shouldEnrichMovieArtwork($0.mediaID) }
         for item in missing {
             guard !Task.isCancelled else { return }
             do {
@@ -190,8 +190,27 @@ final class MoviesScreenModel {
 
     var watchlistItems: [LibraryMovieItem] {
         items
-            .filter(\.isInWatchlist)
+            .filter { $0.isInWatchlist && !$0.isCatalogUnavailable }
             .sorted { ($0.listedAt ?? .distantPast) > ($1.listedAt ?? .distantPast) }
+    }
+
+    var unavailableMovies: [LibraryMovieItem] {
+        items.filter { $0.isInWatchlist && $0.isCatalogUnavailable }
+    }
+
+    func recheckKnownCatalogEntries() async {
+        await repository.recheckKnownSavedMovieCatalog(items)
+    }
+
+    func retryCatalog(_ item: LibraryMovieItem) async throws {
+        _ = try await repository.mediaDetails(for: item.mediaID, forceRefresh: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
+    }
+
+    func removeUnavailableMovie(_ item: LibraryMovieItem) async throws {
+        try await repository.setWatchlist(false, for: item.mediaID)
+        session.markLibraryUpdated(syncIfConnected: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
     }
 
     var watchedItems: [LibraryMovieItem] {
@@ -310,6 +329,8 @@ private struct MoviesViewBody: View {
                     }
                     toWatchSection
                     watchedSection
+                    UnavailableMoviesSection(items: model.unavailableMovies, retry: model.retryCatalog,
+                                             remove: model.removeUnavailableMovie)
                 }
             }
         }
@@ -335,6 +356,7 @@ private struct MoviesViewBody: View {
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
             await model.enrichMissingMetadata()
+            await model.recheckKnownCatalogEntries()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
                ProcessInfo.processInfo.arguments.contains("UITEST_RETAINED_LIBRARY_ERROR") {
@@ -367,9 +389,11 @@ private struct MoviesViewBody: View {
 
             if model.watchlistItems.isEmpty {
                 ContentUnavailableView(
-                    "Nothing to watch",
+                    model.unavailableMovies.isEmpty ? "Nothing to watch" : "No available saved movies",
                     systemImage: "checkmark.circle",
-                    description: Text("Add movies from Search to your Watchlist.")
+                    description: Text(model.unavailableMovies.isEmpty
+                                      ? "Add movies from Search to your Watchlist."
+                                      : "Your unavailable movies are still saved below.")
                 )
                 .frame(maxWidth: .infinity, minHeight: 220)
             } else {
