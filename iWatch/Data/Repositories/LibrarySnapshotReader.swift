@@ -226,7 +226,8 @@ actor LibrarySnapshotReader {
                 playCount: playCountByID[tmdbID, default: 0],
                 lastWatchedAt: event?.watchedAt,
                 releaseStatus: MovieReleaseStatus(catalogStatus: evidence.providerStatus),
-                releaseDayVerified: MovieCatalogReleaseEvidence.hasUsableDay(date: media?.releaseDate, stored: media?.statusRaw)
+                releaseDayVerified: MovieCatalogReleaseEvidence.hasUsableDay(date: media?.releaseDate, stored: media?.statusRaw),
+                releaseCalendar: evidence.releaseCalendar
             )
         }
     }

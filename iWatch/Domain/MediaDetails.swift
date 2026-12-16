@@ -15,7 +15,17 @@ extension MediaDetails {
     var ratingCount: Int?      { base.ratingCount }
     var genres: [String]       { base.genres }
 //    var releaseYear: String?   { base.releaseYear }
-    var releaseDate: Date?     { base.releaseDate }
+    var releaseDate: Date? {
+        if case let .movie(movie) = self { return movie.releaseCalendar?.releaseDate() ?? base.releaseDate }
+        return base.releaseDate
+    }
+
+    var displaysReleaseDay: Bool {
+        if case let .movie(movie) = self {
+            return movie.releaseCalendar?.releaseDate() != nil || movie.releaseDayVerified != false
+        }
+        return true
+    }
 
     var movieRuntimeMinutes: Int? {
         if case let .movie(m) = self { return m.runtimeMinutes }

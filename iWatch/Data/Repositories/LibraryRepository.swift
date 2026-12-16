@@ -138,15 +138,24 @@ final class LibraryRepository {
     func mediaDetails(for id: MediaID, forceRefresh: Bool = false) async throws -> MediaDetails {
         if !forceRefresh,
            !(id.kind == .movie && movieCatalogAvailability.isUnavailable(id.tmdbID)),
-           let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval)? in
+           let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval, needsRegionalDates: Bool)? in
             guard let record = self.mediaRecord(for: id, context: context),
                   self.isMediaRecordComplete(record) else { return nil }
-            let upcoming = (record.releaseDate.map { $0 > Date() } ?? false)
+            let movieCalendar = record.kind == .movie ? MovieCatalogReleaseEvidence(stored: record.statusRaw).releaseCalendar : nil
+            let upcoming = ((movieCalendar?.releaseDate() ?? record.releaseDate).map { $0 > Date() } ?? false)
                 || (id.kind == .movie && MovieReleaseStatus(catalogStatus: MovieCatalogReleaseEvidence(stored: record.statusRaw).providerStatus) == .unreleased)
             let ended = ["ended", "canceled", "cancelled"].contains(record.statusRaw?.lowercased() ?? "")
             let interval: TimeInterval = upcoming ? 6 * 3600 : (id.kind == .show && !ended ? 12 * 3600 : 7 * 86400)
-            return (try self.mapMediaRecord(record), interval)
+            return (try self.mapMediaRecord(record), interval, record.kind == .movie && movieCalendar == nil)
         }) {
+            if cached.needsRegionalDates,
+               metadataFreshness.needsRefresh(movieReleaseFreshnessKey(for: id), after: cached.refreshInterval) {
+                do { return try await refreshMediaDetails(for: id) }
+                catch {
+                    if error.isCancelled || movieCatalogAvailability.isUnavailable(id.tmdbID) { throw error }
+                    return cached.details
+                }
+            }
             if metadataFreshness.needsRefresh(id.stableKey, after: cached.refreshInterval) {
                 Task { [weak self] in _ = try? await self?.refreshMediaDetails(for: id) }
             }
@@ -155,14 +164,20 @@ final class LibraryRepository {
         return try await refreshMediaDetails(for: id)
     }
 
+    private func movieReleaseFreshnessKey(for id: MediaID) -> String {
+        "regional-release-v1:" + id.stableKey
+    }
+
     private func refreshMediaDetails(for id: MediaID) async throws -> MediaDetails {
         if let request = detailRequests[id.stableKey] { return try await request.value }
         metadataFreshness.markAttempt(id.stableKey)
+        if id.kind == .movie { metadataFreshness.markAttempt(movieReleaseFreshnessKey(for: id)) }
         let request = Task { try await self.fetchMediaDetails(for: id) }
         detailRequests[id.stableKey] = request
         defer { detailRequests[id.stableKey] = nil }
         let details = try await request.value
         metadataFreshness.markFetched(id.stableKey)
+        if id.kind == .movie { metadataFreshness.markFetched(movieReleaseFreshnessKey(for: id)) }
         onMetadataChanged?()
         return details
     }
@@ -971,7 +986,8 @@ final class LibraryRepository {
     /// Refresh a small watchlist batch only; no requests are tied to tile rendering.
     func refreshMissingMovieReleaseMetadata(for ids: [MediaID]) async -> Bool {
         let candidates = ids.lazy.filter {
-            self.shouldEnrichMovieArtwork($0) && self.metadataFreshness.needsRefresh($0.stableKey, after: 24 * 3600)
+            self.shouldEnrichMovieArtwork($0)
+                && self.metadataFreshness.needsRefresh(self.movieReleaseFreshnessKey(for: $0), after: 24 * 3600)
         }
         let batch = Array(candidates.prefix(MovieReleaseLookupThrottle.maximumBatchSize))
         guard !Task.isCancelled, movieReleaseLookupThrottle.reserveBatch(candidateCount: batch.count, at: .now)
@@ -1115,7 +1131,8 @@ final class LibraryRepository {
         let context = persistence.makeContext()
         try removeExpiredMedia(keys: [requestedID.stableKey], in: context)
         let status = MovieCatalogReleaseEvidence(
-            hasVerifiedDay: movie.common.releaseDate != nil, providerStatus: movie.statusRaw
+            hasVerifiedDay: movie.common.releaseDate != nil, providerStatus: movie.statusRaw,
+            releaseCalendar: movie.releaseCalendar
         ).stored
         let existing = mediaRecord(for: requestedID, context: context)
         if let existing {
@@ -1326,7 +1343,8 @@ final class LibraryRepository {
             genres: details.common.genres,
             releaseDate: details.common.releaseDate
         )
-        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes, statusRaw: details.statusRaw)
+        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes, statusRaw: details.statusRaw,
+                            releaseCalendar: details.releaseCalendar, releaseDayVerified: details.releaseDayVerified)
     }
 
     private func merged(_ details: ShowDetails, requestedID: MediaID) -> ShowDetails {
@@ -1386,8 +1404,11 @@ final class LibraryRepository {
 
         switch record.kind {
         case .movie:
+            let evidence = MovieCatalogReleaseEvidence(stored: record.statusRaw)
             return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes,
-                                       statusRaw: MovieCatalogReleaseEvidence(stored: record.statusRaw).providerStatus))
+                                       statusRaw: evidence.providerStatus, releaseCalendar: evidence.releaseCalendar,
+                                       releaseDayVerified: MovieCatalogReleaseEvidence.hasUsableDay(date: record.releaseDate,
+                                                                                                  stored: record.statusRaw)))
         case .show:
             let seasons = decodeSeasons(record.seasonsData)?.map {
                 ShowDetails.Season(

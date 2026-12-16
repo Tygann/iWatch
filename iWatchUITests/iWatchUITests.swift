@@ -410,9 +410,13 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(soon.exists, "A legacy catalog day must be grouped before opening Details")
         XCTAssertTrue(later.exists)
         XCTAssertTrue(undated.exists)
-        XCTAssertLessThan(soon.frame.minX, later.frame.minX)
+        XCTAssertLessThan(soon.frame.minX, later.frame.minX,
+                          "The later local public release must sort after Soon despite its earlier global date")
         XCTAssertLessThan(later.frame.minX, undated.frame.minX)
-        XCTAssertTrue(app.staticTexts["In 3 days"].exists)
+        let countdown = app.staticTexts["3 days"].firstMatch
+        XCTAssertTrue(countdown.exists)
+        XCTAssertLessThan(abs(countdown.frame.minX - soon.frame.minX), 28, "Coming Up uses the shared left pill")
+        XCTAssertTrue(app.staticTexts["TBD"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "Planned With No Date").count, 1)
         XCTAssertTrue(app.staticTexts["To Watch"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "UI Test Movie").count, 1)

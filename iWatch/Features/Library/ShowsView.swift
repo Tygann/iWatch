@@ -137,14 +137,7 @@ final class ShowsScreenModel {
 
     func nextAirLabel(for item: LibraryShowItem) -> String? {
         guard let date = item.status.nextAirDate else { return nil }
-        let cal = Calendar.current
-        let days = cal.dateComponents([.day],
-                                      from: cal.startOfDay(for: Date()),
-                                      to: cal.startOfDay(for: date)).day ?? 0
-        guard days >= 0 else { return nil }
-        if days == 0 { return "Today" }
-        if days == 1 { return "1 day" }
-        return "\(days) days"
+        return ComingUpArtworkPill.countdown(for: date)
     }
 
     func markNextEpisodeWatched(
@@ -391,12 +384,7 @@ private struct ShowsViewBody: View {
 //                    }
                     .overlay(alignment: .topLeading) {
                         if let label = model.nextAirLabel(for: item) {
-                            Text(label)
-                                .font(.caption2.bold())
-                                .padding(3)
-                                .glassEffect()
-                                .padding(3)
-                                .allowsHitTesting(false)
+                            ComingUpArtworkPill(title: label)
                         }
                     }
                     .frame(width: 110)
