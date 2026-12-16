@@ -256,6 +256,8 @@ private struct PersonDetailBody: View {
 private struct PersonCreditPosterTile: View {
     let credit: PersonDetails.Credit
     var width: CGFloat = 110
+    @Namespace private var navigation
+    @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(\.openArtworkDetail) private var openArtworkDetail
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
@@ -265,7 +267,11 @@ private struct PersonCreditPosterTile: View {
         Group {
             if let openArtworkDetail {
                 Button {
-                    openArtworkDetail(ArtworkDetailRoute(destination: .media(credit.media.mediaID), flight: posterFlight))
+                    let useZoom = artworkZoomEnabled && credit.media.posterPath != nil
+                    openArtworkDetail(ArtworkDetailRoute(
+                        destination: .media(credit.media.mediaID), flight: useZoom ? nil : posterFlight,
+                        zoomSource: useZoom ? ArtworkZoomSource(id: AnyHashable(credit.media.mediaID), namespace: navigation) : nil
+                    ))
                 } label: {
                     label
                 }
@@ -283,10 +289,15 @@ private struct PersonCreditPosterTile: View {
 
     private var label: some View {
         VStack(spacing: 6) {
-            PosterImage(path: credit.media.posterPath, width: width)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                    posterFrame = $0
-                }
+            if artworkZoomEnabled, credit.media.posterPath != nil {
+                PosterImage(path: credit.media.posterPath, width: width)
+                    .matchedTransitionSource(id: credit.media.mediaID, in: navigation)
+            } else {
+                PosterImage(path: credit.media.posterPath, width: width)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        posterFrame = $0
+                    }
+            }
 
             Text(credit.media.title)
                 .font(.caption)

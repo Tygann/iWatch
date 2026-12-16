@@ -125,6 +125,19 @@ struct ArtworkAndPresentationTests {
         #expect(!reservedDuringSecondCooldown)
     }
 
+    @Test
+    func transitionLabRespectsSystemAvailabilityAndAvoidsDoubleArtwork() {
+        #expect(ArtworkNavigationStyle.zoom.resolved(reduceMotion: false, hasSource: true, crossFadeSupported: true) == .zoom)
+        #expect(ArtworkNavigationStyle.zoom.resolved(reduceMotion: false, hasSource: false, crossFadeSupported: true) == .automatic)
+        #expect(ArtworkNavigationStyle.crossFade.resolved(reduceMotion: false, hasSource: true, crossFadeSupported: false) == .automatic)
+        #expect(ArtworkNavigationStyle.crossFade.resolved(reduceMotion: false, hasSource: false, crossFadeSupported: true) == .crossFade)
+        for style in ArtworkNavigationStyle.allCases {
+            #expect(style.resolved(reduceMotion: true, hasSource: true, crossFadeSupported: true) == .automatic)
+            #expect(!style.allowsArtworkSlide(reduceMotion: true))
+            #expect(style.allowsArtworkSlide(reduceMotion: false) == (style == .automatic))
+        }
+    }
+
     // MARK: Artwork Loading
 
     @Test
