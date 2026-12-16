@@ -489,7 +489,8 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         ratingCount: 1240,
         genres: ["Drama", "Sci-Fi"],
         releaseDate: Calendar.current.date(from: DateComponents(year: 2024, month: 3, day: 1)),
-        runtimeMinutes: 118
+        runtimeMinutes: 118,
+        statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Released").stored
     )
     let watchedMovie = MediaRecord(
         kind: .movie,
@@ -587,6 +588,25 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         traktID: 1002,
         watchedAt: Calendar.current.date(byAdding: .day, value: -3, to: .now) ?? .now
     )
+
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_RELEASE_GROUPS") {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let fixtures: [(Int, String, Int?, String?)] = [
+            (9101, "Later Catalog Release", 18, "Planned"),
+            (9102, "Soon Catalog Release", 3, "Post Production"),
+            (9103, "Planned With No Date", nil, "In Production"),
+            (9104, "Unclassified Catalog Movie", nil, nil)
+        ]
+        for (id, title, days, status) in fixtures {
+            let date = days.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: date,
+                                       statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: date != nil, providerStatus: status).stored))
+            context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
+        }
+    }
+    #endif
 
     context.insert(movie)
     context.insert(watchedMovie)

@@ -15,6 +15,7 @@ struct TMDbMovieDetailsDTO: Decodable {
     let genres: [TMDbGenreDTO]
     let releaseDate: String?
     let runtime: Int?
+    let status: String?
 }
 
 // MARK: - Show

@@ -22,6 +22,7 @@ final class LibraryRepository {
     private var showSnapshotTask: (revision: Int, scope: LibraryPreviewStore.Scope?, token: UUID, task: Task<ShowLibrarySnapshot, Error>)?
     private var detailRequests: [String: Task<MediaDetails, Error>] = [:]
     private let metadataFreshness: MetadataFreshnessStore
+    private var movieReleaseLookupThrottle = MovieReleaseLookupThrottle()
     private var refreshedSeasonArtworkKeys: Set<String> = []
 
     init(
@@ -127,7 +128,8 @@ final class LibraryRepository {
         if !forceRefresh, let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval)? in
             guard let record = self.mediaRecord(for: id, context: context),
                   self.isMediaRecordComplete(record) else { return nil }
-            let upcoming = record.releaseDate.map { $0 > Date() } ?? false
+            let upcoming = (record.releaseDate.map { $0 > Date() } ?? false)
+                || (id.kind == .movie && MovieReleaseStatus(catalogStatus: MovieCatalogReleaseEvidence(stored: record.statusRaw).providerStatus) == .unreleased)
             let ended = ["ended", "canceled", "cancelled"].contains(record.statusRaw?.lowercased() ?? "")
             let interval: TimeInterval = upcoming ? 6 * 3600 : (id.kind == .show && !ended ? 12 * 3600 : 7 * 86400)
             return (try self.mapMediaRecord(record), interval)
@@ -905,6 +907,25 @@ final class LibraryRepository {
         _ = try await mediaDetails(for: mediaID)
     }
 
+    /// Refresh a small watchlist batch only; no requests are tied to tile rendering.
+    func refreshMissingMovieReleaseMetadata(for ids: [MediaID]) async -> Bool {
+        let candidates = ids.lazy.filter { self.metadataFreshness.needsRefresh($0.stableKey, after: 24 * 3600) }
+        let batch = Array(candidates.prefix(MovieReleaseLookupThrottle.maximumBatchSize))
+        guard !Task.isCancelled, movieReleaseLookupThrottle.reserveBatch(candidateCount: batch.count, at: .now)
+        else { return false }
+        var refreshed = false
+        for id in batch {
+            guard !Task.isCancelled else { break }
+            do {
+                _ = try await mediaDetails(for: id, forceRefresh: true)
+                refreshed = true
+            } catch {
+                if error.isCancelled { break }
+            }
+        }
+        return refreshed
+    }
+
     func enrichShowProgress(for showID: MediaID) async throws {
         _ = try await mediaDetails(for: showID)
 
@@ -1030,6 +1051,9 @@ final class LibraryRepository {
     private func upsertMovie(_ movie: MovieDetails, requestedID: MediaID) throws {
         let context = persistence.makeContext()
         try removeExpiredMedia(keys: [requestedID.stableKey], in: context)
+        let status = MovieCatalogReleaseEvidence(
+            hasVerifiedDay: movie.common.releaseDate != nil, providerStatus: movie.statusRaw
+        ).stored
         let existing = mediaRecord(for: requestedID, context: context)
         if let existing {
             existing.traktID = requestedID.traktID ?? existing.traktID
@@ -1041,8 +1065,12 @@ final class LibraryRepository {
             existing.rating = movie.common.rating
             existing.ratingCount = movie.common.ratingCount
             existing.genres = movie.common.genres
-            existing.releaseDate = movie.common.releaseDate
+            let prior = MovieCatalogReleaseEvidence(stored: existing.statusRaw)
+            // Keep an imported year for the existing year display/sort, but
+            // never turn it into a confirmed day when TMDB gives no date.
+            existing.releaseDate = movie.common.releaseDate ?? (prior.hasVerifiedDay ? nil : existing.releaseDate)
             existing.runtimeMinutes = movie.runtimeMinutes
+            existing.statusRaw = status
             existing.updatedAt = .now
         } else {
             context.insert(
@@ -1060,6 +1088,7 @@ final class LibraryRepository {
                     genres: movie.common.genres,
                     releaseDate: movie.common.releaseDate,
                     runtimeMinutes: movie.runtimeMinutes,
+                    statusRaw: status,
                     updatedAt: .now
                 )
             )
@@ -1234,7 +1263,7 @@ final class LibraryRepository {
             genres: details.common.genres,
             releaseDate: details.common.releaseDate
         )
-        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes)
+        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes, statusRaw: details.statusRaw)
     }
 
     private func merged(_ details: ShowDetails, requestedID: MediaID) -> ShowDetails {
@@ -1294,7 +1323,8 @@ final class LibraryRepository {
 
         switch record.kind {
         case .movie:
-            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes))
+            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes,
+                                       statusRaw: MovieCatalogReleaseEvidence(stored: record.statusRaw).providerStatus))
         case .show:
             let seasons = decodeSeasons(record.seasonsData)?.map {
                 ShowDetails.Season(

@@ -69,6 +69,7 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
 struct MovieDetails: Equatable, Sendable {
     let common: MediaCommon
     let runtimeMinutes: Int?
+    var statusRaw: String? = nil
 }
 
 struct ShowDetails: Equatable, Sendable {
@@ -300,6 +301,141 @@ struct WatchHistoryItem: Identifiable, Equatable, Sendable {
     let watchedAt: Date
 }
 
+nonisolated enum MovieReleaseStatus: String, Codable, Sendable {
+    case released, unreleased, cancelled
+
+    init?(catalogStatus: String?) {
+        switch catalogStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "released": self = .released
+        case "planned", "in production", "post production", "post-production": self = .unreleased
+        case "canceled", "cancelled": self = .cancelled
+        default: return nil
+        }
+    }
+}
+
+/// Versioned movie-only metadata encoded in the existing optional status slot.
+/// Show records still retain their plain provider status.
+nonisolated struct MovieCatalogReleaseEvidence: Codable, Equatable {
+    private static let prefix = "movie-release-v1:"
+    let hasVerifiedDay: Bool
+    let providerStatus: String?
+
+    init(hasVerifiedDay: Bool, providerStatus: String?) {
+        self.hasVerifiedDay = hasVerifiedDay
+        self.providerStatus = providerStatus
+    }
+
+    init(stored: String?) {
+        if let stored, stored.hasPrefix(Self.prefix) {
+            let body = Data(stored.dropFirst(Self.prefix.count).utf8)
+            self = (try? JSONDecoder().decode(Self.self, from: body))
+                ?? Self(hasVerifiedDay: false, providerStatus: nil)
+        } else {
+            // Dates already in an older store may come from a Trakt year.
+            self.init(hasVerifiedDay: false, providerStatus: stored)
+        }
+    }
+
+    var stored: String {
+        let data = (try? JSONEncoder().encode(self)) ?? Data()
+        return Self.prefix + String(decoding: data, as: UTF8.self)
+    }
+
+    static func preservingDay(_ cached: Date?, fromTraktYear year: Int?, calendar: Calendar = .current) -> Date? {
+        cached ?? year.flatMap { calendar.date(from: DateComponents(year: $0)) }
+    }
+
+    static func preferredMetadata(
+        first: (date: Date?, status: String?), second: (date: Date?, status: String?)
+    ) -> (date: Date?, status: String?) {
+        let firstVerified = first.date != nil && Self(stored: first.status).hasVerifiedDay
+        let secondVerified = second.date != nil && Self(stored: second.status).hasVerifiedDay
+        if firstVerified && secondVerified {
+            return (first.date ?? .distantPast) >= (second.date ?? .distantPast) ? first : second
+        }
+        if firstVerified { return first }
+        if secondVerified { return second }
+        return (max(first.date ?? .distantPast, second.date ?? .distantPast) == .distantPast
+                ? nil : max(first.date ?? .distantPast, second.date ?? .distantPast), first.status ?? second.status)
+    }
+}
+
+nonisolated enum MovieReleaseTiming: Equatable {
+    case datedUpcoming(Date)
+    case undatedUpcoming
+    case released
+    case unknown
+
+    init(date: Date?, status: MovieReleaseStatus?, now: Date, calendar: Calendar) {
+        if status == .cancelled {
+            self = .unknown
+        } else if let date, calendar.startOfDay(for: date) >= calendar.startOfDay(for: now) {
+            self = .datedUpcoming(date)
+        } else if status == .unreleased {
+            self = .undatedUpcoming
+        } else if date != nil || status == .released {
+            self = .released
+        } else {
+            self = .unknown
+        }
+    }
+
+    func label(now: Date, calendar: Calendar) -> String? {
+        switch self {
+        case let .datedUpcoming(date):
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+            if days == 0 { return "Today" }
+            if days == 1 { return "In 1 day" }
+            if days < 7 { return "In \(days) days" }
+            var format = Date.FormatStyle(date: .abbreviated, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+            if calendar.isDate(date, equalTo: now, toGranularity: .year) {
+                format = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+            }
+            return date.formatted(format)
+        case .undatedUpcoming, .unknown: return "Date TBD"
+        case .released: return nil
+        }
+    }
+}
+
+/// Reloads caused by the metadata fetch itself must share the same budget.
+nonisolated struct MovieReleaseLookupThrottle {
+    static let maximumBatchSize = 6
+    private var lastBatchAt: Date?
+
+    mutating func reserveBatch(candidateCount: Int, at now: Date) -> Bool {
+        guard candidateCount > 0 else { return false }
+        if let lastBatchAt, (0..<600).contains(now.timeIntervalSince(lastBatchAt)) { return false }
+        lastBatchAt = now
+        return true
+    }
+}
+
+nonisolated struct MovieWatchlistReleaseGroups {
+    var comingUp: [LibraryMovieItem] = []
+    var toWatch: [LibraryMovieItem] = []
+    var unknown: [LibraryMovieItem] = []
+
+    init(items: [LibraryMovieItem], now: Date, calendar: Calendar) {
+        var dated: [(LibraryMovieItem, Date)] = []
+        var undated: [LibraryMovieItem] = []
+        for item in items {
+            switch MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus, now: now, calendar: calendar) {
+            case let .datedUpcoming(date): dated.append((item, date))
+            case .undatedUpcoming: undated.append(item)
+            case .released: toWatch.append(item)
+            case .unknown: unknown.append(item)
+            }
+        }
+        comingUp = dated.enumerated().sorted {
+            let first = calendar.startOfDay(for: $0.element.1)
+            let second = calendar.startOfDay(for: $1.element.1)
+            return first == second ? $0.offset < $1.offset : first < second
+        }.map { $0.element.0 } + undated
+    }
+}
+
 struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     let mediaID: MediaID
     let title: String
@@ -309,6 +445,10 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     let isInWatchlist: Bool
     let playCount: Int
     let lastWatchedAt: Date?
+    var releaseStatus: MovieReleaseStatus? = nil
+    var releaseDayVerified: Bool? = nil
+
+    var verifiedReleaseDate: Date? { releaseDayVerified == true ? releaseDate : nil }
 
     var id: Int { mediaID.id }
 

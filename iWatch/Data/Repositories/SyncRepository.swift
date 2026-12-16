@@ -1384,7 +1384,11 @@ actor SyncEngine {
             existing.mediaKey = existing.mediaKey.isEmpty ? mediaID.stableKey : existing.mediaKey
             existing.traktID = mediaID.traktID ?? existing.traktID
             if existing.title.isEmpty { existing.title = title }
-            existing.releaseDate = existing.releaseDate ?? year.flatMap { Calendar.current.date(from: DateComponents(year: $0)) }
+            if mediaID.kind == .movie {
+                existing.releaseDate = MovieCatalogReleaseEvidence.preservingDay(existing.releaseDate, fromTraktYear: year)
+            } else {
+                existing.releaseDate = existing.releaseDate ?? year.flatMap { Calendar.current.date(from: DateComponents(year: $0)) }
+            }
             existing.updatedAt = .now
         } else {
             let record = MediaRecord(
@@ -1658,11 +1662,19 @@ actor SyncEngine {
         canonical.rating = canonical.rating ?? duplicate.rating
         canonical.ratingCount = canonical.ratingCount ?? duplicate.ratingCount
         if canonical.genres.isEmpty { canonical.genres = duplicate.genres }
-        canonical.releaseDate = newest([canonical.releaseDate, duplicate.releaseDate])
+        if canonical.kind == .movie {
+            let release = MovieCatalogReleaseEvidence.preferredMetadata(
+                first: (canonical.releaseDate, canonical.statusRaw), second: (duplicate.releaseDate, duplicate.statusRaw)
+            )
+            canonical.releaseDate = release.date
+            canonical.statusRaw = release.status
+        } else {
+            canonical.releaseDate = newest([canonical.releaseDate, duplicate.releaseDate])
+            canonical.statusRaw = canonical.statusRaw ?? duplicate.statusRaw
+        }
         canonical.runtimeMinutes = canonical.runtimeMinutes ?? duplicate.runtimeMinutes
         canonical.totalEpisodes = canonical.totalEpisodes ?? duplicate.totalEpisodes
         canonical.nextAirDate = newest([canonical.nextAirDate, duplicate.nextAirDate])
-        canonical.statusRaw = canonical.statusRaw ?? duplicate.statusRaw
         canonical.seasonsData = canonical.seasonsData ?? duplicate.seasonsData
         canonical.updatedAt = max(canonical.updatedAt, duplicate.updatedAt)
     }
