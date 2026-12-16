@@ -447,7 +447,7 @@ nonisolated struct MovieWatchlistReleaseGroups {
         var dated: [(LibraryMovieItem, Date)] = []
         var yearOnly: [LibraryMovieItem] = []
         var undated: [LibraryMovieItem] = []
-        for item in items {
+        for item in items where !item.isCatalogUnavailable {
             switch MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus, now: now,
                                       calendar: calendar, yearHint: item.releaseYearHint(in: calendar)) {
             case let .datedUpcoming(date): dated.append((item, date))
@@ -474,6 +474,7 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     let isInWatchlist: Bool
     let playCount: Int
     let lastWatchedAt: Date?
+    var catalogUnavailable: Bool? = nil
     var releaseStatus: MovieReleaseStatus? = nil
     var releaseDayVerified: Bool? = nil
 
@@ -484,6 +485,7 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
         return calendar.component(.year, from: releaseDate)
     }
 
+    var isCatalogUnavailable: Bool { catalogUnavailable == true }
     var id: Int { mediaID.id }
 
     var isWatched: Bool { playCount > 0 }

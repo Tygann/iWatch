@@ -611,6 +611,16 @@ private func seedPreviewCatalog(into persistence: Persistence) {
             context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
         }
     }
+    if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+        let calendarFixturePastDate = Calendar.current.date(byAdding: .year, value: -2, to: .now)
+        for (id, name) in [(410031, "Recoverable Catalog Fixture"), (410032, "Single Miss Catalog Fixture")] {
+            let ref = MediaID(kind: .movie, id: id)
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: name,
+                                       releaseDate: calendarFixturePastDate,
+                                       statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Released").stored))
+            context.insert(WatchlistRecord(mediaID: ref, isInWatchlist: true))
+        }
+    }
     #endif
 
     context.insert(movie)

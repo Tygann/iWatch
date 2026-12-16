@@ -178,9 +178,12 @@ final class MoviesScreenModel {
         #endif
         let needsReleaseStatus = watchlistItems.filter {
             $0.verifiedReleaseDate == nil && ($0.releaseStatus == nil || $0.releaseStatus == .unreleased)
+                && repository.shouldEnrichMovieArtwork($0.mediaID)
         }.map(\.mediaID)
         let releaseIDs = Set(needsReleaseStatus)
-        let missing = items.filter { $0.posterPath == nil && !releaseIDs.contains($0.mediaID) }
+        let missing = items.filter {
+            $0.posterPath == nil && !releaseIDs.contains($0.mediaID) && repository.shouldEnrichMovieArtwork($0.mediaID)
+        }
         let releaseUpdated = await repository.refreshMissingMovieReleaseMetadata(for: needsReleaseStatus)
         for item in missing {
             guard !Task.isCancelled else { return }
@@ -198,8 +201,27 @@ final class MoviesScreenModel {
 
     var watchlistItems: [LibraryMovieItem] {
         items
-            .filter(\.isInWatchlist)
+            .filter { $0.isInWatchlist && !$0.isCatalogUnavailable }
             .sorted { ($0.listedAt ?? .distantPast) > ($1.listedAt ?? .distantPast) }
+    }
+
+    var unavailableMovies: [LibraryMovieItem] {
+        items.filter { $0.isInWatchlist && $0.isCatalogUnavailable }
+    }
+
+    func recheckKnownCatalogEntries() async {
+        await repository.recheckKnownSavedMovieCatalog(items)
+    }
+
+    func retryCatalog(_ item: LibraryMovieItem) async throws {
+        _ = try await repository.mediaDetails(for: item.mediaID, forceRefresh: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
+    }
+
+    func removeUnavailableMovie(_ item: LibraryMovieItem) async throws {
+        try await repository.setWatchlist(false, for: item.mediaID)
+        session.markLibraryUpdated(syncIfConnected: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
     }
 
     var watchedItems: [LibraryMovieItem] {
@@ -263,7 +285,6 @@ private struct MoviesViewBody: View {
     @Bindable var model: MoviesScreenModel
     @Environment(AppSession.self) private var session
 
-    @State private var previewsMovieMotion = false
 
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
@@ -323,6 +344,8 @@ private struct MoviesViewBody: View {
                     toWatchSection(items: groups.toWatch)
                     releaseRow("Unknown Release", items: groups.unknown, now: now, calendar: calendar)
                     watchedSection
+                    UnavailableMoviesSection(items: model.unavailableMovies, retry: model.retryCatalog,
+                                             remove: model.removeUnavailableMovie)
                 }
             }
         }
@@ -342,12 +365,10 @@ private struct MoviesViewBody: View {
                 }
             }
         }
-        .task {
-            previewsMovieMotion = await TransitionLabView.routeExperimentsAvailable()
-        }
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
             await model.enrichMissingMetadata()
+            await model.recheckKnownCatalogEntries()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
                ProcessInfo.processInfo.arguments.contains("UITEST_RETAINED_LIBRARY_ERROR") {
@@ -382,16 +403,17 @@ private struct MoviesViewBody: View {
 
                 if model.watchlistItems.isEmpty {
                     ContentUnavailableView(
-                        "Nothing to watch",
+                        model.unavailableMovies.isEmpty ? "Nothing to watch" : "No available saved movies",
                         systemImage: "checkmark.circle",
-                        description: Text("Add movies from Search to your Watchlist.")
+                        description: Text(model.unavailableMovies.isEmpty
+                                          ? "Add movies from Search to your Watchlist."
+                                          : "Your unavailable movies are still saved below.")
                     )
                     .frame(maxWidth: .infinity, minHeight: 220)
                 } else {
-                    let preview = previewsMovieMotion ? items.first { $0.posterPath != nil }?.mediaID : nil
                     MediaPosterGrid { posterWidth in
                         ForEach(items) { item in
-                            movieTile(item, showTitle: true, posterWidth: posterWidth, previewsMotion: item.mediaID == preview)
+                            movieTile(item, showTitle: true, posterWidth: posterWidth)
                         }
                     }
                 }
@@ -415,7 +437,7 @@ private struct MoviesViewBody: View {
                             let timing = MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus,
                                                             now: now, calendar: calendar, yearHint: yearHint)
                             let badge = item.releaseStatus == .cancelled ? "Canceled" : timing.label(now: now, calendar: calendar, yearHint: yearHint)
-                            movieTile(item, showTitle: true, previewsMotion: false, releaseBadge: badge)
+                            movieTile(item, showTitle: true, releaseBadge: badge)
                         }
                     }
                     .padding(.horizontal)
@@ -430,8 +452,6 @@ private struct MoviesViewBody: View {
     private var watchedSection: some View {
         if !model.watchedItems.isEmpty {
             let items = sortedWatchedItems
-            let wantsFallback = previewsMovieMotion && !model.watchlistItems.contains { $0.posterPath != nil }
-            let preview = wantsFallback ? items.prefix(12).first { $0.posterPath != nil }?.mediaID : nil
             MediaCollectionRow(title: "Watched") {
                 MovieCollectionView(
                     title: "Watched",
@@ -441,25 +461,25 @@ private struct MoviesViewBody: View {
                 )
             } content: {
                 ForEach(items.prefix(12)) { item in
-                    movieTile(item, showTitle: false, previewsMotion: item.mediaID == preview)
+                    movieTile(item, showTitle: false)
                 }
             }
             .padding(.bottom, 12)
         }
     }
 
+    @ViewBuilder
     private func movieTile(
-        _ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110, previewsMotion: Bool,
+        _ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110,
         releaseBadge: String? = nil
     ) -> some View {
-        MediaTile(
+        let tile = MediaTile(
             ref: item.mediaID,
             title: item.title,
             posterPath: item.posterPath,
             showTitle: showTitle,
             showsWatchlistAction: !item.isWatched,
             posterWidth: posterWidth,
-            previewsMovieMotion: previewsMotion,
             extraMenu: {
                 if item.isWatched {
                     Button {
@@ -508,6 +528,16 @@ private struct MoviesViewBody: View {
             }
         }
         .frame(width: posterWidth)
+
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+            tile.accessibilityIdentifier("actionable-movie-\(item.id)")
+        } else {
+            tile
+        }
+        #else
+        tile
+        #endif
     }
 }
 

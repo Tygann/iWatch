@@ -23,6 +23,7 @@ final class LibraryRepository {
     private var detailRequests: [String: Task<MediaDetails, Error>] = [:]
     private let metadataFreshness: MetadataFreshnessStore
     private var movieReleaseLookupThrottle = MovieReleaseLookupThrottle()
+    private let movieCatalogAvailability: SavedMovieCatalogAvailability
     private var refreshedSeasonArtworkKeys: Set<String> = []
 
     init(
@@ -43,10 +44,20 @@ final class LibraryRepository {
         self.deviceIdentityStore = deviceIdentityStore
         self.accountKeyProvider = accountKeyProvider
         self.metadataFreshness = metadataFreshness ?? MetadataFreshnessStore()
+        let inMemoryOnly = persistence.modelContainer.configurations.first?.isStoredInMemoryOnly == true
+        self.movieCatalogAvailability = SavedMovieCatalogAvailability(defaults: inMemoryOnly ? nil : .standard)
         self.snapshotReader = LibrarySnapshotReader(persistence: persistence)
         self.detailReader = LibrarySnapshotReader(persistence: persistence)
         self.maintenanceReader = LibrarySnapshotReader(persistence: persistence)
         self.lastPreviewScope = previewScope()
+        #if DEBUG
+        if inMemoryOnly, ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+            let now = Date.now
+            movieCatalogAvailability.observeMissing(410031, at: now.addingTimeInterval(-1800))
+            movieCatalogAvailability.observeMissing(410031, at: now)
+            movieCatalogAvailability.observeMissing(410032, at: now)
+        }
+        #endif
     }
 
     var onMetadataChanged: (@MainActor () -> Void)?
@@ -125,7 +136,9 @@ final class LibraryRepository {
     }
 
     func mediaDetails(for id: MediaID, forceRefresh: Bool = false) async throws -> MediaDetails {
-        if !forceRefresh, let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval)? in
+        if !forceRefresh,
+           !(id.kind == .movie && movieCatalogAvailability.isUnavailable(id.tmdbID)),
+           let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval)? in
             guard let record = self.mediaRecord(for: id, context: context),
                   self.isMediaRecordComplete(record) else { return nil }
             let upcoming = (record.releaseDate.map { $0 > Date() } ?? false)
@@ -157,10 +170,19 @@ final class LibraryRepository {
     private func fetchMediaDetails(for id: MediaID) async throws -> MediaDetails {
         switch id.kind {
         case .movie:
-            let fresh = try await tmdb.movieDetails(id: id.tmdbID)
-            let mapped = TMDbMappers.movie(fresh)
-            try upsertMovie(mapped, requestedID: id)
-            return .movie(merged(mapped, requestedID: id))
+            do {
+                let mapped = try await fetchCanonicalMovie(for: id)
+                try upsertMovie(mapped, requestedID: id)
+                movieCatalogAvailability.observeSuccess(id.tmdbID)
+                return .movie(merged(mapped, requestedID: id))
+            } catch {
+                if SavedMovieCatalogAvailability.isCanonicalMissing(error, for: id),
+                   await isInWatchlist(id),
+                   movieCatalogAvailability.observeMissing(id.tmdbID) {
+                    onMetadataChanged?()
+                }
+                throw error
+            }
         case .show:
             let fresh = try await tmdb.showDetails(id: id.tmdbID)
             let mapped = TMDbMappers.show(fresh)
@@ -170,6 +192,45 @@ final class LibraryRepository {
             throw AppError.featureNotImplemented("Use episodeDetails(for:) for episodes.")
         case .person:
             throw AppError.featureNotImplemented("People are not part of the v2 foundation.")
+        }
+    }
+
+    private func fetchCanonicalMovie(for id: MediaID) async throws -> MovieDetails {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES"), id.tmdbID == 410031 {
+            return MovieDetails(common: MediaCommon(id: id.tmdbID, traktID: id.traktID,
+                title: "Recoverable Catalog Fixture", overview: nil, tagline: nil, posterPath: nil, backdropPath: nil,
+                rating: nil, ratingCount: nil, genres: [], releaseDate: nil), runtimeMinutes: 100, statusRaw: "Released")
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES"), id.tmdbID == 410032 {
+            // This numeric ID also exists in the live catalog. Never let live
+            // metadata replace the single-miss fixture during the UI test.
+            throw AppError.httpStatus(code: 404, message: #"{"error":"not_found"}"#)
+        }
+        #endif
+        let fresh = try await tmdb.movieDetails(id: id.tmdbID)
+        guard fresh.id == id.tmdbID else { throw AppError.unknown("Catalog response used a different movie ID.") }
+        return TMDbMappers.movie(fresh)
+    }
+
+    func recheckKnownSavedMovieCatalog(_ items: [LibraryMovieItem]) async {
+        let byID = Dictionary(items.filter(\.isInWatchlist).map { ($0.id, $0.mediaID) }, uniquingKeysWith: { a, _ in a })
+        let batch = movieCatalogAvailability.reserveRechecks(savedIDs: Set(byID.keys))
+        for id in batch {
+            guard !Task.isCancelled, let ref = byID[id] else { break }
+            _ = try? await mediaDetails(for: ref, forceRefresh: true)
+        }
+    }
+
+    func shouldEnrichMovieArtwork(_ id: MediaID) -> Bool {
+        !movieCatalogAvailability.hasRecentMissingEvidence(id.tmdbID)
+    }
+
+    private func withMovieCatalogAvailability(_ items: [LibraryMovieItem]) -> [LibraryMovieItem] {
+        items.map { item in
+            var copy = item
+            copy.catalogUnavailable = item.isInWatchlist && movieCatalogAvailability.isUnavailable(item.id)
+            return copy
         }
     }
 
@@ -681,7 +742,7 @@ final class LibraryRepository {
 
     func savedMovieLibraryItems() -> [LibraryMovieItem]? {
         guard let scope = previewScope() else { return nil }
-        return previewStore?.movies(scope: scope)
+        return previewStore?.movies(scope: scope).map(withMovieCatalogAvailability)
     }
 
     func savedShowLibrarySnapshot() -> ShowLibrarySnapshot? {
@@ -693,7 +754,7 @@ final class LibraryRepository {
     func movieLibraryItems(revision: Int, forceRefresh: Bool = false) async throws -> [LibraryMovieItem] {
         let scope = previewScope()
         if !forceRefresh, let cachedMovieSnapshot, cachedMovieSnapshot.scope == scope, cachedMovieSnapshot.revision == revision, Date().timeIntervalSince(cachedMovieSnapshot.cachedAt) < 60 {
-            return cachedMovieSnapshot.items
+            return withMovieCatalogAvailability(cachedMovieSnapshot.items)
         }
         let epoch = snapshotEpoch
         let items = try await movieLibraryItems()
@@ -701,7 +762,7 @@ final class LibraryRepository {
         guard snapshotEpoch == epoch, previewScope() == scope else { throw CancellationError() }
         cachedMovieSnapshot = (revision, scope, .now, items)
         if let scope { previewStore?.saveMovies(items, scope: scope) }
-        return items
+        return withMovieCatalogAvailability(items)
     }
 
     func showLibraryItems() async throws -> [LibraryShowItem] {
@@ -909,7 +970,9 @@ final class LibraryRepository {
 
     /// Refresh a small watchlist batch only; no requests are tied to tile rendering.
     func refreshMissingMovieReleaseMetadata(for ids: [MediaID]) async -> Bool {
-        let candidates = ids.lazy.filter { self.metadataFreshness.needsRefresh($0.stableKey, after: 24 * 3600) }
+        let candidates = ids.lazy.filter {
+            self.shouldEnrichMovieArtwork($0) && self.metadataFreshness.needsRefresh($0.stableKey, after: 24 * 3600)
+        }
         let batch = Array(candidates.prefix(MovieReleaseLookupThrottle.maximumBatchSize))
         guard !Task.isCancelled, movieReleaseLookupThrottle.reserveBatch(candidateCount: batch.count, at: .now)
         else { return false }
