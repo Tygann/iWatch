@@ -86,13 +86,18 @@ struct ArtworkAndPresentationTests {
         var throttle = MovieReleaseLookupThrottle()
         let start = Date(timeIntervalSinceReferenceDate: 42_000)
         #expect(MovieReleaseLookupThrottle.maximumBatchSize == 6)
-        #expect(!throttle.reserveBatch(candidateCount: 0, at: start))
-        #expect(throttle.reserveBatch(candidateCount: 6, at: start))
+        let reservedEmptyBatch = throttle.reserveBatch(candidateCount: 0, at: start)
+        #expect(!reservedEmptyBatch)
+        let reservedInitialBatch = throttle.reserveBatch(candidateCount: 6, at: start)
+        #expect(reservedInitialBatch)
         for callbackSecond in [0, 1, 10, 60, 599] {
-            #expect(!throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(Double(callbackSecond))))
+            let reservedCallbackBatch = throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(Double(callbackSecond)))
+            #expect(!reservedCallbackBatch)
         }
-        #expect(throttle.reserveBatch(candidateCount: 1, at: start.addingTimeInterval(600)))
-        #expect(!throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(601)))
+        let reservedAfterCooldown = throttle.reserveBatch(candidateCount: 1, at: start.addingTimeInterval(600))
+        #expect(reservedAfterCooldown)
+        let reservedDuringSecondCooldown = throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(601))
+        #expect(!reservedDuringSecondCooldown)
     }
 
     // MARK: Artwork Loading
