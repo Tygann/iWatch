@@ -75,7 +75,6 @@ struct ProviderBrowseView: View {
 
 private struct ProviderBrowseBody: View {
     @Bindable var model: ProviderBrowseModel
-    @State private var previewsProviderMotion = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var columns: [GridItem] {
@@ -98,8 +97,7 @@ private struct ProviderBrowseBody: View {
                     LazyVGrid(columns: columns, spacing: 20) {
                         ForEach(model.providers) { provider in
                             ProviderArtworkLink(
-                                provider: provider, regionCode: model.regionCode, size: providerSize,
-                                previewsProviderMotion: previewsProviderMotion
+                                provider: provider, regionCode: model.regionCode, size: providerSize
                             )
                         }
                     }
@@ -114,7 +112,6 @@ private struct ProviderBrowseBody: View {
                 }
             }
         }
-        .task { previewsProviderMotion = await TransitionLabView.routeExperimentsAvailable() }
     }
 }
 
@@ -125,10 +122,10 @@ struct ProviderArtworkLink: View {
     let regionCode: String
     let size: CGFloat
     var showsCaption = true
-    var previewsProviderMotion = false
     @Namespace private var navigation
 
     @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @State private var logoFrame: CGRect = .zero
@@ -140,7 +137,7 @@ struct ProviderArtworkLink: View {
                     openArtworkDetail(ArtworkDetailRoute(
                         destination: .provider(provider, regionCode: regionCode),
                         flight: usesPreviewMotion ? nil : logoFlight,
-                        previewNamespace: usesPreviewMotion ? navigation : nil
+                        zoomSource: usesPreviewMotion ? ArtworkZoomSource(id: AnyHashable(provider.id), namespace: navigation) : nil
                     ))
                 } label: {
                     tile
@@ -157,7 +154,7 @@ struct ProviderArtworkLink: View {
     }
 
     private var usesPreviewMotion: Bool {
-        previewsProviderMotion && !reduceMotion && provider.logoPath != nil && openArtworkDetail != nil
+        artworkZoomEnabled && !reduceMotion && provider.logoPath != nil && openArtworkDetail != nil
     }
 
     private var tile: some View {

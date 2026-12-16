@@ -814,6 +814,82 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsTransitionLabSettingsApplyAcrossRealRoutes() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER"]
+        app.launch()
+
+        func openLab() {
+            let settings = app.buttons["Settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            settings.tap()
+            let lab = app.buttons["Transition Lab"]
+            for _ in 0..<5 {
+                if lab.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(lab.isHittable)
+            lab.tap()
+        }
+        func choose(_ style: String) {
+            let navigation = app.buttons["transition-lab-navigation"]
+            XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+            navigation.tap()
+            app.buttons[style].tap()
+        }
+        func back() {
+            let item = app.navigationBars.buttons["BackButton"]
+            let button = item.exists ? item : app.navigationBars.buttons.firstMatch
+            XCTAssertTrue(button.exists)
+            button.tap()
+        }
+        func exitLab() {
+            back()
+            back()
+        }
+
+        openLab()
+        choose("Zoom")
+        XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
+        exitLab()
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        movie.tap()
+        let movieDetail = app.buttons["Viewing status: Watchlist"]
+        XCTAssertTrue(movieDetail.waitForExistence(timeout: 5))
+        back()
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        XCTAssertTrue(movieDetail.waitForNonExistence(timeout: 5))
+
+        openLab()
+        XCTAssertTrue(app.buttons["transition-lab-navigation"].label.contains("Zoom")
+                      || (app.buttons["transition-lab-navigation"].value as? String) == "Zoom")
+        choose("Crossfade")
+        XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
+        exitLab()
+
+        app.tabBars.buttons["Search"].tap()
+        let service = app.buttons["Fixture Service"]
+        XCTAssertTrue(service.waitForExistence(timeout: 5))
+        service.tap()
+        let providerHeader = app.staticTexts["provider-header-name"]
+        XCTAssertTrue(providerHeader.waitForExistence(timeout: 5))
+        back()
+        XCTAssertTrue(service.waitForExistence(timeout: 5))
+        XCTAssertTrue(providerHeader.waitForNonExistence(timeout: 5))
+
+        app.tabBars.buttons["Shows"].tap()
+        let banner = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        banner.tap()
+        let markWatched = app.buttons["Mark Watched"]
+        XCTAssertTrue(markWatched.waitForExistence(timeout: 5))
+        back()
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        XCTAssertTrue(markWatched.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testSettingsNavigation() throws {
         let app = XCUIApplication()
         app.launchArguments.append("UITEST_MODE")
