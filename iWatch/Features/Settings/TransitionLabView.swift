@@ -1,5 +1,6 @@
 import StoreKit
 import SwiftUI
+import UIKit
 
 enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
     case automatic, zoom, crossFade
@@ -33,32 +34,9 @@ enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
 
 /// Internal-only controls for SwiftUI navigation and a separate local effects sample.
 struct TransitionLabView: View {
-    private enum Effect: String, CaseIterable, Identifiable {
-        case iWatch = "iWatch Baseline"
-        case fade = "Fade"
-        case blur = "Blur Replace"
-        case slide = "Slide"
-        case push = "Push"
-        case scale = "Scale"
-
-        var id: Self { self }
-
-        var transition: AnyTransition {
-            switch self {
-            case .iWatch, .fade: .opacity
-            case .blur: AnyTransition(.blurReplace)
-            case .slide: .slide
-            case .push: .push(from: .trailing)
-            case .scale: .scale
-            }
-        }
-    }
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(ArtworkNavigationStyle.storageKey) private var navigationStyle: ArtworkNavigationStyle = .automatic
     @AppStorage(ArtworkNavigationStyle.slideKey) private var slidesArtwork = true
-    @State private var effect: Effect = .iWatch
-    @State private var replay = 0
 
     static func isAvailable() async -> Bool {
         #if DEBUG
@@ -98,25 +76,18 @@ struct TransitionLabView: View {
                 Text(navigationExplanation)
             }
             Section {
-                Picker("Sample Effect", selection: $effect) {
-                    ForEach(Effect.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(ArtworkLabSample.allCases) { sample in
+                    ArtworkLabSampleLink(sample: sample)
                 }
-                MockTransition(effect: effect, reduceMotion: reduceMotion)
-                    .id(replay)
-                    .frame(height: 220)
-                    .accessibilityHidden(true)
-                Button("Replay") { replay += 1 }
             } header: {
-                Text("Local Sample Only")
+                Text("Try It")
             } footer: {
-                Text(effect == .iWatch
-                     ? "Mock of iWatch’s 150 ms fade and 270 ms poster slide."
-                     : "SwiftUI transition at 270 ms. The same mock screens are used for every effect.")
+                Text("These local samples use the same navigation settings as iWatch. Open either one, then tap Back or try a swipe.")
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle("Transition Lab")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: effect) { _, _ in replay += 1 }
     }
 
     private var navigationExplanation: String {
@@ -131,99 +102,125 @@ struct TransitionLabView: View {
         }
     }
 
-    private struct MockTransition: View {
-        let effect: Effect
-        let reduceMotion: Bool
-        @State private var detail = false
-        @State private var faded = false
-        @State private var posterArrived = false
+}
 
-        var body: some View {
-            GeometryReader { geometry in
-                let source = CGPoint(x: geometry.size.width * 0.38, y: 94)
-                let destination = CGPoint(x: geometry.size.width * 0.19, y: 139)
-                let baseline = effect == .iWatch && !reduceMotion
+/// Local only: these fixtures never load TMDB, Trakt, or the user library.
+enum ArtworkLabSample: String, CaseIterable, Identifiable {
+    case poster, service
+    var id: String { rawValue }
+    var title: String { self == .poster ? "Sample Poster" : "Sample Service" }
+    var size: CGSize { self == .poster ? CGSize(width: 58, height: 87) : CGSize(width: 58, height: 58) }
+    var radius: CGFloat { self == .poster ? 9 : 13 }
 
-                ZStack {
-                    if detail {
-                        screen(detail: true, showsPoster: !baseline)
-                            .opacity(baseline && !faded ? 0.25 : 1)
-                            .transition(baseline ? .identity : effect.transition)
-                            .zIndex(1)
-                    } else {
-                        screen(detail: false, showsPoster: !baseline)
-                            .transition(baseline ? .identity : effect.transition)
-                    }
-                    if baseline {
-                        poster
-                            .frame(width: posterArrived ? 76 : 61, height: posterArrived ? 108 : 87)
-                            .position(posterArrived ? destination : source)
-                            .zIndex(2)
-                    }
-                }
-                .clipShape(.rect(cornerRadius: 14))
-            }
-            .task {
-                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-                if reduceMotion {
-                    detail = true
-                } else if effect == .iWatch {
-                    detail = true
-                    do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-                    withAnimation(.easeOut(duration: 0.15)) { faded = true }
-                    withAnimation(.easeInOut(duration: 0.27)) { posterArrived = true }
-                } else {
-                    withAnimation(.easeInOut(duration: 0.27)) { detail = true }
-                }
-            }
-        }
-
-        private var poster: some View {
-            RoundedRectangle(cornerRadius: 9)
-                .fill(LinearGradient(colors: [.teal, .blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay {
-                    Image(systemName: "mountain.2.fill")
-                        .font(.title2)
-                        .foregroundStyle(.white)
-                }
-        }
-
-        private func screen(detail: Bool, showsPoster: Bool) -> some View {
-            GeometryReader { geometry in
-                let width = geometry.size.width
-                ZStack(alignment: .topLeading) {
-                    Color(uiColor: .secondarySystemGroupedBackground)
-                    if detail {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(.indigo.gradient)
-                            .frame(height: 76)
-                            .padding(10)
-                        if showsPoster {
-                            poster.frame(width: 76, height: 108).position(x: width * 0.19, y: 139)
-                        }
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("Blue Horizon").font(.headline)
-                            Text("Movie · 2026").font(.caption).foregroundStyle(.secondary)
-                            Text("A journey beyond the familiar.").font(.caption2).foregroundStyle(.secondary)
-                        }
-                        .padding(.leading, width * 0.19 + 48)
-                        .padding(.trailing, 8)
-                        .padding(.top, 97)
-                    } else {
-                        Text("Discover").font(.headline).padding(10)
-                        ForEach([0.14, 0.62, 0.86], id: \.self) { fraction in
-                            RoundedRectangle(cornerRadius: 9)
-                                .fill(.purple.opacity(0.28).gradient)
-                                .frame(width: 48, height: 87)
-                                .position(x: width * fraction, y: 94)
-                        }
-                        if showsPoster {
-                            poster.frame(width: 61, height: 87).position(x: width * 0.38, y: 94)
-                        }
-                        Text("Blue Horizon").font(.caption).position(x: width * 0.38, y: 151)
-                    }
-                }
+    @MainActor var artwork: UIImage {
+        let frame = CGRect(origin: .zero, size: size)
+        return UIGraphicsImageRenderer(size: size).image { renderer in
+            (self == .poster ? UIColor.systemIndigo : UIColor.systemTeal).setFill()
+            renderer.fill(frame)
+            UIColor.white.setFill()
+            if self == .poster {
+                renderer.fill(CGRect(x: 12, y: 17, width: 7, height: 54))
+                renderer.fill(CGRect(x: 24, y: 44, width: 23, height: 7))
+            } else {
+                let play = UIBezierPath()
+                play.move(to: CGPoint(x: 23, y: 17))
+                play.addLine(to: CGPoint(x: 42, y: 29))
+                play.addLine(to: CGPoint(x: 23, y: 41))
+                play.close()
+                play.fill()
             }
         }
     }
+}
+
+private struct ArtworkLabSampleLink: View {
+    let sample: ArtworkLabSample
+    @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var navigation
+    @State private var frame: CGRect = .zero
+
+    var body: some View {
+        Button {
+            let source = artworkZoomEnabled ? ArtworkZoomSource(id: AnyHashable(sample), namespace: navigation) : nil
+            let flight = (!artworkZoomEnabled && !reduceMotion && !frame.isEmpty)
+                ? MoviePosterFlight(path: sample.id, artwork: sample.artwork, source: frame, sourceCornerRadius: sample.radius)
+                : nil
+            openArtworkDetail?(ArtworkDetailRoute(destination: .labSample(sample), flight: flight, zoomSource: source))
+        } label: {
+            HStack(spacing: 14) {
+                if artworkZoomEnabled {
+                    image.matchedTransitionSource(id: sample, in: navigation)
+                } else {
+                    image.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+                }
+                Text(sample.title)
+            }
+        }
+        .accessibilityIdentifier("transition-lab-sample-\(sample.id)")
+    }
+
+    private var image: some View {
+        Image(uiImage: sample.artwork)
+            .resizable()
+            .frame(width: sample.size.width, height: sample.size.height)
+            .clipShape(.rect(cornerRadius: sample.radius))
+            .accessibilityHidden(true)
+    }
+}
+
+struct ArtworkLabSampleDetail: View {
+    let sample: ArtworkLabSample
+    let flight: MoviePosterFlight?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var target: CGRect = .zero
+    @State private var arrived = false
+    @State private var finished = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(uiImage: sample.artwork)
+                .resizable()
+                .frame(width: sample.size.width * 2, height: sample.size.height * 2)
+                .clipShape(.rect(cornerRadius: sample.radius * 1.4))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in target = frame }
+                .opacity(flying ? 0 : 1)
+                .accessibilityHidden(true)
+            Text(sample.title).font(.title2.bold())
+                .accessibilityIdentifier("transition-lab-detail-\(sample.id)")
+            Text("Swipe from the edge or tap Back.")
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 32)
+        .overlay {
+            if let flight, flying {
+                GeometryReader { geometry in
+                    let origin = geometry.frame(in: .global).origin
+                    let rect = (arrived ? target : flight.source).offsetBy(dx: -origin.x, dy: -origin.y)
+                    Image(uiImage: flight.artwork)
+                        .resizable()
+                        .frame(width: rect.width, height: rect.height)
+                        .clipShape(.rect(cornerRadius: arrived ? sample.radius * 1.4 : sample.radius))
+                        .position(x: rect.midX, y: rect.midY)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .task(id: !target.isEmpty) {
+            guard flying else { return }
+            do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
+            withAnimation(.easeInOut(duration: 0.27), completionCriteria: .removed) {
+                arrived = true
+            } completion: {
+                finished = true
+            }
+        }
+        .navigationTitle(sample.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var flying: Bool { flight != nil && !target.isEmpty && !reduceMotion && !finished }
 }

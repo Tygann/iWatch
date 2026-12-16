@@ -850,9 +850,21 @@ final class iWatchUITests: XCTestCase {
             close.tap()
         }
 
+        func trySample(_ kind: String) {
+            let entry = app.buttons["transition-lab-sample-\(kind)"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            entry.tap()
+            let detail = app.staticTexts["transition-lab-detail-\(kind)"]
+            XCTAssertTrue(detail.waitForExistence(timeout: 5))
+            back()
+            XCTAssertTrue(entry.waitForExistence(timeout: 5))
+            XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
+        }
+
         openLab()
         choose("Zoom")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
+        trySample("poster")
         exitLab()
         let movie = app.buttons["UI Test Movie"]
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
@@ -868,6 +880,7 @@ final class iWatchUITests: XCTestCase {
                       || (app.buttons["transition-lab-navigation"].value as? String) == "Zoom")
         choose("Crossfade")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
+        trySample("service")
         exitLab()
 
         app.tabBars.buttons["Search"].tap()
