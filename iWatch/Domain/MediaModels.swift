@@ -342,6 +342,24 @@ nonisolated struct MovieCatalogReleaseEvidence: Codable, Equatable {
         return Self.prefix + String(decoding: data, as: UTF8.self)
     }
 
+    /// Recover day precision for legacy Gregorian catalog rows without rewriting the store.
+    /// The legacy Trakt year writer used local New Year midnight; it can appear on
+    /// December 31 or January 1 after crossing time zones. Never infer precision for
+    /// those ambiguous instants, or override an explicit versioned "no day" record.
+    static func hasUsableDay(
+        date: Date?, stored: String?, importCalendar: Calendar = .current
+    ) -> Bool {
+        guard let date else { return false }
+        if stored?.hasPrefix(prefix) == true {
+            return Self(stored: stored).hasVerifiedDay
+        }
+        guard [.gregorian, .iso8601].contains(importCalendar.identifier) else { return false }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let parts = utc.dateComponents([.month, .day], from: date)
+        return !((parts.month == 12 && parts.day == 31) || (parts.month == 1 && parts.day == 1))
+    }
+
     static func preservingDay(_ cached: Date?, fromTraktYear year: Int?, calendar: Calendar = .current) -> Date? {
         cached ?? year.flatMap { calendar.date(from: DateComponents(year: $0)) }
     }
@@ -349,8 +367,8 @@ nonisolated struct MovieCatalogReleaseEvidence: Codable, Equatable {
     static func preferredMetadata(
         first: (date: Date?, status: String?), second: (date: Date?, status: String?)
     ) -> (date: Date?, status: String?) {
-        let firstVerified = first.date != nil && Self(stored: first.status).hasVerifiedDay
-        let secondVerified = second.date != nil && Self(stored: second.status).hasVerifiedDay
+        let firstVerified = hasUsableDay(date: first.date, stored: first.status)
+        let secondVerified = hasUsableDay(date: second.date, stored: second.status)
         if firstVerified && secondVerified {
             return (first.date ?? .distantPast) >= (second.date ?? .distantPast) ? first : second
         }
@@ -363,25 +381,31 @@ nonisolated struct MovieCatalogReleaseEvidence: Codable, Equatable {
 
 nonisolated enum MovieReleaseTiming: Equatable {
     case datedUpcoming(Date)
+    case yearOnlyUpcoming(Int)
     case undatedUpcoming
     case released
     case unknown
 
-    init(date: Date?, status: MovieReleaseStatus?, now: Date, calendar: Calendar) {
+    init(date: Date?, status: MovieReleaseStatus?, now: Date, calendar: Calendar, yearHint: Int? = nil) {
         if status == .cancelled {
             self = .unknown
         } else if let date, calendar.startOfDay(for: date) >= calendar.startOfDay(for: now) {
             self = .datedUpcoming(date)
+        } else if status == .released {
+            self = .released
+        } else if let yearHint,
+                  status == .unreleased || yearHint > calendar.component(.year, from: now) {
+            self = .yearOnlyUpcoming(yearHint)
         } else if status == .unreleased {
             self = .undatedUpcoming
-        } else if date != nil || status == .released {
+        } else if date != nil {
             self = .released
         } else {
             self = .unknown
         }
     }
 
-    func label(now: Date, calendar: Calendar) -> String? {
+    func label(now: Date, calendar: Calendar, yearHint: Int? = nil) -> String? {
         switch self {
         case let .datedUpcoming(date):
             let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
@@ -393,7 +417,9 @@ nonisolated enum MovieReleaseTiming: Equatable {
                 format = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
             }
             return date.formatted(format)
-        case .undatedUpcoming, .unknown: return "Date TBD"
+        case let .yearOnlyUpcoming(year): return String(year)
+        case .undatedUpcoming: return "Date TBD"
+        case .unknown: return yearHint.map(String.init) ?? "Date TBD"
         case .released: return nil
         }
     }
@@ -419,10 +445,13 @@ nonisolated struct MovieWatchlistReleaseGroups {
 
     init(items: [LibraryMovieItem], now: Date, calendar: Calendar) {
         var dated: [(LibraryMovieItem, Date)] = []
+        var yearOnly: [LibraryMovieItem] = []
         var undated: [LibraryMovieItem] = []
         for item in items {
-            switch MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus, now: now, calendar: calendar) {
+            switch MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus, now: now,
+                                      calendar: calendar, yearHint: item.releaseYearHint(in: calendar)) {
             case let .datedUpcoming(date): dated.append((item, date))
+            case .yearOnlyUpcoming: yearOnly.append(item)
             case .undatedUpcoming: undated.append(item)
             case .released: toWatch.append(item)
             case .unknown: unknown.append(item)
@@ -432,7 +461,7 @@ nonisolated struct MovieWatchlistReleaseGroups {
             let first = calendar.startOfDay(for: $0.element.1)
             let second = calendar.startOfDay(for: $1.element.1)
             return first == second ? $0.offset < $1.offset : first < second
-        }.map { $0.element.0 } + undated
+        }.map { $0.element.0 } + yearOnly + undated
     }
 }
 
@@ -449,6 +478,11 @@ struct LibraryMovieItem: Codable, Identifiable, Equatable, Sendable {
     var releaseDayVerified: Bool? = nil
 
     var verifiedReleaseDate: Date? { releaseDayVerified == true ? releaseDate : nil }
+
+    func releaseYearHint(in calendar: Calendar) -> Int? {
+        guard verifiedReleaseDate == nil, let releaseDate else { return nil }
+        return calendar.component(.year, from: releaseDate)
+    }
 
     var id: Int { mediaID.id }
 

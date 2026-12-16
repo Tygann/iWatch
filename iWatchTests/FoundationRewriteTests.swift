@@ -2330,6 +2330,52 @@ struct FoundationRewriteTests {
     }
 
     @Test
+    func movieSnapshotRecoversLegacyCatalogDayAndGroupsYearOnlyEvidenceWithoutInventingDates() async throws {
+        let persistence = makePersistence()
+        let context = persistence.makeContext()
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let now = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 16)))
+        let realFuture = try #require(utc.date(from: DateComponents(year: 2027, month: 12, day: 15)))
+        let realPast = try #require(utc.date(from: DateComponents(year: 2024, month: 6, day: 15)))
+        let futureYear = try #require(utc.date(from: DateComponents(year: 2027)))
+        let currentYear = try #require(utc.date(from: DateComponents(year: 2026)))
+        let pastYear = try #require(utc.date(from: DateComponents(year: 2024)))
+        let actualJanuary = MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Planned").stored
+        let explicitMissingDay = MovieCatalogReleaseEvidence(hasVerifiedDay: false, providerStatus: nil).stored
+        var originalZone = utc
+        originalZone.timeZone = try #require(TimeZone(identifier: "Pacific/Kiritimati"))
+        let legacyShiftedYear = try #require(originalZone.date(from: DateComponents(year: 2027)))
+        #expect(!MovieCatalogReleaseEvidence.hasUsableDay(date: legacyShiftedYear, stored: nil, importCalendar: utc))
+
+        let fixtures: [(Int, Date?, String?)] = [
+            (1, realFuture, nil), (2, realPast, nil),
+            (3, futureYear, nil), (4, currentYear, nil), (5, pastYear, nil),
+            (6, futureYear, "Released"), (7, nil, "In Production"),
+            (8, futureYear, actualJanuary), (9, realFuture, explicitMissingDay),
+        ]
+        for (id, date, status) in fixtures {
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: "Fixture \(id)", releaseDate: date, statusRaw: status))
+            context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
+        }
+        try context.save()
+
+        let items = try await LibrarySnapshotReader(persistence: persistence).movieItems().sorted { $0.id < $1.id }
+        let groups = MovieWatchlistReleaseGroups(items: items, now: now, calendar: utc)
+        #expect(groups.comingUp.map(\.id) == [8, 1, 3, 9, 7])
+        #expect(groups.toWatch.map(\.id) == [2, 6])
+        #expect(groups.unknown.map(\.id) == [4, 5])
+        #expect(items.first { $0.id == 1 }?.verifiedReleaseDate == realFuture)
+        #expect(items.first { $0.id == 3 }?.verifiedReleaseDate == nil)
+        #expect(items.first { $0.id == 8 }?.verifiedReleaseDate == futureYear)
+        let yearOnly = MovieReleaseTiming(date: nil, status: nil, now: now, calendar: utc, yearHint: 2027)
+        #expect(yearOnly.label(now: now, calendar: utc) == "2027")
+        #expect(MovieReleaseTiming.unknown.label(now: now, calendar: utc, yearHint: 2026) == "2026")
+        let kept = MovieCatalogReleaseEvidence.preferredMetadata(first: (futureYear, nil), second: (realPast, nil))
+        #expect(kept.date == realPast)
+    }
+
+    @Test
     func showLibraryIncludesHistoryOnlyItems() async throws {
         let persistence = makePersistence()
         let context = persistence.makeContext()

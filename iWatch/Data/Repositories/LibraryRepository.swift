@@ -1065,10 +1065,10 @@ final class LibraryRepository {
             existing.rating = movie.common.rating
             existing.ratingCount = movie.common.ratingCount
             existing.genres = movie.common.genres
-            let prior = MovieCatalogReleaseEvidence(stored: existing.statusRaw)
+            let priorHadDay = MovieCatalogReleaseEvidence.hasUsableDay(date: existing.releaseDate, stored: existing.statusRaw)
             // Keep an imported year for the existing year display/sort, but
             // never turn it into a confirmed day when TMDB gives no date.
-            existing.releaseDate = movie.common.releaseDate ?? (prior.hasVerifiedDay ? nil : existing.releaseDate)
+            existing.releaseDate = movie.common.releaseDate ?? (priorHadDay ? nil : existing.releaseDate)
             existing.runtimeMinutes = movie.runtimeMinutes
             existing.statusRaw = status
             existing.updatedAt = .now

@@ -407,10 +407,11 @@ final class iWatchUITests: XCTestCase {
         let soon = app.buttons["Soon Catalog Release"]
         let later = app.buttons["Later Catalog Release"]
         let undated = app.buttons["Planned With No Date"]
-        XCTAssertTrue(soon.exists)
+        XCTAssertTrue(soon.exists, "A legacy catalog day must be grouped before opening Details")
         XCTAssertTrue(later.exists)
         XCTAssertTrue(undated.exists)
         XCTAssertLessThan(soon.frame.minX, later.frame.minX)
+        XCTAssertLessThan(later.frame.minX, undated.frame.minX)
         XCTAssertLessThan(later.frame.minX, undated.frame.minX)
         XCTAssertTrue(app.staticTexts["In 3 days"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "Planned With No Date").count, 1)
