@@ -398,6 +398,47 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsConfirmedMissingMovieIsSeparateAndRetryRestoresSameSavedTile() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_UNAVAILABLE_SAVED_MOVIES"]
+        app.launch()
+
+        let pending = app.buttons["actionable-movie-410032"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 8))
+        XCTAssertEqual(pending.label, "Single Miss Catalog Fixture")
+        XCTAssertTrue(pending.isHittable, "A single missing observation must leave the saved tile actionable")
+        let actionable = app.buttons.matching(identifier: "actionable-movie-410031")
+        XCTAssertEqual(actionable.count, 0)
+        let unavailable = app.staticTexts["saved-movies-unavailable"]
+        for _ in 0..<5 {
+            if unavailable.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(unavailable.isHittable)
+        XCTAssertTrue(app.descendants(matching: .any)["unavailable-movie-410031"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Remove Recoverable Catalog Fixture"].exists)
+        app.buttons["Retry Recoverable Catalog Fixture"].tap()
+
+        XCTAssertTrue(unavailable.waitForNonExistence(timeout: 8))
+        let recovered = actionable.firstMatch
+        let toWatch = app.staticTexts["To Watch"]
+        let movieScroll = app.scrollViews.firstMatch
+        XCTAssertTrue(movieScroll.exists)
+        // Retry removes the bottom section and can leave Movies at its old scroll
+        // anchor. Return to To Watch and materialize both tiles in the lazy grid.
+        for _ in 0..<8 {
+            if toWatch.isHittable && recovered.isHittable && pending.isHittable { break }
+            movieScroll.swipeDown(velocity: .fast)
+        }
+        XCTAssertTrue(toWatch.isHittable, "Return to the actionable To Watch section")
+        XCTAssertTrue(recovered.isHittable, "The original saved movie must return to the actionable grid")
+        XCTAssertEqual(actionable.count, 1)
+        XCTAssertTrue(pending.isHittable, "Retrying a different movie must not quarantine this single-miss tile")
+        XCTAssertEqual(pending.label, "Single Miss Catalog Fixture")
+        XCTAssertFalse(app.descendants(matching: .any)["unavailable-movie-410032"].firstMatch.exists)
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]

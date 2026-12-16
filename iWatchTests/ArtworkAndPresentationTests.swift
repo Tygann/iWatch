@@ -32,6 +32,52 @@ struct ArtworkAndPresentationTests {
         #expect(MovieCatalogLookupOutcome(error: AppError.decoding(URLError(.badServerResponse))) == .decoding)
     }
 
+    @MainActor
+    @Test
+    func savedCatalogMovieNeedsTwoCanonicalMissingResponsesAndRecoversOnSameID() {
+        let movie = MediaID(kind: .movie, id: 42)
+        let valid = AppError.httpStatus(code: 404, message: #"{"error":"not_found"}"#)
+        #expect(SavedMovieCatalogAvailability.isCanonicalMissing(valid, for: movie))
+        #expect(!SavedMovieCatalogAvailability.isCanonicalMissing(valid, for: MediaID(kind: .show, id: 42)))
+        for error in [AppError.httpStatus(code: 404, message: "<html>not found</html>"),
+                      AppError.httpStatus(code: 403, message: #"{"error":"not_found"}"#),
+                      AppError.httpStatus(code: 429, message: nil),
+                      AppError.decoding(URLError(.badServerResponse)),
+                      AppError.network("timeout")] {
+            #expect(!SavedMovieCatalogAvailability.isCanonicalMissing(error, for: movie))
+        }
+
+        let store = SavedMovieCatalogAvailability(defaults: nil)
+        let start = Date(timeIntervalSinceReferenceDate: 5000)
+        #expect(!store.observeMissing(42, at: start))
+        #expect(!store.isUnavailable(42))
+        #expect(!store.observeMissing(42, at: start.addingTimeInterval(10)))
+        #expect(!store.isUnavailable(42))
+        #expect(store.observeMissing(42, at: start.addingTimeInterval(901)))
+        #expect(store.isUnavailable(42))
+        #expect(!store.observeSuccess(11, at: start.addingTimeInterval(902)))
+        #expect(store.isUnavailable(42))
+        #expect(store.observeSuccess(42, at: start.addingTimeInterval(902)))
+        #expect(!store.isUnavailable(42))
+        #expect(!store.observeMissing(42, at: start.addingTimeInterval(1000)))
+    }
+
+    @MainActor
+    @Test
+    func scheduledCatalogRechecksUseOnlyKnownSavedIDsAndRespectBatchAndPerIDBackoff() {
+        let store = SavedMovieCatalogAvailability(defaults: nil)
+        let start = Date(timeIntervalSinceReferenceDate: 5000)
+        for id in 1...6 { store.observeMissing(id, at: start.addingTimeInterval(Double(id))) }
+        let due = start.addingTimeInterval(1900)
+        let reserved = store.reserveRechecks(savedIDs: [1, 2, 3, 4, 50], at: due)
+        #expect(reserved == [1, 2, 3])
+        #expect(store.reserveRechecks(savedIDs: [1, 2, 3, 4], at: due.addingTimeInterval(60)).isEmpty)
+        #expect(store.observeMissing(1, at: due.addingTimeInterval(10)))
+        #expect(store.isUnavailable(1))
+        #expect(!store.reserveRechecks(savedIDs: [1, 4, 50], at: due.addingTimeInterval(1850)).contains(1))
+        #expect(store.reserveRechecks(savedIDs: [1], at: due.addingTimeInterval(86420)) == [1])
+    }
+
     // MARK: Artwork Loading
 
     @Test

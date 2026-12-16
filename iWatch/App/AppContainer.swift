@@ -588,6 +588,16 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         watchedAt: Calendar.current.date(byAdding: .day, value: -3, to: .now) ?? .now
     )
 
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+        for (id, name) in [(410031, "Recoverable Catalog Fixture"), (410032, "Single Miss Catalog Fixture")] {
+            let ref = MediaID(kind: .movie, id: id)
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: name))
+            context.insert(WatchlistRecord(mediaID: ref, isInWatchlist: true))
+        }
+    }
+    #endif
+
     context.insert(movie)
     context.insert(watchedMovie)
     context.insert(show)
