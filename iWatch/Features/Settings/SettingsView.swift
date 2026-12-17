@@ -130,10 +130,10 @@ struct SettingsView: View {
 
             if englishDub.isAvailable {
                 Toggle(isOn: $prefersEnglishDubs) {
-                    SettingsNavigationLabel(title: "Prefer English dubs", systemImage: "waveform", tint: .indigo)
+                    SettingsNavigationLabel(title: "Track English Dubs", systemImage: "waveform", tint: .indigo)
                 }
                 .accessibilityIdentifier("prefer-english-dubs")
-                .accessibilityHint("Uses a matched English dub date when available.")
+                .accessibilityHint("Use English dub release dates when available.")
             }
 
             NavigationLink {

@@ -127,6 +127,7 @@ final class iWatchUITests: XCTestCase {
                 app.swipeUp()
             }
             XCTAssertTrue(toggle.isHittable)
+            XCTAssertTrue(toggle.label.contains("Track English Dubs"))
             return toggle
         }
 
