@@ -11,9 +11,11 @@
   // Request traces can carry search terms or the upstream URL. Use aggregate
   // Worker metrics; never collect per-request traces for this relay.
   "observability": { "enabled": false },
-  "vars": { "ANIMESCHEDULE_ENABLED": "0" },
+  "vars": { "ANIMESCHEDULE_ENABLED": "0", "ANIMESCHEDULE_V2_ENABLED": "0" },
   "ratelimits": [
     { "name": "CLIENT_LIMIT", "namespace_id": "687124313", "simple": { "limit": 150, "period": 60 } },
-    { "name": "EDGE_LIMIT", "namespace_id": "687124314", "simple": { "limit": 500, "period": 60 } }
+    { "name": "EDGE_LIMIT", "namespace_id": "687124314", "simple": { "limit": 500, "period": 60 } },
+    { "name": "DUB_CLIENT_LIMIT", "namespace_id": "687124315", "simple": { "limit": 12, "period": 60 } },
+    { "name": "DUB_UPSTREAM_LIMIT", "namespace_id": "687124316", "simple": { "limit": 24, "period": 60 } }
   ]
 }
