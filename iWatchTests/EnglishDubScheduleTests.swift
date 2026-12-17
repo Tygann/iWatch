@@ -71,26 +71,22 @@ struct EnglishDubScheduleTests {
     }
 
     @Test
-    func blackCloverPilotMatchesOnlyVerifiedSeasonEpisodeAndWindow() throws {
-        let iso = ISO8601DateFormatter()
-        let expected = try #require(iso.date(from: "2026-12-19T15:00:00Z"))
-        let outside = try #require(iso.date(from: "2026-12-20T00:00:00Z"))
-        let route = "black-clover-2nd-season"
-        let schedule = BlackCloverDubPilot.schedule(from: [
-            .init(providerRoute: route, firstEpisode: 10, lastEpisode: 10, scheduledAt: expected),
-            .init(providerRoute: route, firstEpisode: 10, lastEpisode: 10, scheduledAt: outside),
-            .init(providerRoute: route, firstEpisode: 9, lastEpisode: 10, scheduledAt: expected.addingTimeInterval(-3600)),
-            .init(providerRoute: "black-clover", firstEpisode: 10, lastEpisode: 10, scheduledAt: expected.addingTimeInterval(-3600)),
-            .init(providerRoute: route, firstEpisode: 11, lastEpisode: 11, scheduledAt: expected)
+    func resolvedScheduleSupportsMultipleTitlesAndRejectsConflictsAndSpecials() {
+        let expected = now.addingTimeInterval(86400)
+        let schedule = EnglishDubSchedule(resolvedEntries: [
+            .init(tmdbShowID: 73223, season: 2, episode: 10, scheduledAt: expected),
+            .init(tmdbShowID: 17, season: 3, episode: 4, scheduledAt: expected),
+            .init(tmdbShowID: 17, season: 3, episode: 4, scheduledAt: expected),
+            .init(tmdbShowID: 17, season: 3, episode: 5, scheduledAt: expected),
+            .init(tmdbShowID: 17, season: 3, episode: 5, scheduledAt: expected.addingTimeInterval(3600)),
+            .init(tmdbShowID: 17, season: 0, episode: 1, scheduledAt: expected)
         ])
-        #expect(BlackCloverDubPilot.contains(expected))
-        #expect(BlackCloverDubPilot.expiresAt == outside)
-        #expect(!BlackCloverDubPilot.contains(outside))
         #expect(schedule.scheduledDate(showID: 73223, season: 2, episode: 10) == expected)
-        #expect(schedule.scheduledDate(showID: 73223, season: 2, episode: 11) == nil)
-        #expect(schedule.scheduledDate(showID: 73223, season: 1, episode: 10) == nil)
-        #expect(schedule.scheduledDate(showID: 73223, season: 2, episode: 180) == nil)
-        #expect(schedule.scheduledDate(showID: 73224, season: 2, episode: 10) == nil)
+        #expect(schedule.scheduledDate(showID: 17, season: 3, episode: 4) == expected)
+        #expect(schedule.scheduledDate(showID: 17, season: 3, episode: 5) == nil)
+        #expect(schedule.scheduledDate(showID: 17, season: 0, episode: 1) == nil)
+        #expect(schedule.scheduledDate(showID: 17, season: 2, episode: 4) == nil)
+        #expect(schedule.scheduledDate(showID: 999, season: 3, episode: 4) == nil)
     }
 
     private func makeShow(id: Int, disposition: ShowDisposition = .active) -> LibraryShowItem {

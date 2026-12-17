@@ -36,7 +36,6 @@ class DubPilotBuildTest(unittest.TestCase):
                 "CI_COMMIT": REV,
                 "IWATCH_DUB_PILOT_COMMIT": REV,
                 "CHECKOUT_REV": REV,
-                "CLOCK": "1797206400",
             }
             for key, invalid in {
                 "CI_XCODE_CLOUD": "",
@@ -45,7 +44,6 @@ class DubPilotBuildTest(unittest.TestCase):
                 "CI_COMMIT": "wrong-build",
                 "IWATCH_DUB_PILOT_COMMIT": "YES",
                 "CHECKOUT_REV": "different-checkout",
-                "CLOCK": "1797724800",
             }.items():
                 with self.subTest(key=key):
                     plist.write_text("unchanged")
