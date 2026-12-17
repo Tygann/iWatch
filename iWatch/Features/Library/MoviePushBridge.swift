@@ -243,7 +243,9 @@ private struct ArtworkDetailNavigation: ViewModifier {
         var instant = flight != nil
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if !reduceMotion, arguments.contains("UITEST_MODE"), arguments.contains("UITEST_MOVIE_INSTANT_PUSH") {
+        // The mixed movie/episode smoke test requests instant movie pushes only.
+        if !reduceMotion, arguments.contains("UITEST_MODE"), arguments.contains("UITEST_MOVIE_INSTANT_PUSH"),
+           case let .media(ref) = requested.destination, ref.kind == .movie {
             instant = true
         }
         #endif
