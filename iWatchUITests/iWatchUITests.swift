@@ -112,7 +112,7 @@ final class iWatchUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         let original = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
         let upcoming = app.buttons.matching(NSPredicate(
-            format: "label == %@ AND value BEGINSWITH %@", "UI Test Show", "Dub scheduled"
+            format: "label == %@ AND value MATCHES %@", "UI Test Show", "[678] days"
         )).firstMatch
 
         func openPreference() -> XCUIElement {
@@ -141,7 +141,7 @@ final class iWatchUITests: XCTestCase {
         setSettingsSwitch(openPreference(), on: true)
         closeSettings()
         XCTAssertTrue(app.buttons["Coming Up"].waitForExistence(timeout: 8))
-        XCTAssertTrue(upcoming.waitForExistence(timeout: 8), "The matched show should carry its schedule in Coming Up.")
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 8), "The matched dub must show only the ordinary countdown in Coming Up.")
         XCTAssertFalse(original.exists)
 
         setSettingsSwitch(openPreference(), on: false)

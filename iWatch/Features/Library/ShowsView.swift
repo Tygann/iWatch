@@ -245,7 +245,7 @@ private struct ShowsViewBody: View {
                                                                     schedule: englishDub.schedule,
                                                                     now: dubReferenceDate),
            let days = model.airLabel(for: scheduledAt) {
-            return "Dub scheduled · \(days)"
+            return days
         }
         return model.nextAirLabel(for: item)
     }
