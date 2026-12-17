@@ -222,7 +222,18 @@ final class AppContainer {
     static func uiTest() -> AppContainer {
         let config = AppConfig.load()
         let cacheService = CacheService.default
-        let apiClient = APIClient.makeDefault(cacheService: cacheService)
+        let apiClient: APIClient
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_CROSSFADE_PROBE") {
+            let offline = URLSessionConfiguration.ephemeral
+            offline.protocolClasses = [CrossfadeProbeCatalog.self]
+            apiClient = APIClient(session: URLSession(configuration: offline))
+        } else {
+            apiClient = APIClient.makeDefault(cacheService: cacheService)
+        }
+        #else
+        apiClient = APIClient.makeDefault(cacheService: cacheService)
+        #endif
 
         let imageService = ImageService()
         let persistence = try! Persistence(

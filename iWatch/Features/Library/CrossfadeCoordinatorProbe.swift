@@ -68,4 +68,28 @@ struct CrossfadeCoordinatorProbe: UIViewControllerRepresentable {
     }
 }
 
+/// Prevents the synthetic movie's low-numbered IDs from resolving to live
+/// catalog titles on this one simulator path. No disk state or external I/O.
+final class CrossfadeProbeCatalog: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let fixture = url.path.hasSuffix("/movie/101")
+            ? #"{"id":101,"title":"UI Test Movie","poster_path":"/ui-test-movie.jpg","genres":[],"release_date":"2024-03-01","status":"Released"}"#
+            : nil
+        guard let response = HTTPURLResponse(url: url, statusCode: fixture == nil ? 503 : 200,
+                                             httpVersion: nil, headerFields: ["Content-Type": "application/json"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if let fixture { client?.urlProtocol(self, didLoad: Data(fixture.utf8)) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
 #endif
