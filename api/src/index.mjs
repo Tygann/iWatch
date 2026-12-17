@@ -1,4 +1,5 @@
 import { animeSchedulePath, handleAnimeSchedule } from "./anime-schedule.mjs";
+import { animeScheduleV2Path, handleAnimeScheduleV2 } from "./anime-schedule-v2.mjs";
 
 const HOST = "iwatch-api.tylerkeegan.com";
 const PREFIX = "/tmdb/3";
@@ -66,10 +67,11 @@ async function withinLimits(env, ip) {
     return null; // A missing binding must not leave an unrestricted proxy.
   }
 }
-export function createHandler(upstreamFetch = fetch, animeScheduleCache) {
+export function createHandler(upstreamFetch = fetch, animeScheduleCache, now = Date.now) {
   return async (request, env) => {
     const url = new URL(request.url);
     if (url.protocol !== "https:" || url.hostname !== HOST) return reject(404);
+    if (url.pathname === animeScheduleV2Path) return handleAnimeScheduleV2(request, env, upstreamFetch, animeScheduleCache, now());
     if (url.pathname === animeSchedulePath) return handleAnimeSchedule(request, env, upstreamFetch, animeScheduleCache);
     if (request.method !== "GET") return reject(405, { allow: "GET" });
     if (request.url.length > 2048) return reject(400);
