@@ -44,6 +44,14 @@ test("conflicting times, dates outside checked weeks, and dub before original ar
   assert.equal(makeDubCoverage([dub], [row("alpha", 4, "2026-12-20T00:00:00.000Z")], start).candidates.length, 0);
 });
 
+test("original episode identity uses a source-market civil day near midnight", () => {
+  const originalAt = "2026-12-05T15:30:00.000Z"; // Dec 6 in Tokyo, Dec 5 in Shanghai.
+  const dubs = [row("japan", 1, scheduledAt), row("china", 1, scheduledAt)];
+  const originals = [row("japan", 1, originalAt), { ...row("china", 1, originalAt), donghua: true }];
+  const result = makeDubCoverage(dubs, originals, start);
+  assert.deepEqual(result.candidates.map((r) => r.originalAirDate), ["2026-12-06", "2026-12-05"]);
+});
+
 test("a batch airing expands episode ordinals only inside the explicit provider range", () => {
   const dub = { ...row("alpha", 3, scheduledAt), firstEpisode: 2 };
   const raw = { ...row("alpha", 4, rawDate), firstEpisode: 1 };
