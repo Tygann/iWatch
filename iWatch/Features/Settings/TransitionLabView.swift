@@ -2,7 +2,7 @@ import StoreKit
 import SwiftUI
 
 enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
-    case automatic, zoom, crossFade
+    case automatic, zoom, crossFade, posterFade
 
     static let storageKey = "transitionLabNavigationStyle"
     static let slideKey = "transitionLabSlidesArtwork"
@@ -13,6 +13,7 @@ enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
         case .automatic: "Automatic"
         case .zoom: "Zoom"
         case .crossFade: "Crossfade"
+        case .posterFade: "Poster Fade"
         }
     }
 
@@ -84,6 +85,7 @@ struct TransitionLabView: View {
         switch navigationStyle {
         case .automatic: return "Uses system navigation. Slide Artwork moves the artwork on opening when its image is ready; Back and swipe remain system-controlled."
         case .zoom: return "The system animates from the tapped artwork. A second slide is disabled. Tiles without artwork use Automatic."
+        case .posterFade: return "On eligible movie tiles, the poster moves while the pages fade. Use Close to return; this preview does not use swipe-back."
         case .crossFade:
             return ArtworkNavigationStyle.crossFadeSupported
                 ? "The system fades between screens. A separate artwork slide is disabled."
