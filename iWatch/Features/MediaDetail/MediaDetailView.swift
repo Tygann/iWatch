@@ -814,7 +814,6 @@ private struct MediaDetailBody: View {
                 .shadow(radius: 6)
         } else {
             PosterImage(path: details.posterPath)
-                .referencePosterTarget(path: details.posterPath)
                 .frame(height: 180)
                 .shadow(radius: 6)
         }

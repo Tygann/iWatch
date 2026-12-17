@@ -976,7 +976,7 @@ final class iWatchUITests: XCTestCase {
     @MainActor
     func testLaunchTabsTransitionLabSettingsApplyAcrossRealRoutes() {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER", "UITEST_POSTER_FADE"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER"]
         app.launch()
 
         func openLab() {
@@ -1029,21 +1029,20 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
         XCTAssertTrue(movieDetail.waitForNonExistence(timeout: 5))
 
-        openLab()
-        choose("Poster Fade")
-        exitLab()
-        XCTAssertTrue(movie.waitForExistence(timeout: 5))
         movie.tap()
-        let posterClose = app.buttons["reference-poster-close"]
-        XCTAssertTrue(posterClose.waitForExistence(timeout: 8))
-        capture(app, "Real movie Poster Fade detail")
-        posterClose.tap()
-        XCTAssertTrue(posterClose.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(movieDetail.waitForExistence(timeout: 5))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.55))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55))
+        edge.press(forDuration: 0.04, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(movieDetail.waitForExistence(timeout: 5))
+        let across = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.55))
+        edge.press(forDuration: 0.04, thenDragTo: across, withVelocity: .fast, thenHoldForDuration: 0.05)
+        XCTAssertTrue(movieDetail.waitForNonExistence(timeout: 5))
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
 
         openLab()
-        XCTAssertTrue(app.buttons["transition-lab-navigation"].label.contains("Poster Fade")
-                      || (app.buttons["transition-lab-navigation"].value as? String) == "Poster Fade")
+        XCTAssertTrue(app.buttons["transition-lab-navigation"].label.contains("Zoom")
+                      || (app.buttons["transition-lab-navigation"].value as? String) == "Zoom")
         choose("Crossfade")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
         exitLab()

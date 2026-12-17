@@ -179,7 +179,6 @@ private struct ArtworkDetailNavigation: ViewModifier {
     @Environment(AppContainer.self) private var container
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
-    @State private var posterPresentation: ArtworkDetailRoute?
     @State private var bridge = MoviePushBridge()
     @State private var labAvailable = false
     @AppStorage(ArtworkNavigationStyle.storageKey) private var navStyle: ArtworkNavigationStyle = .automatic
@@ -189,16 +188,9 @@ private struct ArtworkDetailNavigation: ViewModifier {
         content
             .environment(\.openArtworkDetail, open)
             .environment(\.artworkZoomEnabled, labAvailable && navStyle == .zoom && !reduceMotion)
-            .task { labAvailable = await TransitionLabView.routeExperimentsAvailable() }
-            .accessibilityHidden(posterPresentation != nil)
-            .overlay {
-                if let presentation = posterPresentation, let flight = presentation.flight,
-                   case let .media(ref) = presentation.destination {
-                    ReferencePosterPresentation(ref: ref, flight: flight, selection: presentation.movieCatalogSelection) {
-                        posterPresentation = nil
-                    }
-                    .id(presentation.id)
-                }
+            .task {
+                ArtworkNavigationStyle.migrateRetiredPosterFade()
+                labAvailable = await TransitionLabView.routeExperimentsAvailable()
             }
             .navigationDestination(item: $route) { route in
                 labDestination(for: route)
@@ -236,7 +228,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
     }
 
     private func open(_ requested: ArtworkDetailRoute) {
-        guard route == nil, posterPresentation == nil else { return }
+        guard route == nil else { return }
         if case let .media(ref) = requested.destination {
             container.contentRepository.startSupplementaryDetails(
                 for: ref, regionCode: ContentRepository.currentRegion
@@ -246,12 +238,6 @@ private struct ArtworkDetailNavigation: ViewModifier {
             reduceMotion: reduceMotion, hasSource: requested.zoomSource != nil,
             crossFadeSupported: ArtworkNavigationStyle.crossFadeSupported
         ) : nil
-        if resolved == .posterFade, case let .media(ref) = requested.destination,
-           ref.kind == .movie, let flight = requested.flight, flight.liveSource?() != nil {
-            posterPresentation = requested
-            return
-        }
-        let fallback = resolved == .posterFade ? .automatic : resolved
         let allowsSlide = !reduceMotion && (!labAvailable || (slidesArtwork && navStyle.allowsArtworkSlide(reduceMotion: reduceMotion)))
         let flight = allowsSlide ? requested.flight : nil
         var instant = flight != nil
@@ -261,9 +247,9 @@ private struct ArtworkDetailNavigation: ViewModifier {
             instant = true
         }
         #endif
-        if instant && (fallback == nil || fallback == .automatic) { bridge.arm() }
+        if instant && (resolved == nil || resolved == .automatic) { bridge.arm() }
         route = ArtworkDetailRoute(destination: requested.destination, flight: flight,
-                                   zoomSource: requested.zoomSource, labStyle: fallback,
+                                   zoomSource: requested.zoomSource, labStyle: resolved,
                                    movieCatalogSelection: requested.movieCatalogSelection)
     }
 }

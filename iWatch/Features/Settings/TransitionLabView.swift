@@ -2,9 +2,15 @@ import StoreKit
 import SwiftUI
 
 enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
-    case automatic, zoom, crossFade, posterFade
+    case automatic, zoom, crossFade
 
     static let storageKey = "transitionLabNavigationStyle"
+    static func migrateRetiredPosterFade(in defaults: UserDefaults = .standard) {
+        if defaults.string(forKey: storageKey) == "posterFade" {
+            defaults.set(ArtworkNavigationStyle.zoom.rawValue, forKey: storageKey)
+        }
+    }
+
     static let slideKey = "transitionLabSlidesArtwork"
     var id: String { rawValue }
 
@@ -13,7 +19,6 @@ enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
         case .automatic: "Automatic"
         case .zoom: "Zoom"
         case .crossFade: "Crossfade"
-        case .posterFade: "Poster Fade"
         }
     }
 
@@ -76,6 +81,7 @@ struct TransitionLabView: View {
                 Text(navigationExplanation)
             }
         }
+        .task { ArtworkNavigationStyle.migrateRetiredPosterFade() }
         .navigationTitle("Transition Lab")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -85,7 +91,6 @@ struct TransitionLabView: View {
         switch navigationStyle {
         case .automatic: return "Uses system navigation. Slide Artwork moves the artwork on opening when its image is ready; Back and swipe remain system-controlled."
         case .zoom: return "The system animates from the tapped artwork. A second slide is disabled. Tiles without artwork use Automatic."
-        case .posterFade: return "On eligible movie tiles, the poster moves while the pages fade. Use Close to return; this preview does not use swipe-back."
         case .crossFade:
             return ArtworkNavigationStyle.crossFadeSupported
                 ? "The system fades between screens. A separate artwork slide is disabled."

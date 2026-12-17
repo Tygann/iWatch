@@ -141,23 +141,10 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     }
 
     private func makePosterFlight() -> MoviePosterFlight? {
-        guard !reduceMotion, !posterFrame.isEmpty, let posterPath else { return nil }
-        let cached = PosterImage.cachedTileArtwork(path: posterPath, width: posterWidth, scale: displayScale)
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        let fixture = arguments.contains("UITEST_MODE") && arguments.contains("UITEST_POSTER_FADE")
-            && posterPath == "/ui-test-movie.jpg"
-        let artwork = cached ?? (fixture ? UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).image {
-            UIColor.systemIndigo.setFill()
-            $0.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
-        } : nil)
-        #else
-        let artwork = cached
-        #endif
-        guard let artwork else { return nil }
-        return MoviePosterFlight(path: posterPath, artwork: artwork, source: posterFrame, liveSource: {
-            isPosterVisible && !posterFrame.isEmpty ? posterFrame : nil
-        })
+        guard !reduceMotion, !posterFrame.isEmpty, let posterPath,
+              let artwork = PosterImage.cachedTileArtwork(path: posterPath, width: posterWidth, scale: displayScale)
+        else { return nil }
+        return MoviePosterFlight(path: posterPath, artwork: artwork, source: posterFrame)
     }
 
     private var contextMenuDestinationTitle: String {
