@@ -211,6 +211,13 @@ private struct ArtworkDetailNavigation: ViewModifier {
             detail(for: route).navigationTransition(.crossFade)
                 #if DEBUG
                 .environment(\.crossfadeProbeSource, route.probeSource)
+                .overlay(alignment: .bottomTrailing) {
+                    if Self.isCrossfadeProbe {
+                        Text("Native Crossfade").font(.caption2)
+                            .accessibilityIdentifier("crossfade-probe-native-applied")
+                            .allowsHitTesting(false)
+                    }
+                }
                 #endif
         } else {
             detail(for: route)
@@ -231,6 +238,13 @@ private struct ArtworkDetailNavigation: ViewModifier {
         }
     }
 
+    #if DEBUG
+    private static var isCrossfadeProbe: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("UITEST_MODE") && args.contains("UITEST_CROSSFADE_PROBE")
+    }
+    #endif
+
     private func open(_ requested: ArtworkDetailRoute) {
         guard route == nil else { return }
         if case let .media(ref) = requested.destination {
@@ -238,7 +252,15 @@ private struct ArtworkDetailNavigation: ViewModifier {
                 for: ref, regionCode: ContentRepository.currentRegion
             )
         }
-        let resolved = labAvailable ? navStyle.resolved(
+        var selectedStyle = navStyle
+        var experimentsAvailable = labAvailable
+        #if DEBUG
+        if Self.isCrossfadeProbe {
+            selectedStyle = .crossFade
+            experimentsAvailable = true
+        }
+        #endif
+        let resolved = experimentsAvailable ? selectedStyle.resolved(
             reduceMotion: reduceMotion, hasSource: requested.zoomSource != nil,
             crossFadeSupported: ArtworkNavigationStyle.crossFadeSupported
         ) : nil
@@ -257,6 +279,10 @@ private struct ArtworkDetailNavigation: ViewModifier {
                                    movieCatalogSelection: requested.movieCatalogSelection)
         #if DEBUG
         if resolved == .crossFade { nextRoute.probeSource = requested.flight?.source }
+        if Self.isCrossfadeProbe {
+            NSLog("Crossfade probe resolved actual style=%@ source=%@",
+                  resolved?.rawValue ?? "unavailable", nextRoute.probeSource == nil ? "missing" : "measured")
+        }
         #endif
         route = nextRoute
     }

@@ -977,7 +977,7 @@ final class iWatchUITests: XCTestCase {
     func testCrossfadeCoordinatorFeasibility() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER",
-                                "UITEST_CROSSFADE_PROBE", "-transitionLabNavigationStyle", "crossFade"]
+                                "UITEST_CROSSFADE_PROBE"]
         app.launch()
         // Same root and tile used by testLaunchTabsAndMovieDetail, without
         // leaving and re-entering Dashboard via a settings sheet or tab switch.
@@ -990,11 +990,21 @@ final class iWatchUITests: XCTestCase {
         movie.tap()
         let detail = app.buttons["Viewing status: Watchlist"]
         XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        let native = app.staticTexts["crossfade-probe-native-applied"]
+        XCTAssertTrue(native.waitForExistence(timeout: 5), "The destination must receive the native Crossfade modifier")
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.55))
         edge.press(forDuration: 0.04, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55)),
                    withVelocity: .slow, thenHoldForDuration: 0.25)
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         capture(app, "Crossfade detail after short edge drag")
+        let across = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.55))
+        edge.press(forDuration: 0.04, thenDragTo: across, withVelocity: .fast, thenHoldForDuration: 0.05)
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 6), "Full native edge drag must complete")
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        capture(app, "Crossfade after completed native swipe")
+        movie.tap()
+        XCTAssertTrue(native.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
         capture(app, "Crossfade after native Back")
