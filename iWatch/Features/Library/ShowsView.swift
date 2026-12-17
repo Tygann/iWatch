@@ -241,7 +241,8 @@ private struct ShowsViewBody: View {
 
     private func comingUpLabel(for item: LibraryShowItem) -> String? {
         if usesDubSchedule,
-           let scheduledAt = EnglishDubPresentation.futureDubDate(for: item, schedule: englishDub.schedule,
+           let scheduledAt = EnglishDubPresentation.futureDubDate(for: item, among: model.snapshot.all,
+                                                                    schedule: englishDub.schedule,
                                                                     now: dubReferenceDate),
            let days = model.airLabel(for: scheduledAt) {
             return "Dub scheduled · \(days)"

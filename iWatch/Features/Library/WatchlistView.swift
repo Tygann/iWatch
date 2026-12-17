@@ -207,7 +207,8 @@ private struct WatchlistBody: View {
     private var visibleShowItems: [LibraryShowItem] {
         if prefersEnglishDubs && englishDub.isAvailable {
             return model.showItems.filter {
-                EnglishDubPresentation.futureDubDate(for: $0, schedule: englishDub.schedule,
+                EnglishDubPresentation.futureDubDate(for: $0, among: model.showItems,
+                                                     schedule: englishDub.schedule,
                                                      now: dubReferenceDate) == nil
             }
         }

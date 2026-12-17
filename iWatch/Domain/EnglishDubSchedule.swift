@@ -40,11 +40,20 @@ nonisolated struct EnglishDubTimetable: Decodable, Sendable {
         let scheduledAt: Date
     }
 
+    struct Candidate: Decodable, Sendable, Hashable {
+        let providerRoute: String
+        let providerEpisode: Int
+        let titles: [String]
+        let originalAirDate: String
+        let scheduledAt: Date
+    }
+
     struct Resolved: Decodable, Sendable {
         let source: String
         let year: Int
         let week: Int
         let entries: [ResolvedEntry]
+        let candidates: [Candidate]?
     }
 
     let entries: [Entry]
@@ -102,10 +111,20 @@ nonisolated struct EnglishDubSchedule: Sendable {
         let season: Int
         let episode: Int
     }
+    private struct OriginalEpisodeKey: Hashable {
+        let title: String
+        let civilDate: String
+        let episode: Int
+    }
+    private struct Evidence: Hashable {
+        let route: String
+        let date: Date
+    }
+    private let candidatesByOriginal: [OriginalEpisodeKey: Set<Evidence>]
     private let resolvedDates: [EpisodeKey: Set<Date>]
     static let empty = Self(resolvedEntries: [])
 
-    init(resolvedEntries: [EnglishDubTimetable.ResolvedEntry]) {
+    init(resolvedEntries: [EnglishDubTimetable.ResolvedEntry], candidates: [EnglishDubTimetable.Candidate] = []) {
         entriesByRoute = [:]
         mappingsByShow = [:]
         var dates: [EpisodeKey: Set<Date>] = [:]
@@ -115,15 +134,59 @@ nonisolated struct EnglishDubSchedule: Sendable {
                 .insert(row.scheduledAt)
         }
         resolvedDates = dates
+        var byOriginal: [OriginalEpisodeKey: Set<Evidence>] = [:]
+        for row in candidates where !row.providerRoute.isEmpty
+            && (1...10_000).contains(row.providerEpisode) {
+            for title in row.titles {
+                let normalized = Self.normalizedTitle(title)
+                guard !normalized.isEmpty else { continue }
+                let key = OriginalEpisodeKey(title: normalized, civilDate: row.originalAirDate,
+                                             episode: row.providerEpisode)
+                byOriginal[key, default: []].insert(.init(route: row.providerRoute, date: row.scheduledAt))
+            }
+        }
+        candidatesByOriginal = byOriginal
     }
 
     init(entries: [EnglishDubTimetable.Entry], verifiedMappings: [EnglishDubEpisodeMapping]) {
         resolvedDates = [:]
+        candidatesByOriginal = [:]
         entriesByRoute = Dictionary(grouping: entries.filter {
             !$0.providerRoute.isEmpty && (1...10_000).contains($0.firstEpisode)
                 && ($0.firstEpisode...10_000).contains($0.lastEpisode)
         }, by: \.providerRoute)
         mappingsByShow = Dictionary(grouping: verifiedMappings, by: \.tmdbShowID)
+    }
+
+    private static func normalizedTitle(_ title: String) -> String {
+        title.precomposedStringWithCanonicalMapping
+            .lowercased(with: Locale(identifier: "en_US_POSIX"))
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    /// An original date backed by both catalogs is required for fallback.
+    /// Never strip subtitles, punctuation or season markers to force a match.
+    @MainActor
+    func scheduledDate(for item: LibraryShowItem, among items: [LibraryShowItem]) -> Date? {
+        guard let next = item.progress.nextEpisode ?? item.progress.nextUpcomingEpisode,
+              next.season > 0, next.episode > 0 else { return nil }
+        let canonicalKey = EpisodeKey(showID: item.id, season: next.season, episode: next.episode)
+        if resolvedDates[canonicalKey] != nil || mappingsByShow[item.id] != nil {
+            return scheduledDate(showID: item.id, season: next.season, episode: next.episode)
+        }
+        guard !candidatesByOriginal.isEmpty else { return nil }
+        func original(_ show: LibraryShowItem) -> OriginalEpisodeKey? {
+            guard let next = show.progress.nextEpisode ?? show.progress.nextUpcomingEpisode,
+                  next.season > 0, let date = next.airDate else { return nil }
+            // Library airDate is a TMDB date-only value decoded with this same formatter.
+            return .init(title: Self.normalizedTitle(show.title),
+                         civilDate: DateFormatters.tmdbYMD.string(from: date), episode: next.episode)
+        }
+        guard let key = original(item), let matches = candidatesByOriginal[key], matches.count == 1,
+              let match = matches.first, let airDate = next.airDate, match.date >= airDate,
+              Set(items.filter { original($0) == key }.map(\.id)) == Set([item.id])
+        else { return nil }
+        return match.date
     }
 
     func scheduledDate(showID: Int, season: Int, episode: Int) -> Date? {
@@ -147,11 +210,11 @@ struct EnglishDubPresentation {
     let comingUp: [LibraryShowItem]
     let scheduledDates: [Int: Date]
 
-    static func futureDubDate(for item: LibraryShowItem, schedule: EnglishDubSchedule, now: Date) -> Date? {
+    static func futureDubDate(for item: LibraryShowItem, among items: [LibraryShowItem], schedule: EnglishDubSchedule, now: Date) -> Date? {
         guard item.disposition == .active,
               let next = item.progress.nextEpisode ?? item.progress.nextUpcomingEpisode,
               next.season > 0,
-              let date = schedule.scheduledDate(showID: item.id, season: next.season, episode: next.episode),
+              let date = schedule.scheduledDate(for: item, among: items),
               date > now else { return nil }
         return date
     }
@@ -165,7 +228,7 @@ struct EnglishDubPresentation {
             return
         }
         let waits = Dictionary(snapshot.all.compactMap { item -> (Int, Date)? in
-            Self.futureDubDate(for: item, schedule: schedule, now: now).map { (item.id, $0) }
+            Self.futureDubDate(for: item, among: snapshot.all, schedule: schedule, now: now).map { (item.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
         // Once a scheduled time passes use original behavior again. The schedule
         // neither asserts a dub is playable nor grants an additional watch action.
@@ -194,7 +257,7 @@ nonisolated struct EnglishDubWeekClient: Sendable {
 
     init(session: URLSession = .shared) { self.session = session }
 
-    func entries(weekOf date: Date) async throws -> [EnglishDubTimetable.ResolvedEntry] {
+    func entries(weekOf date: Date) async throws -> (entries: [EnglishDubTimetable.ResolvedEntry], candidates: [EnglishDubTimetable.Candidate]) {
         var calendar = Calendar(identifier: .iso8601)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let week = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
@@ -211,11 +274,14 @@ nonisolated struct EnglishDubWeekClient: Sendable {
         }
         let timetable = try EnglishDubTimetable.decode(data, as: EnglishDubTimetable.Resolved.self)
         guard timetable.source == "AnimeSchedule", timetable.year == week.yearForWeekOfYear,
-              timetable.week == week.weekOfYear, timetable.entries.count <= 2000,
+              timetable.week == week.weekOfYear, timetable.entries.count <= 2000, (timetable.candidates?.count ?? 0) <= 2000,
               let window = calendar.dateInterval(of: .weekOfYear, for: date) else {
             throw AppError.network("Dub timetable response didn’t match the requested week.")
         }
-        return timetable.entries.filter { window.start <= $0.scheduledAt && $0.scheduledAt < window.end }
+        return (
+            timetable.entries.filter { window.start <= $0.scheduledAt && $0.scheduledAt < window.end },
+            (timetable.candidates ?? []).filter { window.start <= $0.scheduledAt && $0.scheduledAt < window.end }
+        )
     }
 }
 
@@ -261,11 +327,13 @@ final class EnglishDubPreviewState {
         async let current = try? client.entries(weekOf: now)
         async let next = try? client.entries(weekOf: now.addingTimeInterval(7 * 86_400))
         let (currentRows, nextRows) = await (current, next)
-        let entries = (currentRows ?? []) + (nextRows ?? [])
         guard !Task.isCancelled else {
             lastAttempt = nil
             return
         }
-        schedule = EnglishDubSchedule(resolvedEntries: entries)
+        schedule = EnglishDubSchedule(
+            resolvedEntries: (currentRows?.entries ?? []) + (nextRows?.entries ?? []),
+            candidates: (currentRows?.candidates ?? []) + (nextRows?.candidates ?? [])
+        )
     }
 }

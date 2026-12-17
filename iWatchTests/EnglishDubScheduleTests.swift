@@ -89,6 +89,26 @@ struct EnglishDubScheduleTests {
         #expect(schedule.scheduledDate(showID: 999, season: 3, episode: 4) == nil)
     }
 
+    @Test @MainActor
+    func fallbackNeedsExactTitleOriginalDayAndEpisodeWithNoAmbiguity() throws {
+        let show = makeShow(id: 17)
+        let original = try #require(show.progress.nextEpisode?.airDate)
+        let originalDay = DateFormatters.tmdbYMD.string(from: original)
+        let expected = now.addingTimeInterval(86400)
+        let known = EnglishDubTimetable.Candidate(providerRoute: "one", providerEpisode: 3,
+            titles: ["fixture 17"], originalAirDate: originalDay, scheduledAt: expected)
+        let unavailable = EnglishDubTimetable.Candidate(providerRoute: "one", providerEpisode: 4,
+            titles: ["fixture 17"], originalAirDate: originalDay, scheduledAt: expected)
+        let conflict = EnglishDubTimetable.Candidate(providerRoute: "two", providerEpisode: 3,
+            titles: ["fixture 17"], originalAirDate: originalDay, scheduledAt: expected)
+        #expect(EnglishDubSchedule(resolvedEntries: [], candidates: [known, unavailable])
+            .scheduledDate(for: show, among: [show]) == expected)
+        #expect(EnglishDubSchedule(resolvedEntries: [], candidates: [known, conflict])
+            .scheduledDate(for: show, among: [show]) == nil)
+        #expect(EnglishDubSchedule(resolvedEntries: [], candidates: [unavailable])
+            .scheduledDate(for: show, among: [show]) == nil)
+    }
+
     private func makeShow(id: Int, disposition: ShowDisposition = .active) -> LibraryShowItem {
         let next = ShowProgress.NextEpisode(tmdbID: id * 100 + 3, traktID: nil, season: 2, episode: 3,
                                             airDate: now.addingTimeInterval(-86400), airedAt: nil)
