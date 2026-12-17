@@ -1,6 +1,18 @@
 // Documented AnimeSchedule developer timetable; credentials remain in the Worker.
 const source = "AnimeSchedule";
 const attributionURL = "https://animeschedule.net/";
+const maxResponseBytes = 2_000_000;
+
+function failure(stage, message) {
+  return Object.assign(new Error(message), { timetableStage: stage });
+}
+
+export function timetableDiagnosticHeaders(env, error) {
+  if (env?.ANIMESCHEDULE_DIAGNOSTICS !== "1") return {};
+  const stage = error?.timetableStage;
+  if (typeof stage !== "string" || !/^(?:credential|network|media-type|body-size|body-json|shape|http-[1-5][0-9]{2})$/.test(stage)) return {};
+  return { "x-iwatch-dub-stage": stage };
+}
 const routePattern = /^[a-z0-9][a-z0-9-]{0,199}$/;
 const timestamp = /^(20\d{2}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 
@@ -43,7 +55,7 @@ export async function loadTrackWeek({ year, week, track }, { env, fetchImpl = gl
   if (env?.ANIMESCHEDULE_ENABLED !== "1" && env?.ANIMESCHEDULE_V2_ENABLED !== "1" && env?.ANIMESCHEDULE_BLACK_CLOVER_PILOT !== "1") throw new Error("Timetable adapter disabled");
   if (track !== "raw" && track !== "dub") throw new Error("Invalid timetable track");
   const token = env?.ANIMESCHEDULE_API_TOKEN;
-  if (typeof token !== "string" || !token || !/^[!-~]+$/.test(token)) throw new Error("Private timetable credential unavailable");
+  if (typeof token !== "string" || !token || !/^[!-~]+$/.test(token)) throw failure("credential", "Private timetable credential unavailable");
   const url = new URL(`https://animeschedule.net/api/v3/timetables/${track}`);
   url.search = new URLSearchParams({ year, week, tz: "UTC" });
   let result;
@@ -53,30 +65,45 @@ export async function loadTrackWeek({ year, week, track }, { env, fetchImpl = gl
       headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
     });
   } catch {
-    throw new Error("Anime timetable unavailable");
+    throw failure("network", "Anime timetable unavailable");
   }
-  if (result.status === 429) throw new Error("Anime timetable rate limited");
-  if (!result.ok) throw new Error("Anime timetable unavailable");
-  if (!/^application\/json(?:;|$)/i.test(result.headers.get("content-type") ?? "")) throw new Error("Anime timetable response invalid");
+  if (result.status === 429) throw failure("http-429", "Anime timetable rate limited");
+  if (!result.ok) throw failure(`http-${result.status}`, "Anime timetable unavailable");
+  const mediaType = (result.headers.get("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "application/json" && !/^application\/[a-z0-9.+-]+\+json$/.test(mediaType)) {
+    throw failure("media-type", "Anime timetable response invalid");
+  }
+  const invalidBody = (stage) => failure(stage, "Anime timetable response invalid");
+  const length = Number(result.headers.get("content-length") ?? 0);
+  if (length > maxResponseBytes) throw invalidBody("body-size");
+  if (!result.body) throw invalidBody("body-json");
+  let bytes = 0, oversized = false;
+  const limited = result.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      if (bytes > maxResponseBytes) {
+        oversized = true;
+        controller.error(invalidBody("body-size"));
+      } else {
+        controller.enqueue(chunk);
+      }
+    },
+  }));
   let rows;
   try {
-    // Bound the response before materializing it. The same cap applies when content-length is absent.
-    const reader = result.body?.getReader();
-    if (!reader) throw new Error("Empty response");
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let raw = "", bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > 2_000_000) { await reader.cancel(); throw new Error("Response too large"); }
-      raw += decoder.decode(value, { stream: true });
-    }
-    rows = JSON.parse(raw + decoder.decode());
+    // Keep provider-native Response.json semantics from the working pilot while
+    // counting decoded body bytes before JSON parsing, including chunked responses.
+    rows = await new Response(limited).json();
   } catch {
-    throw new Error("Anime timetable response invalid");
+    throw invalidBody(oversized ? "body-size" : "body-json");
   }
-  return { source, attributionURL, year, week, entries: normalize(rows, track, includeTitles) };
+  let entries;
+  try {
+    entries = normalize(rows, track, includeTitles);
+  } catch {
+    throw invalidBody("shape");
+  }
+  return { source, attributionURL, year, week, entries };
 }
 
 export function loadEnglishDubWeek(week, options) {

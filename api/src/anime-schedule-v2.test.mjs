@@ -125,3 +125,15 @@ test("a missing original week cannot create guesses from the remainder", async (
   assert.equal(result.status, 200);
   assert.deepEqual((await result.json()).candidates, []);
 });
+
+
+test("optional diagnostics expose only known stage, not upstream body, URL, or keys", async () => {
+  const handler = createHandler(async () => new Response("private fixture never in relay body", { status: 403 }), undefined, () => now);
+  const hidden = await handler(req(), env);
+  assert.equal(hidden.status, 502);
+  assert.equal(hidden.headers.get("x-iwatch-dub-stage"), null);
+  const visible = await handler(req(), { ...env, ANIMESCHEDULE_DIAGNOSTICS: "1" });
+  assert.equal(visible.status, 502);
+  assert.equal(visible.headers.get("x-iwatch-dub-stage"), "http-403");
+  assert.deepEqual(await visible.json(), { error: "upstream_error" });
+});

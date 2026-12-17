@@ -46,3 +46,32 @@ test("upstream errors never become empty coverage or leak response details", asy
     throw new Error("secret upstream");
   } }), /^Error: Anime timetable unavailable$/);
 });
+
+
+test("real chunked Response parses a multibyte title using the platform JSON decoder", async () => {
+  const payload = new TextEncoder().encode(JSON.stringify([{ ...row, title: "PSYЯEN", native: "薬屋のひとりごと" }]));
+  // Deliberately split every UTF-8 character across independent Response chunks.
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const value of payload) controller.enqueue(Uint8Array.of(value));
+      controller.close();
+    },
+  });
+  const result = await loadEnglishDubWeek(week, { env, includeTitles: true,
+    fetchImpl: async () => new Response(stream, { headers: { "content-type": "application/json ;charset=UTF-8" } }),
+  });
+  assert.deepEqual(result.entries[0].titles, ["PSYЯEN", "薬屋のひとりごと"]);
+});
+
+test("oversize chunked response stops before parsing even without content-length", async () => {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(1_000_001));
+      controller.enqueue(new Uint8Array(1_000_001));
+      controller.close();
+    },
+  });
+  await assert.rejects(() => loadEnglishDubWeek(week, { env,
+    fetchImpl: async () => new Response(stream, { headers: { "content-type":"application/json" } }),
+  }), { message: "Anime timetable response invalid", timetableStage: "body-size" });
+});
