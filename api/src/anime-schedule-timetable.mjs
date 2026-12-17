@@ -10,7 +10,7 @@ function failure(stage, message) {
 export function timetableDiagnosticHeaders(env, error) {
   if (env?.ANIMESCHEDULE_DIAGNOSTICS !== "1") return {};
   const stage = error?.timetableStage;
-  if (typeof stage !== "string" || !/^(?:credential|network|media-type|body-size|body-json|shape|http-[1-5][0-9]{2})$/.test(stage)) return {};
+  if (typeof stage !== "string" || !/^(?:credential|fetch-(?:error|timeout|aborted|context|dns|tls|reset)|redirect|media-type|body-size|body-json|shape|http-[1-5][0-9]{2})$/.test(stage)) return {};
   return { "x-iwatch-dub-stage": stage };
 }
 const routePattern = /^[a-z0-9][a-z0-9-]{0,199}$/;
@@ -49,6 +49,18 @@ function normalize(rows, track, includeTitles) {
   return [...candidates.values()].filter(Boolean);
 }
 
+function fetchFailureStage(error, signal) {
+  if (signal.aborted && signal.reason?.name === "TimeoutError" || error?.name === "TimeoutError") return "fetch-timeout";
+  if (signal.aborted || error?.name === "AbortError") return "fetch-aborted";
+  // Only emit fixed labels. Native messages may contain an upstream URL.
+  const message = typeof error?.message === "string" ? error.message : "";
+  if (/illegal invocation|cross.*request|different request|no request context|outside.*request/i.test(message)) return "fetch-context";
+  if (/getaddrinfo|(?:^|\W)dns(?:\W|$)|name resolution/i.test(message)) return "fetch-dns";
+  if (/ssl|tls|certificate/i.test(message)) return "fetch-tls";
+  if (/connection reset|connection lost|socket hang up|econnreset/i.test(message)) return "fetch-reset";
+  return "fetch-error";
+}
+
 export async function loadTrackWeek({ year, week, track }, { env, fetchImpl = globalThis.fetch, includeTitles = false } = {}) {
   if (!Number.isInteger(year) || year < 2000 || year > 2099 ||
       !Number.isInteger(week) || week < 1 || week > 53) throw new Error("Invalid timetable week");
@@ -59,14 +71,17 @@ export async function loadTrackWeek({ year, week, track }, { env, fetchImpl = gl
   const url = new URL(`https://animeschedule.net/api/v3/timetables/${track}`);
   url.search = new URLSearchParams({ year, week, tz: "UTC" });
   let result;
+  const signal = AbortSignal.timeout(8000);
   try {
-    result = await fetchImpl(url, {
-      method: "GET", redirect: "error", signal: AbortSignal.timeout(8000),
+    result = await fetchImpl(url.href, {
+      method: "GET", redirect: "manual", signal,
       headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
     });
-  } catch {
-    throw failure("network", "Anime timetable unavailable");
+  } catch (error) {
+    throw failure(fetchFailureStage(error, signal), "Anime timetable unavailable");
   }
+  // Never follow a redirect with an app-scoped secret, even for same-origin targets.
+  if (result.type === "opaqueredirect") throw failure("redirect", "Anime timetable unavailable");
   if (result.status === 429) throw failure("http-429", "Anime timetable rate limited");
   if (!result.ok) throw failure(`http-${result.status}`, "Anime timetable unavailable");
   const mediaType = (result.headers.get("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();

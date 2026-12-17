@@ -15,7 +15,8 @@ function fixture(status = 200) {
     ANIMESCHEDULE_ENABLED: "1", ANIMESCHEDULE_API_TOKEN: credential,
     CLIENT_LIMIT: limits, EDGE_LIMIT: limits,
   };
-  const handler = createHandler(async (url, options) => {
+  const handler = createHandler(async (input, options) => {
+    const url = new URL(input);
     requests.push([url.href, options.headers.Authorization]);
     return Response.json([], { status });
   }, {
