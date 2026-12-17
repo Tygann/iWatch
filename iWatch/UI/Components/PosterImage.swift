@@ -8,6 +8,7 @@ struct MoviePosterFlight {
     let artwork: UIImage
     let source: CGRect
     var sourceCornerRadius: CGFloat = PosterImage.defaultCornerRadius
+    var liveSource: (@MainActor () -> CGRect?)? = nil
     let startedAt = ContinuousClock.now
 
     var canStart: Bool {

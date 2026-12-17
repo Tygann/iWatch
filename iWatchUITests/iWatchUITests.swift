@@ -976,7 +976,7 @@ final class iWatchUITests: XCTestCase {
     @MainActor
     func testLaunchTabsTransitionLabSettingsApplyAcrossRealRoutes() {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER", "UITEST_POSTER_FADE"]
         app.launch()
 
         func openLab() {
@@ -1030,8 +1030,20 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(movieDetail.waitForNonExistence(timeout: 5))
 
         openLab()
-        XCTAssertTrue(app.buttons["transition-lab-navigation"].label.contains("Zoom")
-                      || (app.buttons["transition-lab-navigation"].value as? String) == "Zoom")
+        choose("Poster Fade")
+        exitLab()
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        movie.tap()
+        let posterClose = app.buttons["reference-poster-close"]
+        XCTAssertTrue(posterClose.waitForExistence(timeout: 8))
+        capture(app, "Real movie Poster Fade detail")
+        posterClose.tap()
+        XCTAssertTrue(posterClose.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+
+        openLab()
+        XCTAssertTrue(app.buttons["transition-lab-navigation"].label.contains("Poster Fade")
+                      || (app.buttons["transition-lab-navigation"].value as? String) == "Poster Fade")
         choose("Crossfade")
         XCTAssertFalse(app.switches["transition-lab-slide"].isEnabled)
         exitLab()
