@@ -92,25 +92,50 @@ struct AboutView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if typeSize.isAccessibilitySize {
-                    VStack {
-                        tmdbLink
-                        traktLink
-                    }
+                    integrationColumn
                 } else {
-                    HStack {
-                        tmdbLink
-                        Spacer(minLength: 0)
-                        traktLink
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) {
+                            tmdbLink
+                            traktLink
+                            animeScheduleLink
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        integrationColumn
                     }
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
             Text("iWatch is not endorsed or certified by TMDB or Trakt.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+    }
+
+    private var integrationColumn: some View {
+        VStack(spacing: 4) {
+            tmdbLink
+            traktLink
+            animeScheduleLink
+        }
+    }
+
+    private var animeScheduleLink: some View {
+        Link(destination: URL(string: "https://animeschedule.net/")!) {
+            Image("AnimeScheduleLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 28, height: 28)
+                // Match the pre-rounded Trakt badge (10.8 / 48 × 28).
+                .clipShape(.rect(cornerRadius: 6.3, style: .circular))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("AnimeSchedule.net")
+        .accessibilityIdentifier("about-animeschedule")
+        .accessibilityHint("Opens the AnimeSchedule website")
     }
 
     private var tmdbLink: some View {

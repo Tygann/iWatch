@@ -51,7 +51,6 @@ struct SettingsView: View {
                 Section {
                     Toggle("Prefer English dubs", isOn: $prefersEnglishDubs)
                         .accessibilityIdentifier("prefer-english-dubs")
-                    Link("Schedules by AnimeSchedule.net", destination: URL(string: "https://animeschedule.net/")!)
                 } header: {
                     Text("Dub Preview")
                 } footer: {
