@@ -976,23 +976,17 @@ final class iWatchUITests: XCTestCase {
     @MainActor
     func testCrossfadeCoordinatorFeasibility() throws {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_CROSSFADE_PROBE"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER",
+                                "UITEST_CROSSFADE_PROBE", "-transitionLabNavigationStyle", "crossFade"]
         app.launch()
-        app.buttons["Settings"].tap()
-        let lab = app.buttons["Transition Lab"]
-        for _ in 0..<6 where !lab.isHittable { app.swipeUp() }
-        XCTAssertTrue(lab.isHittable)
-        lab.tap()
-        app.buttons["transition-lab-navigation"].tap()
-        app.buttons["Crossfade"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["Close Settings"].tap()
-        let movies = app.tabBars.buttons["Movies"]
-        XCTAssertTrue(movies.waitForExistence(timeout: 6))
-        movies.tap()
-        if !app.navigationBars["Movies"].waitForExistence(timeout: 3) { movies.tap() }
+        // Same root and tile used by testLaunchTabsAndMovieDetail, without
+        // leaving and re-entering Dashboard via a settings sheet or tab switch.
         let movie = app.buttons["UI Test Movie"]
-        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        guard movie.waitForExistence(timeout: 12) else {
+            capture(app, "Dashboard fixture missing")
+            XCTFail("Dashboard fixture unavailable:\n" + app.debugDescription)
+            return
+        }
         movie.tap()
         let detail = app.buttons["Viewing status: Watchlist"]
         XCTAssertTrue(detail.waitForExistence(timeout: 8))
