@@ -23,7 +23,7 @@ struct ReleaseNotificationsSettingsView: View {
         Form {
             Section {
                 SettingsStatusRow(title: "System Notifications", detail: permission.detail, symbol: "bell.badge",
-                                  needsAttention: coordinator.authorizationStatus == .denied) {
+                                  needsAttention: coordinator.authorizationStatus == .denied, badgeTint: .red) {
                     if isUpdatingAuthorization {
                         ProgressView().accessibilityLabel("Updating notification access")
                     } else if permission.action == .settings {
