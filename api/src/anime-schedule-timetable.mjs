@@ -31,7 +31,7 @@ function normalize(rows, track, includeTitles) {
       if (candidates.get(key)?.scheduledAt !== scheduledAt) candidates.set(key, null);
       else if (includeTitles) candidates.get(key).titles = [...new Set([...candidates.get(key).titles, ...titles])].slice(0, 8);
     } else {
-      candidates.set(key, { providerRoute: row.route, firstEpisode: first, lastEpisode: row.episodeNumber, scheduledAt, ...(includeTitles ? { titles } : {}) });
+      candidates.set(key, { providerRoute: row.route, firstEpisode: first, lastEpisode: row.episodeNumber, scheduledAt, ...(includeTitles ? { titles, donghua: row.donghua === true } : {}) });
     }
   }
   return [...candidates.values()].filter(Boolean);

@@ -3,6 +3,18 @@ import { loadTrackWeek } from "./anime-schedule-timetable.mjs";
 export const animeScheduleV2Path = "/internal/anime-schedule/v2/dub";
 const day = 86_400_000;
 const maxRawLookbackWeeks = 4;
+const sourceDay = (timezone) => new Intl.DateTimeFormat("en-CA", {
+  timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+});
+const japanDay = sourceDay("Asia/Tokyo");
+const chinaDay = sourceDay("Asia/Shanghai");
+
+function originalCivilDay(row) {
+  // Original premieres are reported in UTC over the wire, but episode dates in TMDB
+  // are civil dates. Use the original market rather than the viewer’s timezone.
+  const parts = (row.donghua ? chinaDay : japanDay).formatToParts(new Date(row.scheduledAt));
+  return ["year", "month", "day"].map((kind) => parts.find((part) => part.type === kind).value).join("-");
+}
 
 function reply(status, payload, extra = {}) {
   return Response.json(payload, { status, headers: {
@@ -32,10 +44,10 @@ function index(rows, minimum, maximum) {
       const key = row.providerRoute + ":" + episode;
       if (map.has(key)) {
         const previous = map.get(key);
-        if (!previous || previous.scheduledAt !== row.scheduledAt) map.set(key, null);
+        if (!previous || previous.scheduledAt !== row.scheduledAt || previous.donghua !== (row.donghua === true)) map.set(key, null);
         continue;
       }
-      map.set(key, { providerRoute: row.providerRoute, providerEpisode: episode, scheduledAt: row.scheduledAt, titles: row.titles ?? [] });
+      map.set(key, { providerRoute: row.providerRoute, providerEpisode: episode, scheduledAt: row.scheduledAt, titles: row.titles ?? [], donghua: row.donghua === true });
     }
   }
   return map;
@@ -61,7 +73,7 @@ export function makeDubCoverage(dub, raw, start) {
       providerRoute: row.providerRoute,
       providerEpisode: row.providerEpisode,
       titles,
-      originalAirDate: original.scheduledAt.slice(0, 10),
+      originalAirDate: originalCivilDay(original),
       scheduledAt: row.scheduledAt,
     });
   }
