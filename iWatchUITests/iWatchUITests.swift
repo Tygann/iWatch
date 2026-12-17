@@ -987,6 +987,10 @@ final class iWatchUITests: XCTestCase {
         app.buttons["Crossfade"].tap()
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["Close Settings"].tap()
+        let movies = app.tabBars.buttons["Movies"]
+        XCTAssertTrue(movies.waitForExistence(timeout: 6))
+        movies.tap()
+        if !app.navigationBars["Movies"].waitForExistence(timeout: 3) { movies.tap() }
         let movie = app.buttons["UI Test Movie"]
         XCTAssertTrue(movie.waitForExistence(timeout: 8))
         movie.tap()

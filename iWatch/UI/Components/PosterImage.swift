@@ -30,7 +30,19 @@ struct PosterImage: View {
         else { return nil }
         let size = CGSize(width: width, height: width / aspectRatio)
         let pixels = ArtworkLoader.pixelSize(for: size, displayScale: scale)
-        return ArtworkMemoryCache.shared.image(forKey: ArtworkLoader.cacheKey(url: url, pixelSize: pixels))
+        let key = ArtworkLoader.cacheKey(url: url, pixelSize: pixels)
+        #if DEBUG
+        let flags = ProcessInfo.processInfo.arguments
+        if path == "/ui-test-movie.jpg", flags.contains("UITEST_MODE"),
+           flags.contains("UITEST_CROSSFADE_PROBE"), ArtworkMemoryCache.shared.image(forKey: key) == nil {
+            let fixture = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).image {
+                UIColor.systemIndigo.setFill()
+                $0.fill(CGRect(x: 0, y: 0, width: 60, height: 90))
+            }
+            ArtworkMemoryCache.shared.insert(fixture, forKey: key)
+        }
+        #endif
+        return ArtworkMemoryCache.shared.image(forKey: key)
     }
 
     private var height: CGFloat {
