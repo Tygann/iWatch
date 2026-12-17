@@ -1310,6 +1310,13 @@ final class iWatchUITests: XCTestCase {
             copyVersion.tap()
         }
 
+        if !accessibility && !landscape {
+            for identifier in ["about-tmdb", "about-trakt"] {
+                let link = app.descendants(matching: .any)[identifier].firstMatch
+                XCTAssertTrue(link.isHittable, "Integration must be visible before scrolling")
+                XCTAssertTrue(app.frame.contains(link.frame))
+            }
+        }
         let identity = XCTAttachment(screenshot: app.screenshot())
         identity.name = "About identity - \(theme) - \(accessibility ? "accessibility" : "standard")"
         identity.lifetime = .keepAlways

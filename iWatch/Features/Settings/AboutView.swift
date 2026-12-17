@@ -5,7 +5,6 @@ import UIKit
 
 struct AboutView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var creditsSpacing: CGFloat = 0
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
@@ -16,7 +15,9 @@ struct AboutView: View {
     }
 
     var body: some View {
-        aboutList
+        GeometryReader { pane in
+            aboutList(metrics: metrics(for: pane.size.height))
+        }
             .frame(maxWidth: 600)
             .frame(maxWidth: .infinity)
             .background(Color(uiColor: .systemGroupedBackground))
@@ -24,10 +25,28 @@ struct AboutView: View {
             .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var aboutList: some View {
+    private struct Metrics {
+        let heroSize: CGFloat
+        let sectionSpacing: CGFloat
+        let verticalMargin: CGFloat
+    }
+
+    private func metrics(for height: CGFloat) -> Metrics {
+        guard !typeSize.isAccessibilitySize else {
+            return Metrics(heroSize: 88, sectionSpacing: 16, verticalMargin: 8)
+        }
+        // Assume the pane, not the display: 620/650/680pt gives a
+        // 78/93/108pt hero and 7/10/13pt section gaps, respectively.
+        let spare = max(0, height - 600)
+        return Metrics(heroSize: min(120, max(48, 68 + (height - 600) / 2)),
+                       sectionSpacing: min(16, 5 + spare / 10),
+                       verticalMargin: min(12, 4 + spare / 12))
+    }
+
+    private func aboutList(metrics: Metrics) -> some View {
         List {
             Section {
-                appIdentity
+                appIdentity(size: metrics.heroSize)
             }
             .listRowBackground(Color.clear)
 
@@ -57,30 +76,13 @@ struct AboutView: View {
 
             Section {
                 creditsSection
-                    .padding(.top, creditsSpacing)
             }
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
-        .onScrollGeometryChange(for: ListMetrics.self) { geometry in
-            ListMetrics(
-                availableHeight: geometry.containerSize.height
-                    - geometry.contentInsets.top - geometry.contentInsets.bottom,
-                contentHeight: geometry.contentSize.height
-            )
-        } action: { _, metrics in
-            // Subtract the space already rendered before measuring unused height.
-            let naturalHeight = metrics.contentHeight - creditsSpacing
-            let spacing = max(0, (metrics.availableHeight - naturalHeight).rounded(.down))
-            if abs(creditsSpacing - spacing) >= 1 {
-                creditsSpacing = spacing
-            }
-        }
-    }
-
-    private struct ListMetrics: Equatable {
-        var availableHeight: CGFloat
-        var contentHeight: CGFloat
+        .listSectionSpacing(metrics.sectionSpacing)
+        .contentMargins(.top, metrics.verticalMargin, for: .scrollContent)
+        .contentMargins(.bottom, metrics.verticalMargin, for: .scrollContent)
     }
 
     private var creditsSection: some View {
@@ -141,18 +143,20 @@ struct AboutView: View {
         .accessibilityHint("Opens the Trakt website")
     }
 
-    private var appIdentity: some View {
+    private func appIdentity(size: CGFloat) -> some View {
         VStack {
             Image("iWatchLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 120, height: 120)
+                .frame(width: size, height: size)
                 .accessibilityHidden(true)
-            Text("iWatch")
-                .font(.largeTitle.bold())
-            Text("Version \(version) (\(build))")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            VStack(spacing: 3) {
+                Text("iWatch")
+                    .font(.largeTitle.bold())
+                Text("Version \(version) (\(build))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
