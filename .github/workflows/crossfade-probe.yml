@@ -7,28 +7,30 @@ permissions:
 jobs:
   probe:
     runs-on: xcode-27
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Run one real-route diagnostic test
+      - name: Build while simulator boots, then run one offline UI probe
         run: |
           set -euo pipefail
           mkdir -p work
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-2"] if d["name"] == "iPhone 17"))')
-          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl bootstatus "$udid" -b >work/boot.log 2>&1 &
+          boot=$!
+          options=(-project iWatch.xcodeproj -scheme iWatch -configuration Debug -destination "platform=iOS Simulator,id=$udid" -derivedDataPath work/DerivedData -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO)
+          xcodebuild build-for-testing "${options[@]}"
+          wait "$boot"
           xcrun simctl io "$udid" recordVideo work/crossfade.mov >work/recorder.log 2>&1 &
           recorder=$!
           xcrun simctl spawn "$udid" log stream --style compact --predicate 'eventMessage CONTAINS "Crossfade probe"' >work/coordinator.log 2>&1 &
           logger=$!
           trap 'kill -INT "$recorder" "$logger" 2>/dev/null || true; wait "$recorder" 2>/dev/null || true; cat work/coordinator.log' EXIT
-          xcodebuild test -project iWatch.xcodeproj -scheme iWatch -configuration Debug \
-            -destination "platform=iOS Simulator,id=$udid" -derivedDataPath work/DerivedData \
-            -parallel-testing-enabled NO -resultBundlePath work/Probe.xcresult \
-            -only-testing:iWatchUITests/iWatchUITests/testCrossfadeCoordinatorFeasibility CODE_SIGNING_ALLOWED=NO
+          xcodebuild test-without-building "${options[@]}" -resultBundlePath work/Probe.xcresult \
+            -only-testing:iWatchUITests/iWatchUITests/testCrossfadeCoordinatorFeasibility
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -37,3 +39,4 @@ jobs:
             work/crossfade.mov
             work/coordinator.log
             work/Probe.xcresult
+            work/boot.log
