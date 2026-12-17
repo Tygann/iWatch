@@ -130,6 +130,7 @@ struct ArtworkDetailRoute: Hashable {
     let zoomSource: ArtworkZoomSource?
     let labStyle: ArtworkNavigationStyle?
     let movieCatalogSelection: MovieCatalogSelection?
+    var probeSource: CGRect? = nil
 
     init(
         destination: ArtworkDetailDestination, flight: MoviePosterFlight?,
@@ -208,6 +209,9 @@ private struct ArtworkDetailNavigation: ViewModifier {
             detail(for: route).navigationTransition(.zoom(sourceID: source.id, in: source.namespace))
         } else if #available(iOS 27.0, *), route.labStyle == .crossFade {
             detail(for: route).navigationTransition(.crossFade)
+                #if DEBUG
+                .environment(\.crossfadeProbeSource, route.probeSource)
+                #endif
         } else {
             detail(for: route)
         }
@@ -248,8 +252,12 @@ private struct ArtworkDetailNavigation: ViewModifier {
         }
         #endif
         if instant && (resolved == nil || resolved == .automatic) { bridge.arm() }
-        route = ArtworkDetailRoute(destination: requested.destination, flight: flight,
+        var nextRoute = ArtworkDetailRoute(destination: requested.destination, flight: flight,
                                    zoomSource: requested.zoomSource, labStyle: resolved,
                                    movieCatalogSelection: requested.movieCatalogSelection)
+        #if DEBUG
+        if resolved == .crossFade { nextRoute.probeSource = requested.flight?.source }
+        #endif
+        route = nextRoute
     }
 }

@@ -974,6 +974,35 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testCrossfadeCoordinatorFeasibility() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_CROSSFADE_PROBE"]
+        app.launch()
+        app.buttons["Settings"].tap()
+        let lab = app.buttons["Transition Lab"]
+        for _ in 0..<6 where !lab.isHittable { app.swipeUp() }
+        XCTAssertTrue(lab.isHittable)
+        lab.tap()
+        app.buttons["transition-lab-navigation"].tap()
+        app.buttons["Crossfade"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Close Settings"].tap()
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+        let detail = app.buttons["Viewing status: Watchlist"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.55))
+        edge.press(forDuration: 0.04, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55)),
+                   withVelocity: .slow, thenHoldForDuration: 0.25)
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        capture(app, "Crossfade detail after short edge drag")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        capture(app, "Crossfade after native Back")
+    }
+
+    @MainActor
     func testLaunchTabsTransitionLabSettingsApplyAcrossRealRoutes() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_TRANSITION_LAB", "UITEST_PROVIDER_HEADER"]

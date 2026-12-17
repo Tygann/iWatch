@@ -564,6 +564,10 @@ private struct MediaDetailBody: View {
     let previewsBlurEntrance: Bool
     let copyCatalogDetails: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if DEBUG
+    @Environment(\.crossfadeProbeSource) private var crossfadeProbeSource
+    @State private var crossfadeProbeTarget: CGRect?
+    #endif
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
     @State private var posterFlightFinished = false
@@ -688,6 +692,15 @@ private struct MediaDetailBody: View {
                 .accessibilityHidden(true)
             }
         }
+        #if DEBUG
+        .background {
+            if ProcessInfo.processInfo.arguments.contains("UITEST_CROSSFADE_PROBE") {
+                CrossfadeCoordinatorProbe(source: crossfadeProbeSource, target: crossfadeProbeTarget, enabled: true)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        #endif
         .task {
             guard posterFlight != nil, !reduceMotion else { return }
             // Fall back to the static poster if its destination never lays out in time.
@@ -814,6 +827,9 @@ private struct MediaDetailBody: View {
                 .shadow(radius: 6)
         } else {
             PosterImage(path: details.posterPath)
+                #if DEBUG
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { crossfadeProbeTarget = $0.isEmpty ? nil : $0 }
+                #endif
                 .frame(height: 180)
                 .shadow(radius: 6)
         }
