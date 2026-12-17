@@ -118,6 +118,9 @@ final class iWatchUITests: XCTestCase {
         func openPreference() -> XCUIElement {
             XCTAssertTrue(settings.waitForExistence(timeout: 8))
             settings.tap()
+            let preferences = app.staticTexts["Preferences"].firstMatch
+            XCTAssertTrue(preferences.waitForExistence(timeout: 6))
+            XCTAssertFalse(app.staticTexts["Dub Preview"].exists)
             let toggle = app.switches["prefer-english-dubs"]
             for _ in 0..<6 {
                 if toggle.isHittable { break }

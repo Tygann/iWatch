@@ -47,16 +47,6 @@ struct SettingsView: View {
                 }
             }
             #endif
-            if englishDub.isAvailable {
-                Section {
-                    Toggle("Prefer English dubs", isOn: $prefersEnglishDubs)
-                        .accessibilityIdentifier("prefer-english-dubs")
-                } header: {
-                    Text("Dub Preview")
-                } footer: {
-                    Text("Uses a matched English-dub schedule when available. If no schedule is known, iWatch keeps the original timing. Scheduled dates don’t confirm playback.")
-                }
-            }
         }
         .task { showsTransitionLab = await TransitionLabView.isAvailable() }
         .task(id: prefersEnglishDubs) { await englishDub.refresh(preferred: prefersEnglishDubs) }
@@ -137,6 +127,14 @@ struct SettingsView: View {
             }
             .pickerStyle(.menu)
             .tint(.secondary)
+
+            if englishDub.isAvailable {
+                Toggle(isOn: $prefersEnglishDubs) {
+                    SettingsNavigationLabel(title: "Prefer English dubs", systemImage: "waveform", tint: .indigo)
+                }
+                .accessibilityIdentifier("prefer-english-dubs")
+                .accessibilityHint("Uses a matched English dub date when available.")
+            }
 
             NavigationLink {
                 ReleaseNotificationsSettingsView()
