@@ -481,7 +481,7 @@ final class iWatchUITests: XCTestCase {
         let countdown = app.staticTexts["3 days"].firstMatch
         XCTAssertTrue(countdown.exists)
         XCTAssertLessThan(abs(countdown.frame.minX - soon.frame.minX), 28, "Coming Up uses the shared left pill")
-        XCTAssertTrue(app.staticTexts["TBD"].exists)
+        XCTAssertTrue(app.staticTexts["TBA"].exists, "An announced movie with no release date or year should use TBA")
         XCTAssertEqual(app.buttons.matching(identifier: "Planned With No Date").count, 1)
         XCTAssertTrue(app.staticTexts["To Watch"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "UI Test Movie").count, 1)

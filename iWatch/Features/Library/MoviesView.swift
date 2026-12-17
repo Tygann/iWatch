@@ -454,7 +454,7 @@ private struct MoviesViewBody: View {
                                     switch timing {
                                     case let .datedUpcoming(date): return ComingUpArtworkPill.countdown(for: date, now: now, calendar: calendar)
                                     case let .yearOnlyUpcoming(year): return String(year)
-                                    case .undatedUpcoming: return "TBD"
+                                    case .undatedUpcoming: return "TBA"
                                     case .released, .unknown: return nil
                                     }
                                 }()
