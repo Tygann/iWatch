@@ -1345,8 +1345,10 @@ final class iWatchUITests: XCTestCase {
             revealAbout(link)
             if !landscape {
                 let frame = link.frame
-                XCTAssertGreaterThanOrEqual(frame.width, 44)
-                XCTAssertGreaterThanOrEqual(frame.height, 44)
+                // Accessibility frames are converted between coordinate spaces and can round below 44 by a few ULPs.
+                let frameRoundingTolerance: CGFloat = 0.000_001
+                XCTAssertGreaterThanOrEqual(frame.width + frameRoundingTolerance, 44)
+                XCTAssertGreaterThanOrEqual(frame.height + frameRoundingTolerance, 44)
             }
         }
         let links = XCTAttachment(screenshot: app.screenshot())
