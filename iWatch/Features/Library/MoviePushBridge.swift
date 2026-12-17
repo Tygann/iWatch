@@ -116,7 +116,6 @@ enum ArtworkDetailDestination {
     case media(MediaRef)
     case episode(EpisodeRef)
     case provider(DiscoveryProvider, regionCode: String)
-    case labSample(ArtworkLabSample)
 }
 
 struct ArtworkZoomSource {
@@ -222,8 +221,6 @@ private struct ArtworkDetailNavigation: ViewModifier {
             EpisodeView(ref: ref, bannerFlight: route.flight, fadesInFromArtwork: preserveEntrance)
         case let .provider(provider, regionCode):
             ProviderResultsView(provider: provider, regionCode: regionCode, logoFlight: route.flight, fadesInFromLogo: preserveEntrance)
-        case let .labSample(sample):
-            ArtworkLabSampleDetail(sample: sample, flight: route.flight)
         }
     }
 

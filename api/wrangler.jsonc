@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "iwatch-tmdb-api",
+  "name": "iwatch-api",
   "main": "src/index.mjs",
   "compatibility_date": "2026-12-05",
   "workers_dev": false,
@@ -11,6 +11,7 @@
   // Request traces can carry search terms or the upstream URL. Use aggregate
   // Worker metrics; never collect per-request traces for this relay.
   "observability": { "enabled": false },
+  "vars": { "ANIMESCHEDULE_ENABLED": "0" },
   "ratelimits": [
     { "name": "CLIENT_LIMIT", "namespace_id": "687124313", "simple": { "limit": 150, "period": 60 } },
     { "name": "EDGE_LIMIT", "namespace_id": "687124314", "simple": { "limit": 500, "period": 60 } }
