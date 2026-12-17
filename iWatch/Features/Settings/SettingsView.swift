@@ -86,7 +86,7 @@ struct SettingsView: View {
     }
 
     private var librarySection: some View {
-        Section("Library") {
+        Section {
             NavigationLink {
                 LibrarySettingsView()
             } label: {
