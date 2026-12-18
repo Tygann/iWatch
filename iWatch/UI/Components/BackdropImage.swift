@@ -133,8 +133,11 @@ struct DetailRailBackdrop: View {
     var waitsForReveal: Bool = false
     var fallbackArtwork: UIImage?
     var onArtworkFrameChange: ((CGRect) -> Void)? = nil
+    var stabilizesCompactPull: Bool = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
+        let compactPull = stabilizesCompactPull && horizontalSizeClass == .compact
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: 220)
@@ -154,10 +157,12 @@ struct DetailRailBackdrop: View {
                     } action: { frame in
                         onArtworkFrameChange?(frame)
                     }
-                    .ignoresSafeArea(.container, edges: edge == .leading ? .leading : .trailing)
+                    .ignoresSafeArea(
+                        .container, edges: compactPull ? .horizontal : (edge == .leading ? .leading : .trailing)
+                    )
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .stretchy()
+            .stretchy(stretchesHorizontally: !compactPull)
     }
 }

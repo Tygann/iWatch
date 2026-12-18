@@ -25,7 +25,7 @@ extension View {
 
 // MARK: - Stretchy Modifier
 extension View {
-    func stretchy() -> some View {
+    func stretchy(stretchesHorizontally: Bool = true) -> some View {
         visualEffect { effect, geometry in
             let currentHeight = geometry.size.height
             let scrollOffset = geometry.frame(in: .scrollView).minY
@@ -35,7 +35,7 @@ extension View {
             let scaleFactor = newHeight / currentHeight
 
             return effect.scaleEffect(
-                x: scaleFactor, y: scaleFactor,
+                x: stretchesHorizontally ? scaleFactor : 1, y: scaleFactor,
                 anchor: .bottom
             )
         }

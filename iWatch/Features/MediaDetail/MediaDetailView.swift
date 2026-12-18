@@ -2,6 +2,7 @@ import Observation
 import SwiftUI
 import SwiftData
 import UIKit
+import CoreImage
 
 // MARK: - Media Detail State
 
@@ -480,10 +481,6 @@ private struct PosterEdgeColumn: Layout {
     }
 }
 
-extension EnvironmentValues {
-    @Entry var adaptiveMovieDetailEnabled = false
-}
-
 struct MediaDetailView: View {
     let ref: MediaRef
     let onClose: (() -> Void)?
@@ -655,9 +652,8 @@ private struct MediaDetailBody: View {
     let previewsBlurEntrance: Bool
     let copyCatalogDetails: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.adaptiveMovieDetailEnabled) private var adaptiveMovieDetailEnabled
     @Environment(\.colorScheme) private var detailColorScheme
-    @State private var wideBackdropArtwork: (path: String, image: UIImage)?
+    @State private var wideBackdropArtwork: (path: String, image: UIImage, tonedImage: UIImage, palette: PanelWashPalette?)?
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
     @State private var posterFlightFinished = false
@@ -722,9 +718,13 @@ private struct MediaDetailBody: View {
                 let backdropPath = details.backdropPath.flatMap { $0.isEmpty ? nil : $0 }
 
                 DetailToolbarLayout { rail in
-                    if adaptiveMovieDetailEnabled, !dynamicTypeSize.isAccessibilitySize {
+                    if !dynamicTypeSize.isAccessibilitySize {
                         GeometryReader { geometry in
-                            detailScroll(details, backdropPath: backdropPath, rail: rail, width: geometry.size.width)
+                            // A long, shallow phone window is still a single-column layout.
+                            detailScroll(
+                                details, backdropPath: backdropPath, rail: rail,
+                                width: geometry.size.height >= 480 ? geometry.size.width : nil
+                            )
                         }
                     } else {
                         detailScroll(details, backdropPath: backdropPath, rail: rail)
@@ -855,7 +855,7 @@ private struct MediaDetailBody: View {
         let artworkObserver: ((UIImage) -> Void)? = if case .panel = placement, let path = backdropPath {
             { image in
                 guard wideBackdropArtwork?.path != path else { return }
-                wideBackdropArtwork = (path, image)
+                wideBackdropArtwork = (path, image, tonedPanelArtwork(image), panelWashPalette(image))
             }
         } else {
             nil
@@ -899,9 +899,13 @@ private struct MediaDetailBody: View {
                 .padding(.bottom, Layout.horizontalInset)
             }
             .frame(width: panels.header)
+            .accessibilityIdentifier("media-detail-overview-panel")
             .background {
                 if let artwork = wideBackdropArtwork, artwork.path == backdropPath {
-                    detailPanelArtwork(artwork.image)
+                    detailPanelArtwork(
+                        detailColorScheme == .dark ? artwork.tonedImage : artwork.image,
+                        palette: artwork.palette
+                    )
                         .ignoresSafeArea(.container, edges: .bottom)
                 }
             }
@@ -918,36 +922,123 @@ private struct MediaDetailBody: View {
             }
             .scrollClipDisabled(!detailRail.peekEdge.isEmpty)
             .frame(width: panels.details)
+            .accessibilityIdentifier("media-detail-information-panel")
         }
     }
 
-    private func detailPanelArtwork(_ artwork: UIImage) -> some View {
-        let background = Color(uiColor: .systemBackground)
-        let isDark = detailColorScheme == .dark
-        return GeometryReader { geometry in
+    private func detailPanelArtwork(_ artwork: UIImage, palette: PanelWashPalette?) -> some View {
+        GeometryReader { geometry in
+            let bannerHeight = min(220, geometry.size.height)
+            let reflectionHeight = max(0, geometry.size.height - bannerHeight)
             Image(uiImage: artwork)
                 .resizable()
                 .scaledToFill()
-                .frame(width: geometry.size.width, height: geometry.size.height)
+                .frame(width: geometry.size.width, height: bannerHeight)
                 .clipped()
-                .scaleEffect(1.46)
-                .blur(radius: 86)
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
-                .overlay {
-                    LinearGradient(
-                        stops: [
-                            .init(color: background.opacity(isDark ? 0.36 : 0.54), location: 0),
-                            .init(color: background.opacity(isDark ? 0.54 : 0.70), location: 0.34),
-                            .init(color: background.opacity(isDark ? 0.66 : 0.80), location: 1)
-                        ],
-                        startPoint: .top, endPoint: .bottom
-                    )
+                .backgroundExtensionEffect()
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: reflectionHeight)
                 }
         }
-        .background(background)
+        .blur(radius: 46)
+        .overlay {
+            if detailColorScheme == .dark, let edgeTint = palette?.tint {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.30),
+                        .init(color: edgeTint.opacity(0.30), location: 0.46),
+                        .init(color: edgeTint.opacity(0.44), location: 0.72),
+                        .init(color: edgeTint.opacity(0.44), location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+        }
+        .overlay {
+            if detailColorScheme == .dark {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.32),
+                        .init(color: .black.opacity(0.08), location: 0.58),
+                        .init(color: .black.opacity(0.24), location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+        }
+        .background(Color(uiColor: .systemBackground))
+        .overlay {
+            if detailColorScheme == .dark, let palette, palette.shadowLift > 0 {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.31),
+                        .init(color: palette.shadowFloor.opacity(0.52 * palette.shadowLift), location: 0.54),
+                        .init(color: palette.shadowFloor.opacity(0.64 * palette.shadowLift), location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .blendMode(.lighten)
+            }
+        }
+        .compositingGroup()
+        .clipped()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private static let panelArtworkContext = CIContext()
+
+    // Use one curve for all artwork; preserve the dark tones and roll off highlights
+    // before asking SwiftUI to mirror the background copy.
+    private func tonedPanelArtwork(_ artwork: UIImage) -> UIImage {
+        guard let original = artwork.cgImage else { return artwork }
+        let input = CIImage(cgImage: original)
+        let softened = input.applyingFilter("CIToneCurve", parameters: [
+            "inputPoint0": CIVector(x: 0, y: 0),
+            "inputPoint1": CIVector(x: 0.25, y: 0.23),
+            "inputPoint2": CIVector(x: 0.50, y: 0.36),
+            "inputPoint3": CIVector(x: 0.75, y: 0.44),
+            "inputPoint4": CIVector(x: 1, y: 0.50)
+        ])
+        guard let copy = Self.panelArtworkContext.createCGImage(softened, from: input.extent) else { return artwork }
+        return UIImage(cgImage: copy, scale: artwork.scale, orientation: artwork.imageOrientation)
+    }
+
+    private struct PanelWashPalette {
+        let tint: Color
+        let shadowFloor: Color
+        let shadowLift: Double
+    }
+
+    private func panelWashPalette(_ artwork: UIImage) -> PanelWashPalette? {
+        guard let original = artwork.cgImage,
+              let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let input = CIImage(cgImage: original)
+        let rect = input.extent
+        // Sample the lower middle, excluding the very edge and any dark border.
+        let band = CGRect(x: rect.minX + rect.width * 0.20, y: rect.minY + rect.height * 0.08,
+                          width: rect.width * 0.60, height: rect.height * 0.16)
+        let average = input.applyingFilter("CIAreaAverage", parameters: ["inputExtent": CIVector(cgRect: band)])
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            Self.panelArtworkContext.render(
+                average, toBitmap: base, rowBytes: 4, bounds: average.extent,
+                format: .RGBA8, colorSpace: sRGB
+            )
+        }
+        guard pixel[3] > 0 else { return nil }
+        let r = Double(pixel[0]) / 255, g = Double(pixel[1]) / 255, b = Double(pixel[2]) / 255
+        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        let scale = min(1, 0.43 / max(luma, 0.01))
+        let tint = Color(red: r * scale, green: g * scale, blue: b * scale)
+        let strength = min(1, max(0, (0.25 - luma) / 0.13))
+        let floorScale = min(3, 0.16 / max(luma, 0.04))
+        func floorComponent(_ channel: Double) -> Double {
+            min(0.24, 0.026 + channel * floorScale)
+        }
+        let floor = Color(red: floorComponent(r), green: floorComponent(g), blue: floorComponent(b))
+        return PanelWashPalette(tint: tint, shadowFloor: floor, shadowLift: strength * strength)
     }
 
     // MARK: - Banner Section
@@ -969,7 +1060,7 @@ private struct MediaDetailBody: View {
                     .clipped()
                     .stretchy()
             case let .sideRail(edge):
-                DetailRailBackdrop(path: backdropPath, edge: edge, fadesIn: true)
+                DetailRailBackdrop(path: backdropPath, edge: edge, fadesIn: true, stabilizesCompactPull: true)
             case let .panel(width):
                 banner
                     .frame(width: width)
@@ -1343,7 +1434,7 @@ private struct MediaDetailBody: View {
 
                 Text(overview)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(alwaysExpanded ? Color.primary.opacity(0.94) : Color.secondary)
                     .lineLimit(alwaysExpanded || model.overviewExpanded ? nil : 3)
                     .truncationMode(.tail)
                     .overlay(alignment: .topLeading) {

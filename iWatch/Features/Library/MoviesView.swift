@@ -408,7 +408,6 @@ private struct MoviesViewBody: View {
                         )
                     )
                 }
-                .environment(\.adaptiveMovieDetailEnabled, true)
                 .navigationTransition(.crossFade)
             }
         }

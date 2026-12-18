@@ -408,6 +408,38 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testWideShowDetailsUseTwoIndependentPanels() throws {
+        let device = XCUIDevice.shared
+        device.orientation = .landscapeLeft
+        defer { device.orientation = .portrait }
+
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS"]
+        app.launch()
+        guard app.frame.width >= 780, app.frame.height >= 500 else { throw XCTSkip("Needs unfolded Duo or a wide window") }
+        let collection = app.buttons["Continue Watching"]
+        XCTAssertTrue(collection.waitForExistence(timeout: 10))
+        XCTAssertTrue(collection.isHittable)
+        collection.tap()
+
+        let show = app.buttons["UI Test Show"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        show.tap()
+
+        let overview = app.scrollViews["media-detail-overview-panel"]
+        let information = app.scrollViews["media-detail-information-panel"]
+        XCTAssertTrue(overview.waitForExistence(timeout: 8))
+        XCTAssertTrue(information.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(overview.frame.maxX, information.frame.minX)
+        XCTAssertTrue(overview.staticTexts["Overview"].exists)
+        XCTAssertFalse(app.buttons["movie-detail-close"].exists)
+        let back = app.buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_PROVIDER_HEADER"]

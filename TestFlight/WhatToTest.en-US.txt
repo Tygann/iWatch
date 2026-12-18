@@ -1,3 +1,3 @@
-• Open a movie from Movies to try the full-screen crossfade and tap Close to return to the same spot.
-• On iPhone Duo unfolded in landscape, movie details now have two independently scrolling panels, with a soft artwork background behind the Overview.
-• Movie details match the tapped poster’s size, and movies without a release date or year now show TBA.
+• On iPhone Duo unfolded in landscape, open a movie from Movies and a series from Shows. Scroll the Overview independently from the sections on the right. Check the sharper banner blending into the softer reflection. Compare Dune, Doomsday World Premiere, and Ray Gunn for color and readability.
+• On folded Duo, open Stick from Shows and pull down on the banner. Look for a stable horizontal crop and artwork reaching the left edge.
+• Confirm the Movies crossfade and Close button still return you to the same spot. Native Back and swipe remain on the existing navigation routes.
