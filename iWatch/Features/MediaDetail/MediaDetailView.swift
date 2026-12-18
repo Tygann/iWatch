@@ -407,10 +407,89 @@ final class MediaDetailScreenModel {
 
 // MARK: - Media Detail Screen
 
+private enum DetailBannerPlacement {
+    case topToolbar
+    case sideRail(HorizontalEdge)
+    case panel(width: CGFloat)
+
+    init(railEdge: HorizontalEdge?) {
+        self = railEdge.map(Self.sideRail) ?? .topToolbar
+    }
+}
+
+private struct DetailBannerFeather: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.68),
+                        .init(color: .black.opacity(0.55), location: 0.85),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+        } else {
+            content
+        }
+    }
+}
+
+// The available width decides whether both panels can hold readable content.
+private struct DetailPanelWidths {
+    static let gap: CGFloat = 20
+    let header: CGFloat
+    let details: CGFloat
+
+    init?(availableWidth: CGFloat) {
+        let minimumHeader: CGFloat = 336
+        let minimumDetails: CGFloat = 364
+        let usableWidth = availableWidth - Self.gap
+        guard usableWidth.isFinite, usableWidth >= minimumHeader + minimumDetails else { return nil }
+
+        // Keep the hero near phone width and give extra room to the detail sections.
+        let preferredHeader = max(minimumHeader, floor(usableWidth * 0.42))
+        let headerWidth = min(preferredHeader, 414, usableWidth - minimumDetails)
+        header = headerWidth
+        details = usableWidth - headerWidth
+    }
+}
+
+private struct PosterEdgeColumn: Layout {
+    let posterHeight: CGFloat
+    private let minimumGap: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+            ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let content = ProposedViewSize(width: width, height: nil)
+        let contentHeight = subviews.reduce(CGFloat.zero) { $0 + $1.sizeThatFits(content).height }
+        return CGSize(width: width, height: max(posterHeight, contentHeight + minimumGap))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let content = ProposedViewSize(width: bounds.width, height: nil)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: content)
+        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: content)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var adaptiveMovieDetailEnabled = false
+}
+
 struct MediaDetailView: View {
     let ref: MediaRef
     let onClose: (() -> Void)?
+    private let closeOnLeading: Bool
     private let posterFlight: MoviePosterFlight?
+    private let sourcePosterWidth: CGFloat?
     private let fadesInFromPoster: Bool
     private let previewsBlurEntrance: Bool
     private let movieCatalogSelection: MovieCatalogSelection?
@@ -430,14 +509,18 @@ struct MediaDetailView: View {
     init(
         ref: MediaRef,
         onClose: (() -> Void)? = nil,
+        closeOnLeading: Bool = false,
         posterFlight: MoviePosterFlight? = nil,
+        sourcePosterWidth: CGFloat? = nil,
         fadesInFromPoster: Bool = false,
         previewsBlurEntrance: Bool = false,
         movieCatalogSelection: MovieCatalogSelection? = nil
     ) {
         self.ref = ref
         self.onClose = onClose
+        self.closeOnLeading = closeOnLeading
         self.posterFlight = posterFlight
+        self.sourcePosterWidth = sourcePosterWidth
         self.fadesInFromPoster = fadesInFromPoster
         self.previewsBlurEntrance = previewsBlurEntrance
         self.movieCatalogSelection = movieCatalogSelection
@@ -450,6 +533,7 @@ struct MediaDetailView: View {
                     model: model,
                     onClose: onClose,
                     posterFlight: posterFlight,
+                    sourcePosterWidth: sourcePosterWidth,
                     fadesInFromPoster: fadesInFromPoster,
                     previewsBlurEntrance: previewsBlurEntrance,
                     copyCatalogDetails: copyCatalogDetails
@@ -507,8 +591,14 @@ struct MediaDetailView: View {
                         ?? "Share and additional options"
                 )
 
-                if let onClose {
+                if let onClose, !closeOnLeading {
                     Button(role: .close, action: onClose)
+                }
+            }
+            if let onClose, closeOnLeading {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(role: .close, action: onClose)
+                        .accessibilityIdentifier("movie-detail-close")
                 }
             }
         }
@@ -560,10 +650,14 @@ private struct MediaDetailBody: View {
     @Bindable var model: MediaDetailScreenModel
     let onClose: (() -> Void)?
     let posterFlight: MoviePosterFlight?
+    let sourcePosterWidth: CGFloat?
     let fadesInFromPoster: Bool
     let previewsBlurEntrance: Bool
     let copyCatalogDetails: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.adaptiveMovieDetailEnabled) private var adaptiveMovieDetailEnabled
+    @Environment(\.colorScheme) private var detailColorScheme
+    @State private var wideBackdropArtwork: (path: String, image: UIImage)?
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
     @State private var posterFlightFinished = false
@@ -626,48 +720,14 @@ private struct MediaDetailBody: View {
 
             case .loaded(let details):
                 let backdropPath = details.backdropPath.flatMap { $0.isEmpty ? nil : $0 }
-                let hasBackdrop = backdropPath != nil
 
                 DetailToolbarLayout { rail in
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            bannerSection(backdropPath: backdropPath, railEdge: rail.edge)
-                                .modifier(detailEntranceAppearance)
-                            if let message = model.operationError {
-                                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
-                            }
-
-                            VStack(alignment: .leading, spacing: 16) {
-                                introSection(details)
-                                metadataSection(details, rail: rail)
-                                    .modifier(detailEntranceAppearance)
-                                overviewSection(details)
-                                    .modifier(detailEntranceAppearance)
-                                whereToWatchSection(rail: rail)
-                                    .modifier(detailEntranceAppearance)
-                                seasonsSection(details, rail: rail)
-                                    .modifier(detailEntranceAppearance)
-                                creditsSection(rail: rail)
-                                    .modifier(detailEntranceAppearance)
-                            }
-                            .padding(.horizontal, Layout.horizontalInset)
+                    if adaptiveMovieDetailEnabled, !dynamicTypeSize.isAccessibilitySize {
+                        GeometryReader { geometry in
+                            detailScroll(details, backdropPath: backdropPath, rail: rail, width: geometry.size.width)
                         }
-                        .padding(.top, hasBackdrop ? 0 : Layout.compactHeaderTopInset)
-                    }
-                    .navigationTitle(showsNavigationTitle ? details.title : "")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .ignoresSafeArea(edges: hasBackdrop ? .top : [])
-                    .scrollClipDisabled(rail.edge != nil && (hasBackdrop || rail.inset > 0))
-                    .scrollIndicators(.hidden)
-                    .scrollContentBackground(.hidden)
-                    .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
-                    .task {
-                        guard fadesInFromPoster || previewsBlurEntrance, !reduceMotion, !detailEntranceStarted else { return }
-                        // Give the incoming content one frame at its initial appearance.
-                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-                        withAnimation(.easeOut(duration: previewsBlurEntrance ? 0.27 : Layout.entranceFadeDuration)) {
-                            detailEntranceStarted = true
-                        }
+                    } else {
+                        detailScroll(details, backdropPath: backdropPath, rail: rail)
                     }
                 }
             }
@@ -736,20 +796,187 @@ private struct MediaDetailBody: View {
         }
     }
 
+    private func detailScroll(
+        _ details: MediaDetails, backdropPath: String?, rail: DetailRailLayout, width: CGFloat? = nil
+    ) -> some View {
+        let panels = width.flatMap { DetailPanelWidths(availableWidth: $0) }
+        let fullWidthBanner = backdropPath != nil && panels == nil
+        return Group {
+            if let panels {
+                wideDetail(details, backdropPath: backdropPath, panels: panels, rail: rail)
+            } else {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        detailHeader(details, backdropPath: backdropPath, placement: .init(railEdge: rail.edge))
+                        VStack(alignment: .leading, spacing: 16) {
+                            detailSections(details, rail: rail)
+                        }
+                        .padding(.horizontal, Layout.horizontalInset)
+                    }
+                }
+            }
+        }
+        .navigationTitle(showsNavigationTitle ? details.title : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .ignoresSafeArea(edges: fullWidthBanner ? .top : [])
+        .scrollClipDisabled(panels == nil && rail.edge != nil && (fullWidthBanner || rail.inset > 0))
+        .scrollIndicators(.hidden)
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
+        .task {
+            guard fadesInFromPoster || previewsBlurEntrance, !reduceMotion, !detailEntranceStarted else { return }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            withAnimation(.easeOut(duration: previewsBlurEntrance ? 0.27 : Layout.entranceFadeDuration)) {
+                detailEntranceStarted = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detailSections(
+        _ details: MediaDetails, rail: DetailRailLayout, includeOverview: Bool = true
+    ) -> some View {
+        metadataSection(details, rail: rail)
+            .modifier(detailEntranceAppearance)
+        if includeOverview {
+            detailOverview(details)
+        }
+        whereToWatchSection(rail: rail)
+            .modifier(detailEntranceAppearance)
+        seasonsSection(details, rail: rail)
+            .modifier(detailEntranceAppearance)
+        creditsSection(rail: rail)
+            .modifier(detailEntranceAppearance)
+    }
+
+    private func detailHeader(
+        _ details: MediaDetails, backdropPath: String?, placement: DetailBannerPlacement
+    ) -> some View {
+        let artworkObserver: ((UIImage) -> Void)? = if case .panel = placement, let path = backdropPath {
+            { image in
+                guard wideBackdropArtwork?.path != path else { return }
+                wideBackdropArtwork = (path, image)
+            }
+        } else {
+            nil
+        }
+        return VStack(spacing: 16) {
+            bannerSection(
+                backdropPath: backdropPath, placement: placement,
+                featherIntoPanel: backdropPath != nil && wideBackdropArtwork?.path == backdropPath,
+                onDisplayedArtwork: artworkObserver
+            )
+            .modifier(detailEntranceAppearance)
+            if let message = model.operationError {
+                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
+            }
+            introSection(details)
+                .padding(.horizontal, Layout.horizontalInset)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, backdropPath == nil ? Layout.compactHeaderTopInset : 0)
+    }
+
+    private func detailOverview(_ details: MediaDetails, alwaysExpanded: Bool = false) -> some View {
+        overviewSection(details, alwaysExpanded: alwaysExpanded)
+            .modifier(detailEntranceAppearance)
+    }
+
+    private func wideDetail(
+        _ details: MediaDetails, backdropPath: String?, panels: DetailPanelWidths, rail: DetailRailLayout
+    ) -> some View {
+        // Only the outside edge of the trailing panel adjoins this rail.
+        let detailRail = rail.edge == .trailing ? rail : DetailRailLayout(edge: nil)
+        return HStack(alignment: .top, spacing: DetailPanelWidths.gap) {
+            ScrollView {
+                VStack(spacing: 16) {
+                    detailHeader(details, backdropPath: backdropPath, placement: .panel(width: panels.header))
+                    detailOverview(details, alwaysExpanded: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Layout.horizontalInset)
+                }
+                .frame(width: panels.header, alignment: .leading)
+                .padding(.bottom, Layout.horizontalInset)
+            }
+            .frame(width: panels.header)
+            .background {
+                if let artwork = wideBackdropArtwork, artwork.path == backdropPath {
+                    detailPanelArtwork(artwork.image)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                }
+            }
+            .ignoresSafeArea(edges: backdropPath == nil ? [] : .top)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    detailSections(details, rail: detailRail, includeOverview: false)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, Layout.horizontalInset)
+                .padding(.top, Layout.compactHeaderTopInset)
+                .padding(.bottom, Layout.horizontalInset)
+            }
+            .scrollClipDisabled(!detailRail.peekEdge.isEmpty)
+            .frame(width: panels.details)
+        }
+    }
+
+    private func detailPanelArtwork(_ artwork: UIImage) -> some View {
+        let background = Color(uiColor: .systemBackground)
+        let isDark = detailColorScheme == .dark
+        return GeometryReader { geometry in
+            Image(uiImage: artwork)
+                .resizable()
+                .scaledToFill()
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+                .scaleEffect(1.46)
+                .blur(radius: 86)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+                .overlay {
+                    LinearGradient(
+                        stops: [
+                            .init(color: background.opacity(isDark ? 0.36 : 0.54), location: 0),
+                            .init(color: background.opacity(isDark ? 0.54 : 0.70), location: 0.34),
+                            .init(color: background.opacity(isDark ? 0.66 : 0.80), location: 1)
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                }
+        }
+        .background(background)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     // MARK: - Banner Section
     @ViewBuilder
-    private func bannerSection(backdropPath: String?, railEdge: HorizontalEdge?) -> some View {
-        if let backdropPath, let railEdge {
-            DetailRailBackdrop(path: backdropPath, edge: railEdge, fadesIn: true)
-        } else if let backdropPath {
-            BackdropImage(path: backdropPath, fadesIn: true)
-                .backgroundExtensionEffect()
-                .safeAreaInset(edge: .top) {
-                    EmptyView()
-                        .padding(25)
-                }
-                .clipped()
-                .stretchy()
+    private func bannerSection(
+        backdropPath: String?, placement: DetailBannerPlacement,
+        featherIntoPanel: Bool, onDisplayedArtwork: ((UIImage) -> Void)?
+    ) -> some View {
+        if let backdropPath {
+            let banner = BackdropImage(path: backdropPath, fadesIn: true, onDisplayedArtwork: onDisplayedArtwork)
+            switch placement {
+            case .topToolbar:
+                banner
+                    .backgroundExtensionEffect()
+                    .safeAreaInset(edge: .top) {
+                        EmptyView()
+                            .padding(25)
+                    }
+                    .clipped()
+                    .stretchy()
+            case let .sideRail(edge):
+                DetailRailBackdrop(path: backdropPath, edge: edge, fadesIn: true)
+            case let .panel(width):
+                banner
+                    .frame(width: width)
+                    .clipped()
+                    .modifier(DetailBannerFeather(enabled: featherIntoPanel))
+                    .stretchy()
+            }
         }
     }
 
@@ -770,13 +997,13 @@ private struct MediaDetailBody: View {
         } else {
             HStack(alignment: .top, spacing: 16) {
                 poster(for: details)
-                VStack(alignment: .leading, spacing: 8) {
+                PosterEdgeColumn(posterHeight: posterWidth / PosterImage.aspectRatio) {
                     introText(for: details)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     detailActions
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 9)
                 .modifier(detailEntranceAppearance)
             }
         }
@@ -795,10 +1022,12 @@ private struct MediaDetailBody: View {
         !reduceMotion && !posterTarget.isEmpty && !posterFlightFinished
     }
 
+    private var posterWidth: CGFloat { sourcePosterWidth ?? 110 }
+
     @ViewBuilder
     private func poster(for details: MediaDetails) -> some View {
         if let posterFlight, details.posterPath == posterFlight.path {
-            PosterImage(path: details.posterPath, fallbackArtwork: posterFlight.artwork)
+            PosterImage(path: details.posterPath, width: posterWidth, fallbackArtwork: posterFlight.artwork)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     guard !reduceMotion, !posterFlightFinished else { return }
                     if !posterTarget.isEmpty {
@@ -810,11 +1039,9 @@ private struct MediaDetailBody: View {
                     }
                 }
                 .opacity(showsMovingPoster ? 0 : 1)
-                .frame(height: 180)
                 .shadow(radius: 6)
         } else {
-            PosterImage(path: details.posterPath)
-                .frame(height: 180)
+            PosterImage(path: details.posterPath, width: posterWidth)
                 .shadow(radius: 6)
         }
     }
@@ -1108,7 +1335,7 @@ private struct MediaDetailBody: View {
 
     // MARK: - Overview Section
     @ViewBuilder
-    private func overviewSection(_ details: MediaDetails) -> some View {
+    private func overviewSection(_ details: MediaDetails, alwaysExpanded: Bool) -> some View {
         if let overview = details.overview, !overview.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Overview")
@@ -1117,20 +1344,22 @@ private struct MediaDetailBody: View {
                 Text(overview)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .lineLimit(model.overviewExpanded ? nil : 3)
+                    .lineLimit(alwaysExpanded || model.overviewExpanded ? nil : 3)
                     .truncationMode(.tail)
                     .overlay(alignment: .topLeading) {
-                        Text(overview)
-                            .font(.callout)
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .onNumberOfLinesChange { overviewFullLines = $0 }
-                            .opacity(0)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        if !alwaysExpanded {
+                            Text(overview)
+                                .font(.callout)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .onNumberOfLinesChange { overviewFullLines = $0 }
+                                .opacity(0)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if !model.overviewExpanded, overviewFullLines > 3 {
+                        if !alwaysExpanded, !model.overviewExpanded, overviewFullLines > 3 {
                             let lineHeight = UIFont.preferredFont(forTextStyle: .callout).lineHeight
                             HStack(spacing: 0) {
                                 LinearGradient(
@@ -1152,7 +1381,7 @@ private struct MediaDetailBody: View {
                         }
                     }
 
-                if model.overviewExpanded {
+                if !alwaysExpanded, model.overviewExpanded {
                     Button("less") {
                         withAnimation(.snappy) {
                             model.overviewExpanded = false

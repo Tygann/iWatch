@@ -9,6 +9,7 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
     @State private var wasInitiallyCached: Bool
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
+    var onDisplayedArtwork: ((UIImage) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
@@ -20,6 +21,7 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
         fadesIn: Bool = false,
         waitsForReveal: Bool = false,
         initiallyCached: Bool = false,
+        onDisplayedArtwork: ((UIImage) -> Void)? = nil,
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder placeholder: @escaping () -> Placeholder
     ) {
@@ -30,12 +32,14 @@ struct CachedArtworkImage<Content: View, Placeholder: View>: View {
         _wasInitiallyCached = State(initialValue: initiallyCached)
         self.content = content
         self.placeholder = placeholder
+        self.onDisplayedArtwork = onDisplayedArtwork
     }
 
     var body: some View {
         Group {
             if let displayedImage {
                 content(Image(uiImage: displayedImage))
+                    .onAppear { onDisplayedArtwork?(displayedImage) }
                     .transition(fadesIn && !reduceMotion ? .opacity : .identity)
             } else {
                 placeholder()

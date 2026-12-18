@@ -456,8 +456,8 @@ nonisolated enum MovieReleaseTiming: Equatable {
             }
             return date.formatted(format)
         case let .yearOnlyUpcoming(year): return String(year)
-        case .undatedUpcoming: return "Date TBD"
-        case .unknown: return yearHint.map(String.init) ?? "Date TBD"
+        case .undatedUpcoming: return "TBA"
+        case .unknown: return yearHint.map(String.init) ?? "TBA"
         case .released: return nil
         }
     }

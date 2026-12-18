@@ -1,5 +1,3 @@
-• This preview can resume Trakt sync when the saved library matches either ID returned by the signed-in account. Keep Trakt connected. Check Sync Error Details or the Support Report to see whether sync resumed and pending edits cleared.
-• If Library Sync is stuck, tap Sync Now once, then check Sync Error Details or share the diagnostic report from Settings → About → Contact Support. The report names the failed step without exposing account or library details.
-• During a Watchlist server outage, a manual retry can confirm and send eligible watched changes for an already-verified library. Watchlist changes stay queued until their download works. Keep your existing Trakt connection.
-• Trakt sync now checks every Watchlist page and keeps changes queued when Trakt hasn’t confirmed them. If Trakt asks iWatch to slow down, it waits without dropping your changes.
-• This preview also includes the smoother Continue Watching banner. Try opening a Continue Watching item on Duo; the banner should settle without flashing or jumping. Poster and service-logo return experiments are not included.
+• Open a movie from Movies to try the full-screen crossfade and tap Close to return to the same spot.
+• On iPhone Duo unfolded in landscape, movie details now have two independently scrolling panels, with a soft artwork background behind the Overview.
+• Movie details match the tapped poster’s size, and movies without a release date or year now show TBA.

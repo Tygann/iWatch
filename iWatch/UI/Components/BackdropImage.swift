@@ -8,6 +8,7 @@ struct BackdropImage: View {
     var fadesIn: Bool = false
     var waitsForReveal: Bool = false
     var fallbackArtwork: UIImage?
+    var onDisplayedArtwork: ((UIImage) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
 
     private static func decodeSize(height: CGFloat) -> CGSize {
@@ -34,7 +35,8 @@ struct BackdropImage: View {
             targetSize: size,
             fadesIn: fadesIn,
             waitsForReveal: waitsForReveal,
-            initiallyCached: initiallyCached
+            initiallyCached: initiallyCached,
+            onDisplayedArtwork: onDisplayedArtwork
         ) { image in
             image
                 .resizable()

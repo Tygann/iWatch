@@ -389,6 +389,25 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsMovieCoverOpensAndCloses() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Native movie crossfade requires iOS 27") }
+        let app = XCUIApplication()
+        app.launchArguments.append("UITEST_MODE")
+        app.launch()
+        let movie = app.buttons["UI Test Movie"]
+        let close = app.buttons["movie-detail-close"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        for _ in 0..<2 {
+            movie.tap()
+            XCTAssertTrue(app.buttons["Viewing status: Watchlist"].waitForExistence(timeout: 5))
+            XCTAssertTrue(close.isHittable)
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        }
+    }
+
+    @MainActor
     func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_PROVIDER_HEADER"]
@@ -456,8 +475,14 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(copied.waitForExistence(timeout: 5))
         copied.buttons["OK"].tap()
 
-        let back = app.navigationBars.buttons["BackButton"]
-        (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
+        if #available(iOS 27.0, *) {
+            let close = app.buttons["movie-detail-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            close.tap()
+        } else {
+            let back = app.navigationBars.buttons["BackButton"]
+            (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
+        }
         XCTAssertTrue(savedTile.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "UI Test Movie").count, 1)
     }

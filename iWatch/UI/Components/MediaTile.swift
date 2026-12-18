@@ -24,6 +24,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     var showsWatchlistAction = true
     let posterWidth: CGFloat
     let transitionID: MediaTileTransitionID
+    var onOpen: (() -> Void)?
 
     @ViewBuilder var destination: () -> Destination
     @ViewBuilder var extraMenu: () -> ExtraMenu
@@ -45,6 +46,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
+        onOpen: (() -> Void)? = nil,
         transitionID: MediaTileTransitionID,
         @ViewBuilder destination: @escaping () -> Destination,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
@@ -56,13 +58,16 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         self.showsWatchlistAction = showsWatchlistAction
         self.posterWidth = posterWidth
         self.transitionID = transitionID
+        self.onOpen = onOpen
         self.destination = destination
         self.extraMenu = extraMenu
     }
 
     var body: some View {
         Group {
-            if case .media = transitionID, let openArtworkDetail {
+            if let onOpen {
+                Button(action: onOpen) { tileLabel(measuresPoster: false) }
+            } else if case .media = transitionID, let openArtworkDetail {
                 Button {
                     openArtworkDetail(ArtworkDetailRoute(
                         destination: .media(ref),
@@ -101,10 +106,14 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
             await rating
         }
         .contextMenu {
-            NavigationLink {
-                destination()
-            } label: {
-                Label(contextMenuDestinationTitle, systemImage: "info.circle")
+            if let onOpen {
+                Button(action: onOpen) { Label(contextMenuDestinationTitle, systemImage: "info.circle") }
+            } else {
+                NavigationLink {
+                    destination()
+                } label: {
+                    Label(contextMenuDestinationTitle, systemImage: "info.circle")
+                }
             }
             extraMenu()
             if showsWatchlistAction {
@@ -165,6 +174,7 @@ extension MediaTile where Destination == MediaDetailView {
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
+        onOpen: (() -> Void)? = nil,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
         self.init(
@@ -174,6 +184,7 @@ extension MediaTile where Destination == MediaDetailView {
             showTitle: showTitle,
             showsWatchlistAction: showsWatchlistAction,
             posterWidth: posterWidth,
+            onOpen: onOpen,
             transitionID: .media(ref),
             destination: { MediaDetailView(ref: ref, fadesInFromPoster: true) },
             extraMenu: extraMenu
