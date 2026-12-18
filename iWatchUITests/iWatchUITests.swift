@@ -431,8 +431,11 @@ final class iWatchUITests: XCTestCase {
         XCTAssertLessThanOrEqual(overview.frame.maxX, information.frame.minX)
         XCTAssertTrue(overview.staticTexts["Overview"].exists)
         XCTAssertFalse(app.buttons["movie-detail-close"].exists)
-        let back = app.buttons["BackButton"]
+        let railBack = app.buttons["BackButton"]
+        let labeledBack = app.navigationBars.buttons["Shows"]
+        let back = railBack.exists ? railBack : (labeledBack.exists ? labeledBack : app.navigationBars.buttons.firstMatch)
         XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(back.isHittable)
         back.tap()
         XCTAssertTrue(show.waitForExistence(timeout: 5))
     }
