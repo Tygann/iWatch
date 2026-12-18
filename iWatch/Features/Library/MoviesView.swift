@@ -322,7 +322,9 @@ private struct MoviesViewBody: View {
         guard usesMovieCover else { return nil }
         return {
             guard presentedMovie == nil else { return }
-            container.contentRepository.startSupplementaryDetails(for: item.mediaID)
+            container.contentRepository.startSupplementaryDetails(
+                for: item.mediaID, regionCode: ContentRepository.currentRegion
+            )
             presentedMovie = PresentedMovie(item: item, posterWidth: posterWidth)
         }
     }
