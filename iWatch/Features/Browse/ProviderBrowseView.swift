@@ -125,6 +125,7 @@ struct ProviderArtworkLink: View {
     @Namespace private var navigation
 
     @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.usesNativeArtworkCrossfade) private var usesNativeArtworkCrossfade
     @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
@@ -136,7 +137,7 @@ struct ProviderArtworkLink: View {
                 Button {
                     openArtworkDetail(ArtworkDetailRoute(
                         destination: .provider(provider, regionCode: regionCode),
-                        flight: usesPreviewMotion ? nil : logoFlight,
+                        flight: usesPreviewMotion || usesNativeArtworkCrossfade ? nil : logoFlight,
                         zoomSource: usesPreviewMotion ? ArtworkZoomSource(id: AnyHashable(provider.id), namespace: navigation) : nil
                     ))
                 } label: {
@@ -164,7 +165,7 @@ struct ProviderArtworkLink: View {
             size: size,
             caption: showsCaption ? provider.name : nil,
             captionWeight: .regular,
-            onLogoFrameChange: usesPreviewMotion ? nil : { logoFrame = $0 },
+            onLogoFrameChange: usesPreviewMotion || usesNativeArtworkCrossfade ? nil : { logoFrame = $0 },
             previewTransitionSource: usesPreviewMotion ? (provider.id, navigation) : nil
         )
     }

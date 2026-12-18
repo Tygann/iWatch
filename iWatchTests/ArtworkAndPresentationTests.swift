@@ -8,6 +8,60 @@ import UIKit
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
     @Test
+    @MainActor
+    func wideDetailUsesAdaptiveFortyFivePercent() throws {
+        let wide = try #require(DetailPanelWidths(availableWidth: 1032))
+        #expect(wide.header == 464 && wide.details == 568)
+
+        let smaller = try #require(DetailPanelWidths(availableWidth: 800))
+        let minimum = try #require(DetailPanelWidths(availableWidth: 720))
+        #expect(smaller.header == 360 && smaller.details == 440)
+        #expect(minimum.header == 336 && minimum.details == 384)
+        #expect(DetailPanelWidths(availableWidth: 719) == nil)
+    }
+
+    @Test
+    @MainActor
+    func wideEpisodeCarouselUsesTheRailWithoutAddingItsTrailingInsetTwice() {
+        let rail = DetailRailLayout.wideEpisode(trailingRailInset: 72, contentInset: 20)
+        #expect(rail.peekWidth(detailInset: 20) == 92)
+        #expect(rail.leadingGutter == 20)
+        #expect(rail.trailingGutter == 0)
+
+        let noRail = DetailRailLayout.wideEpisode(trailingRailInset: 0, contentInset: 20)
+        #expect(noRail.peekWidth(detailInset: 20) == 0)
+        #expect(noRail.leadingGutter == 20)
+        #expect(noRail.trailingGutter == 20)
+    }
+
+    @Test
+    @MainActor
+    func wideEpisodeBannerPaintsTheSafeAreasWithoutMovingTheDetailContent() {
+        let standard = WideEpisodeBannerLayout(paneWidth: 480, topInset: 0, trailingRailInset: 0)
+        let duo = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
+        #expect(standard.paneSize == CGSize(width: 480, height: 270))
+        #expect(duo.paneSize == standard.paneSize)
+        #expect(duo.artworkFrame == CGRect(x: 0, y: -24, width: 564, height: 294))
+        #expect(duo.artworkFrame.maxY == duo.paneSize.height)
+        #expect(standard.artworkFrame == CGRect(origin: .zero, size: standard.paneSize))
+    }
+
+    @Test
+    @MainActor
+    func wideEpisodeBannerStretchesOnlyOnPullAndKeepsItsHorizontalEdges() {
+        let layout = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
+        #expect(WideEpisodeBannerLayout.pullDistance(scrollOffset: -24, topInset: 24) == 0)
+        #expect(WideEpisodeBannerLayout.pullDistance(scrollOffset: 60, topInset: 24) == 0)
+        let pull = WideEpisodeBannerLayout.pullDistance(scrollOffset: -64, topInset: 24)
+        #expect(pull == 40)
+        let artwork = layout.stretchingArtwork(by: pull)
+        #expect(artwork.minY == layout.artworkFrame.minY - pull)
+        #expect(artwork.minX == layout.artworkFrame.minX)
+        #expect(artwork.maxX == layout.artworkFrame.maxX)
+        #expect(artwork.maxY == layout.artworkFrame.maxY)
+    }
+
+    @Test
     func catalogReportIncludesOnlyTheTappedMovieAndSafeLookupOutcome() {
         let saved = MediaID(kind: .movie, id: 42, traktID: 17)
         let errorResult = MovieCatalogLookupOutcome(

@@ -3,6 +3,13 @@ import SwiftUI
 import UIKit
 import SwiftData
 
+/// A cache-only snapshot captured before Continue Watching is tapped.
+struct EpisodePickerSeed: Sendable {
+    let show: MediaDetails
+    let episodes: [EpisodeDetails]
+    let selected: EpisodeDetails
+}
+
 // MARK: - Episode State
 
 @MainActor
@@ -220,13 +227,20 @@ private final class EpisodeScreenModel {
 struct EpisodeView: View {
     @Environment(AppContainer.self) private var container
     @Environment(AppSession.self) private var session
+    @Environment(\.usesNativeArtworkCrossfade) private var usesNativeArtworkCrossfade
+
+    static let wideBannerDecodeSize = CGSize(width: 540, height: 304)
 
     let ref: EpisodeRef
     let onClose: (() -> Void)?
+    private let closeOnLeading: Bool
     private let bannerFlight: MoviePosterFlight?
     private let fadesInFromArtwork: Bool
+    private let pickerSeed: EpisodePickerSeed?
 
     @State private var model: EpisodeScreenModel?
+    @State private var preparedPicker: MediaDetailScreenModel?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var showRef: MediaID {
         MediaID(kind: .show, id: ref.showId, traktID: ref.showTraktID)
@@ -235,25 +249,66 @@ struct EpisodeView: View {
     init(
         ref: EpisodeRef,
         onClose: (() -> Void)? = nil,
+        closeOnLeading: Bool = false,
         bannerFlight: MoviePosterFlight? = nil,
-        fadesInFromArtwork: Bool = false
+        fadesInFromArtwork: Bool = false,
+        pickerSeed: EpisodePickerSeed? = nil
     ) {
         self.ref = ref
         self.onClose = onClose
+        self.closeOnLeading = closeOnLeading
         self.bannerFlight = bannerFlight
         self.fadesInFromArtwork = fadesInFromArtwork
+        self.pickerSeed = pickerSeed?.selected.ref.key == ref.key ? pickerSeed : nil
     }
 
     var body: some View {
         Group {
             if let model {
-                EpisodeViewBody(
-                    model: model,
-                    bannerFlight: model.ref == ref ? bannerFlight : nil,
-                    fadesInFromArtwork: model.ref == ref && fadesInFromArtwork
-                )
+                if dynamicTypeSize.isAccessibilitySize {
+                    episodeBody(model)
+                } else {
+                    GeometryReader { geometry in
+                        if geometry.size.height >= DetailPanelWidths.minimumWindowHeight,
+                           let panels = DetailPanelWidths(availableWidth: geometry.size.width) {
+                            DetailToolbarLayout { rail in
+                                let trailingRailInset = rail.edge == .trailing ? rail.inset : 0
+                                let topInset = geometry.safeAreaInsets.top
+                                let bottomInset = geometry.safeAreaInsets.bottom
+                                HStack(alignment: .top, spacing: 0) {
+                                    MediaDetailView(
+                                        ref: showRef, embeddedEpisode: model.ref, initialEpisodeSeason: ref.season,
+                                        preparedPicker: preparedPicker, initialPickerTarget: pickerSeed?.selected.ref.key,
+                                        onEpisodeSelection: { episode in
+                                            guard model.ref.key != episode.ref.key else { return }
+                                            Task { await model.openEpisode(episode) }
+                                        }
+                                    )
+                                    // The scroll views clip their own content. Clipping this wrapper
+                                    // would also cut off the poster wash at the vertical safe areas.
+                                    .frame(width: panels.header)
+
+                                    episodeBody(
+                                        model, paneWidth: panels.details,
+                                        bannerTopInset: topInset, trailingRailInset: trailingRailInset
+                                    )
+                                        .frame(width: panels.details)
+                                        // Open the clip to the safe areas and rail, not across the pane seam.
+                                        // Opposite padding leaves the pane's layout and resting position unchanged.
+                                        .padding(EdgeInsets(top: topInset, leading: 0, bottom: bottomInset, trailing: trailingRailInset))
+                                        .clipped()
+                                        .padding(EdgeInsets(top: -topInset, leading: 0, bottom: -bottomInset, trailing: -trailingRailInset))
+                                }
+                            }
+                            .toolbar { episodeToolbar(includesMenu: false) }
+                        } else {
+                            episodeBody(model)
+                        }
+                    }
+                }
             } else {
                 ProgressView()
+                    .toolbar { episodeToolbar() }
             }
         }
         .task {
@@ -265,16 +320,38 @@ struct EpisodeView: View {
                 libraryRepository: container.libraryRepository,
                 session: session
             )
+            if let pickerSeed {
+                let picker = MediaDetailScreenModel(
+                    ref: showRef, contentRepository: container.contentRepository,
+                    libraryRepository: container.libraryRepository, session: session
+                )
+                picker.loadState = .loaded(pickerSeed.show)
+                picker.expandedSeason = ref.season
+                picker.episodesBySeason[ref.season] = pickerSeed.episodes
+                preparedPicker = picker
+                newModel.loadState = .loaded(pickerSeed.selected)
+                newModel.showTitle = pickerSeed.show.title
+            }
             model = newModel
             await newModel.load()
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+    }
+
+    @ToolbarContentBuilder
+    private func episodeToolbar(includesMenu: Bool = true) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if includesMenu {
                 Menu {
-                    NavigationLink {
-                        MediaDetailView(ref: showRef, onClose: onClose)
-                    } label: {
-                        Label("Go to Show", systemImage: "info.circle")
+                    if onClose == nil || usesNativeArtworkCrossfade {
+                        ArtworkMediaDetailLink(ref: showRef) {
+                            Label("Go to Show", systemImage: "info.circle")
+                        }
+                    } else {
+                        NavigationLink {
+                            MediaDetailView(ref: showRef, onClose: onClose)
+                        } label: {
+                            Label("Go to Show", systemImage: "info.circle")
+                        }
                     }
                     if let model, let details = model.details {
                         ShareLink(item: model.shareText, subject: Text(details.name.isEmpty ? "Episode" : details.name))
@@ -283,21 +360,72 @@ struct EpisodeView: View {
                     Image(systemName: "ellipsis")
                 }
                 .accessibilityLabel("More")
-
-                if let onClose {
-                    Button(role: .close, action: onClose)
-                }
+                .accessibilityIdentifier("episode-detail-menu")
             }
+
+            if let onClose, !closeOnLeading {
+                Button(role: .close, action: onClose)
+            }
+        }
+        if let onClose, closeOnLeading {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(role: .close, action: onClose)
+                    .accessibilityIdentifier("episode-detail-close")
+            }
+        }
+    }
+
+    private func episodeBody(
+        _ model: EpisodeScreenModel, paneWidth: CGFloat? = nil,
+        bannerTopInset: CGFloat = 0, trailingRailInset: CGFloat = 0
+    ) -> some View {
+        EpisodeViewBody(
+            model: model,
+            bannerFlight: paneWidth == nil && model.ref == ref ? bannerFlight : nil,
+            fadesInFromArtwork: paneWidth == nil && model.ref == ref && fadesInFromArtwork,
+            paneWidth: paneWidth,
+            bannerTopInset: bannerTopInset,
+            trailingRailInset: trailingRailInset
+        )
+        .toolbar {
+            if paneWidth == nil { episodeToolbar() }
         }
     }
 }
 
 // MARK: - Episode Content
 
+struct WideEpisodeBannerLayout {
+    let paneSize: CGSize
+    let artworkFrame: CGRect
+
+    init(paneWidth: CGFloat, topInset: CGFloat, trailingRailInset: CGFloat) {
+        let height = min(300, paneWidth * 9 / 16)
+        paneSize = CGSize(width: paneWidth, height: height)
+        artworkFrame = CGRect(x: 0, y: -topInset,
+                              width: paneWidth + trailingRailInset, height: height + topInset)
+    }
+
+    static func pullDistance(scrollOffset: CGFloat, topInset: CGFloat) -> CGFloat {
+        max(0, -(scrollOffset + topInset))
+    }
+
+    func stretchingArtwork(by pullDistance: CGFloat) -> CGRect {
+        let pull = max(0, pullDistance)
+        return CGRect(x: artworkFrame.minX, y: artworkFrame.minY - pull,
+                      width: artworkFrame.width, height: artworkFrame.height + pull)
+    }
+}
+
 private struct EpisodeViewBody: View {
     @Bindable var model: EpisodeScreenModel
     let bannerFlight: MoviePosterFlight?
     let fadesInFromArtwork: Bool
+    let paneWidth: CGFloat?
+    let bannerTopInset: CGFloat
+    let trailingRailInset: CGFloat
+    private let contentInset: CGFloat = 20
+    private var embedded: Bool { paneWidth != nil }
     @Environment(AppSession.self) private var session
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -312,6 +440,7 @@ private struct EpisodeViewBody: View {
     @State private var bannerOverlayOpacity = 1.0
     @State private var showsSettledBanner = false
     @State private var bannerFinished = false
+    @State private var bannerPullDistance: CGFloat = 0
 
     private var bannerShape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
@@ -337,36 +466,15 @@ private struct EpisodeViewBody: View {
                 }
 
             case .loaded(let details):
-                DetailToolbarLayout { rail in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            bannerSection(path: details.stillPath ?? bannerFlight?.path, railEdge: rail.edge)
-                                .opacity(isWaitingForBannerHandoff ? 0 : 1)
-                            if let message = model.operationError {
-                                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
-                            }
-                            VStack(alignment: .leading, spacing: 16) {
-                                metadataSection(details)
-                                actionsSection
-                                overviewSection(details)
-                                creditsSection(details, rail: rail)
-                            }
-                            .padding(.horizontal, 20)
-                            .opacity(fadesInFromArtwork && !reduceMotion && !entranceStarted ? 0.25 : 1)
-                        }
-                        .padding(.bottom, 28)
-                    }
-                    .navigationTitle(showsNavigationTitle ? model.episodeTitle : "")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .ignoresSafeArea(edges: details.stillPath == nil && bannerFlight == nil ? [] : .top)
-                    .scrollClipDisabled(rail.edge != nil && (details.stillPath != nil || bannerFlight != nil || rail.inset > 0))
-                    .scrollIndicators(.hidden)
-                    .scrollContentBackground(.hidden)
-                    .scrollEdgeEffectHidden(!showsNavigationTitle, for: .top)
-                    .task {
-                        guard fadesInFromArtwork, !reduceMotion, !entranceStarted else { return }
-                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
-                        withAnimation(.easeOut(duration: 0.15)) { entranceStarted = true }
+                let path = (details.stillPath ?? bannerFlight?.path).flatMap { $0.isEmpty ? nil : $0 }
+                if embedded {
+                    episodeContent(
+                        details, path: path,
+                        rail: .wideEpisode(trailingRailInset: trailingRailInset, contentInset: contentInset)
+                    )
+                } else {
+                    DetailToolbarLayout { rail in
+                        episodeContent(details, path: path, rail: rail)
                     }
                 }
             }
@@ -437,6 +545,54 @@ private struct EpisodeViewBody: View {
         }
     }
 
+    private func episodeContent(
+        _ details: EpisodeDetails, path: String?, rail: DetailRailLayout
+    ) -> some View {
+        let stretchesBanner = embedded && !reduceMotion && path != nil
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                bannerSection(path: path, railEdge: embedded ? nil : rail.edge)
+                    .opacity(isWaitingForBannerHandoff ? 0 : 1)
+                if let message = model.operationError {
+                    RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    metadataSection(details)
+                    actionsSection
+                    overviewSection(details)
+                    creditsSection(details, rail: rail)
+                }
+                .padding(.horizontal, contentInset)
+                .opacity(fadesInFromArtwork && !reduceMotion && !entranceStarted ? 0.25 : 1)
+            }
+            .padding(.top, embedded && path == nil ? 12 : 0)
+            .padding(.bottom, 28)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            guard stretchesBanner else { return 0 }
+            return WideEpisodeBannerLayout.pullDistance(
+                scrollOffset: geometry.contentOffset.y, topInset: geometry.contentInsets.top
+            )
+        } action: { _, pull in
+            bannerPullDistance = pull
+        }
+        .accessibilityIdentifier(embedded ? "episode-selected-pane" : "episode-compact-scroll")
+        .navigationTitle(!embedded && showsNavigationTitle ? model.episodeTitle : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .ignoresSafeArea(edges: !embedded && path != nil ? .top : [])
+        .scrollClipDisabled(
+            embedded || (rail.edge != nil && (path != nil || rail.inset > 0))
+        )
+        .scrollIndicators(.hidden)
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectHidden(embedded || !showsNavigationTitle, for: .top)
+        .task {
+            guard fadesInFromArtwork, !reduceMotion, !entranceStarted else { return }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            withAnimation(.easeOut(duration: 0.15)) { entranceStarted = true }
+        }
+    }
+
     // MARK: - Banner Section
     private var hasBannerTarget: Bool { !bannerTarget.isEmpty }
 
@@ -459,6 +615,10 @@ private struct EpisodeViewBody: View {
             DetailRailBackdrop(path: path, edge: railEdge, fallbackArtwork: fallback) {
                 updateBannerTarget($0, usesRail: true)
             }
+        } else if let paneWidth {
+            if let path {
+                wideEpisodeBanner(path: path, width: paneWidth)
+            }
         } else if let path {
             BackdropImage(path: path, fallbackArtwork: fallback)
                 .frame(height: 220)
@@ -480,6 +640,49 @@ private struct EpisodeViewBody: View {
             Color.clear
                 .frame(height: 220)
         }
+    }
+
+    private func wideEpisodeBanner(path: String, width: CGFloat) -> some View {
+        let layout = WideEpisodeBannerLayout(
+            paneWidth: width, topInset: bannerTopInset, trailingRailInset: trailingRailInset
+        )
+        // Let aspect-fill recrop the artwork as the frame grows upward; no sideways scale or layout shift.
+        let artworkFrame = layout.stretchingArtwork(by: reduceMotion ? 0 : bannerPullDistance)
+        return Color.clear
+            .frame(width: layout.paneSize.width, height: layout.paneSize.height)
+            .overlay(alignment: .topLeading) {
+                CachedArtworkImage(
+                    url: ImageURLBuilder.make(path, size: .backdrop),
+                    targetSize: EpisodeView.wideBannerDecodeSize
+                ) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Rectangle().fill(.gray.opacity(0.12))
+                }
+                .frame(width: artworkFrame.width, height: artworkFrame.height)
+                .clipped()
+                .mask {
+                    LinearGradient(
+                        stops: [.init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                }
+                .offset(y: artworkFrame.minY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Episode artwork")
+            .accessibilityIdentifier("wide-episode-banner")
+            .accessibilityHidden(!exposesBannerFrameForUITests)
+    }
+
+    private var exposesBannerFrameForUITests: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("UITEST_MODE")
+        #else
+        false
+        #endif
     }
 
     // MARK: - Metadata Section
@@ -671,7 +874,7 @@ private struct EpisodeViewBody: View {
                 Text("Cast & Crew")
                     .font(.title3.bold())
 
-                DetailRailCarousel(rail: rail, detailInset: 20) {
+                DetailRailCarousel(rail: rail, detailInset: contentInset) {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(credits, id: \.id) { credit in
                             NavigationLink {

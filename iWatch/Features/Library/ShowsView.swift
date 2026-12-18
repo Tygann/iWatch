@@ -522,9 +522,7 @@ private struct ShowsViewBody: View {
     @ViewBuilder
     private func continueWatchingMenu(for item: LibraryShowItem) -> some View {
         if item.progress.nextEpisode != nil {
-            NavigationLink {
-                MediaDetailView(ref: item.mediaID)
-            } label: {
+            ArtworkMediaDetailLink(ref: item.mediaID) {
                 Label("Go to Show", systemImage: "info.circle")
             }
             Divider()

@@ -24,7 +24,8 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     var showsWatchlistAction = true
     let posterWidth: CGFloat
     let transitionID: MediaTileTransitionID
-    var onOpen: (() -> Void)?
+    let preparesEpisodePicker: Bool
+    @State private var episodePickerSeed: EpisodePickerSeed?
 
     @ViewBuilder var destination: () -> Destination
     @ViewBuilder var extraMenu: () -> ExtraMenu
@@ -33,6 +34,7 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.usesNativeArtworkCrossfade) private var nativeCoverEnabled
     @Environment(\.movieCatalogEntryOrigin) private var movieCatalogEntryOrigin
     @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(AppContainer.self) private var container
@@ -46,8 +48,8 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
-        onOpen: (() -> Void)? = nil,
         transitionID: MediaTileTransitionID,
+        preparesEpisodePicker: Bool = false,
         @ViewBuilder destination: @escaping () -> Destination,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
@@ -58,26 +60,18 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         self.showsWatchlistAction = showsWatchlistAction
         self.posterWidth = posterWidth
         self.transitionID = transitionID
-        self.onOpen = onOpen
+        self.preparesEpisodePicker = preparesEpisodePicker
         self.destination = destination
         self.extraMenu = extraMenu
     }
 
     var body: some View {
         Group {
-            if let onOpen {
-                Button(action: onOpen) { tileLabel(measuresPoster: false) }
-            } else if case .media = transitionID, let openArtworkDetail {
+            if let openArtworkDetail {
                 Button {
-                    openArtworkDetail(ArtworkDetailRoute(
-                        destination: .media(ref),
-                        flight: usesPreviewMotion ? nil : makePosterFlight(),
-                        zoomSource: usesPreviewMotion ? ArtworkZoomSource(id: AnyHashable(ref), namespace: navigation) : nil,
-                        movieCatalogSelection: ref.kind == .movie
-                            ? MovieCatalogSelection(origin: movieCatalogEntryOrigin, title: title, posterPath: posterPath) : nil
-                    ))
+                    openArtworkDetail(artworkRoute(fromArtwork: true))
                 } label: {
-                    tileLabel(measuresPoster: true)
+                    tileLabel(measuresPoster: !usesNativeArtworkCrossfade)
                 }
             } else {
                 NavigationLink {
@@ -90,6 +84,14 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
             }
         }
         .buttonStyle(.plain)
+        .task(id: transitionID) {
+            guard preparesEpisodePicker, nativeCoverEnabled, case let .episode(ref) = transitionID else { return }
+            #if DEBUG
+            guard !ProcessInfo.processInfo.arguments.contains("UITEST_SKIP_PICKER_SEED") else { return }
+            #endif
+            let seed = try? await container.libraryRepository.cachedEpisodePicker(for: ref)
+            if !Task.isCancelled { episodePickerSeed = seed }
+        }
         .accessibilityLabel(title)
         .onScrollVisibilityChange(threshold: 0.45) { isPosterVisible = $0 }
         .task(id: isPosterVisible ? transitionID : nil) {
@@ -106,8 +108,12 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
             await rating
         }
         .contextMenu {
-            if let onOpen {
-                Button(action: onOpen) { Label(contextMenuDestinationTitle, systemImage: "info.circle") }
+            if let openArtworkDetail {
+                Button {
+                    openArtworkDetail(artworkRoute(fromArtwork: false))
+                } label: {
+                    Label(contextMenuDestinationTitle, systemImage: "info.circle")
+                }
             } else {
                 NavigationLink {
                     destination()
@@ -122,15 +128,37 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
         }
     }
 
+    private func artworkRoute(fromArtwork: Bool) -> ArtworkDetailRoute {
+        let zoomSource = fromArtwork && usesPreviewMotion
+            ? ArtworkZoomSource(id: AnyHashable(transitionID), namespace: navigation) : nil
+        switch transitionID {
+        case let .media(ref):
+            return ArtworkDetailRoute(
+                destination: .media(ref),
+                flight: fromArtwork && !usesPreviewMotion && !usesNativeArtworkCrossfade ? makePosterFlight() : nil,
+                sourcePosterWidth: fromArtwork && !posterFrame.isEmpty ? posterFrame.width : posterWidth,
+                zoomSource: zoomSource,
+                movieCatalogSelection: ref.kind == .movie
+                    ? MovieCatalogSelection(origin: movieCatalogEntryOrigin, title: title, posterPath: posterPath) : nil
+            )
+        case let .episode(ref):
+            return ArtworkDetailRoute(destination: .episode(ref), zoomSource: zoomSource, episodePickerSeed: episodePickerSeed)
+        }
+    }
+
+    private var usesNativeArtworkCrossfade: Bool {
+        return nativeCoverEnabled
+    }
+
     private var usesPreviewMotion: Bool {
-        artworkZoomEnabled && !reduceMotion && posterPath != nil
+        return artworkZoomEnabled && !reduceMotion && posterPath != nil
     }
 
     private func tileLabel(measuresPoster: Bool) -> some View {
         VStack(spacing: 6) {
             if usesPreviewMotion {
                 PosterImage(path: posterPath, width: posterWidth)
-                    .matchedTransitionSource(id: ref, in: navigation)
+                    .matchedTransitionSource(id: transitionID, in: navigation)
             } else if measuresPoster {
                 PosterImage(path: posterPath, width: posterWidth)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
@@ -174,7 +202,6 @@ extension MediaTile where Destination == MediaDetailView {
         showTitle: Bool = false,
         showsWatchlistAction: Bool = true,
         posterWidth: CGFloat = 110,
-        onOpen: (() -> Void)? = nil,
         @ViewBuilder extraMenu: @escaping () -> ExtraMenu
     ) {
         self.init(
@@ -184,7 +211,6 @@ extension MediaTile where Destination == MediaDetailView {
             showTitle: showTitle,
             showsWatchlistAction: showsWatchlistAction,
             posterWidth: posterWidth,
-            onOpen: onOpen,
             transitionID: .media(ref),
             destination: { MediaDetailView(ref: ref, fadesInFromPoster: true) },
             extraMenu: extraMenu

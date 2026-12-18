@@ -11,9 +11,12 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
     var usesFrostedFooter = true
     @ViewBuilder var extraMenu: () -> ExtraMenu
 
+    @Environment(AppContainer.self) private var container
+    @State private var pickerSeed: EpisodePickerSeed?
     @Namespace private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.usesNativeArtworkCrossfade) private var usesNativeArtworkCrossfade
     @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(\.displayScale) private var displayScale
     @State private var artworkFrame: CGRect = .zero
@@ -30,8 +33,9 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
                 Button {
                     let useZoom = artworkZoomEnabled && (stillPath != nil || fallbackPosterPath != nil)
                     openArtworkDetail(ArtworkDetailRoute(
-                        destination: .episode(episodeRef), flight: useZoom ? nil : bannerFlight,
-                        zoomSource: useZoom ? ArtworkZoomSource(id: AnyHashable(transitionID), namespace: navigation) : nil
+                        destination: .episode(episodeRef), flight: useZoom || usesNativeArtworkCrossfade ? nil : bannerFlight,
+                        zoomSource: useZoom ? ArtworkZoomSource(id: AnyHashable(transitionID), namespace: navigation) : nil,
+                        episodePickerSeed: pickerSeed
                     ))
                 } label: {
                     tileLabel(usesNativeZoom: artworkZoomEnabled && (stillPath != nil || fallbackPosterPath != nil))
@@ -46,16 +50,32 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
             }
         }
         .buttonStyle(.plain)
+        .task(id: episodeRef.key) {
+            guard usesNativeArtworkCrossfade else { return }
+            #if DEBUG
+            guard !ProcessInfo.processInfo.arguments.contains("UITEST_SKIP_PICKER_SEED") else { return }
+            #endif
+            let seed = try? await container.libraryRepository.cachedEpisodePicker(for: episodeRef)
+            if !Task.isCancelled { pickerSeed = seed }
+        }
         .accessibilityLabel("\(showTitle), Season \(episodeRef.season) Episode \(episodeRef.episode), Continue Watching")
         .contextMenu {
             if !usesFrostedFooter {
                 Text(remainingEpisodes == 1 ? "1 Episode Remaining" : "\(remainingEpisodes) Episodes Remaining")
                 Divider()
             }
-            NavigationLink {
-                EpisodeView(ref: episodeRef)
-            } label: {
-                Label("Go to Episode", systemImage: "info.circle")
+            if let openArtworkDetail {
+                Button {
+                    openArtworkDetail(ArtworkDetailRoute(destination: .episode(episodeRef), episodePickerSeed: pickerSeed))
+                } label: {
+                    Label("Go to Episode", systemImage: "info.circle")
+                }
+            } else {
+                NavigationLink {
+                    EpisodeView(ref: episodeRef)
+                } label: {
+                    Label("Go to Episode", systemImage: "info.circle")
+                }
             }
             extraMenu()
         }
@@ -66,6 +86,8 @@ struct ContinueWatchingEpisodeTile<ExtraMenu: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 if usesNativeZoom {
                     artwork.matchedTransitionSource(id: transitionID, in: navigation)
+                } else if usesNativeArtworkCrossfade {
+                    artwork
                 } else {
                     artwork.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                         artworkFrame = $0
@@ -259,6 +281,7 @@ struct EpisodeWatchButton: View {
     var isWorking = false
     var progress: Double? = nil
     var showsConfirmation = false
+    var watchedTint: Color = .accentColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let ringWidth: CGFloat = 2.5
     let action: () -> Void
@@ -287,7 +310,7 @@ struct EpisodeWatchButton: View {
             }
             .animation(reduceMotion ? nil : .default, value: showsConfirmation)
             .frame(width: 28, height: 28)
-            .background(isWatched ? Color.accentColor : Color.clear, in: .circle)
+            .background(isWatched ? watchedTint : Color.clear, in: .circle)
             .glassEffect(.regular.interactive(), in: .circle)
             .overlay {
                 if let progress {
@@ -301,7 +324,7 @@ struct EpisodeWatchButton: View {
                             .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: progress)
                     }
                 } else {
-                    Circle().strokeBorder(isWatched ? Color.accentColor : Color.secondary, lineWidth: 2)
+                    Circle().strokeBorder(isWatched ? watchedTint : Color.secondary, lineWidth: 2)
                 }
             }
             .padding(.top, progress == nil ? 0 : 3)

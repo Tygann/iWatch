@@ -2,7 +2,6 @@ import Observation
 import SwiftUI
 import SwiftData
 import UIKit
-import CoreImage
 
 // MARK: - Media Detail State
 
@@ -418,49 +417,6 @@ private enum DetailBannerPlacement {
     }
 }
 
-private struct DetailBannerFeather: ViewModifier {
-    let enabled: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            content.mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.68),
-                        .init(color: .black.opacity(0.55), location: 0.85),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-            }
-        } else {
-            content
-        }
-    }
-}
-
-// The available width decides whether both panels can hold readable content.
-private struct DetailPanelWidths {
-    static let gap: CGFloat = 20
-    let header: CGFloat
-    let details: CGFloat
-
-    init?(availableWidth: CGFloat) {
-        let minimumHeader: CGFloat = 336
-        let minimumDetails: CGFloat = 364
-        let usableWidth = availableWidth - Self.gap
-        guard usableWidth.isFinite, usableWidth >= minimumHeader + minimumDetails else { return nil }
-
-        // Keep the hero near phone width and give extra room to the detail sections.
-        let preferredHeader = max(minimumHeader, floor(usableWidth * 0.42))
-        let headerWidth = min(preferredHeader, 414, usableWidth - minimumDetails)
-        header = headerWidth
-        details = usableWidth - headerWidth
-    }
-}
-
 private struct PosterEdgeColumn: Layout {
     let posterHeight: CGFloat
     private let minimumGap: CGFloat = 8
@@ -490,13 +446,17 @@ struct MediaDetailView: View {
     private let fadesInFromPoster: Bool
     private let previewsBlurEntrance: Bool
     private let movieCatalogSelection: MovieCatalogSelection?
+    private let embeddedEpisode: EpisodeRef?
+    private let initialEpisodeSeason: Int?
+    private let initialPickerTarget: String?
+    private let onEpisodeSelection: ((EpisodeDetails) -> Void)?
 
     @Environment(AppContainer.self) private var container
     @Environment(AppSession.self) private var session
-    @Environment(\.openURL) private var openURL
 
     @State private var model: MediaDetailScreenModel?
     @State private var copiedCatalogDetails = false
+    @State private var presentedTrailer: YouTubeTrailerPlayback?
 
     private var shareURL: URL {
         let mediaPath = ref.kind == .movie ? "movie" : "tv"
@@ -511,7 +471,12 @@ struct MediaDetailView: View {
         sourcePosterWidth: CGFloat? = nil,
         fadesInFromPoster: Bool = false,
         previewsBlurEntrance: Bool = false,
-        movieCatalogSelection: MovieCatalogSelection? = nil
+        movieCatalogSelection: MovieCatalogSelection? = nil,
+        embeddedEpisode: EpisodeRef? = nil,
+        initialEpisodeSeason: Int? = nil,
+        preparedPicker: MediaDetailScreenModel? = nil,
+        initialPickerTarget: String? = nil,
+        onEpisodeSelection: ((EpisodeDetails) -> Void)? = nil
     ) {
         self.ref = ref
         self.onClose = onClose
@@ -521,6 +486,11 @@ struct MediaDetailView: View {
         self.fadesInFromPoster = fadesInFromPoster
         self.previewsBlurEntrance = previewsBlurEntrance
         self.movieCatalogSelection = movieCatalogSelection
+        self.embeddedEpisode = embeddedEpisode
+        self.initialEpisodeSeason = initialEpisodeSeason
+        self.initialPickerTarget = initialPickerTarget
+        _model = State(initialValue: preparedPicker)
+        self.onEpisodeSelection = onEpisodeSelection
     }
 
     var body: some View {
@@ -533,7 +503,10 @@ struct MediaDetailView: View {
                     sourcePosterWidth: sourcePosterWidth,
                     fadesInFromPoster: fadesInFromPoster,
                     previewsBlurEntrance: previewsBlurEntrance,
-                    copyCatalogDetails: copyCatalogDetails
+                    copyCatalogDetails: copyCatalogDetails,
+                    embeddedEpisode: embeddedEpisode,
+                    initialPickerTarget: initialPickerTarget,
+                    onEpisodeSelection: onEpisodeSelection
                 )
             } else {
                 ProgressView()
@@ -541,52 +514,39 @@ struct MediaDetailView: View {
         }
         .task {
             if model == nil {
-                model = MediaDetailScreenModel(
+                let screenModel = MediaDetailScreenModel(
                     ref: ref,
                     contentRepository: container.contentRepository,
                     libraryRepository: container.libraryRepository,
                     session: session,
                     movieCatalogSelection: movieCatalogSelection
                 )
+                screenModel.expandedSeason = initialEpisodeSeason
+                model = screenModel
             }
             guard let model else { return }
-            // Fetch the content rating alongside core details without gating navigation.
-            async let supplementary: Void = model.loadSupplementaryDetails()
-            await model.load()
-            await supplementary
+            if onEpisodeSelection != nil {
+                if initialPickerTarget != nil {
+                    await model.refreshLibraryState()
+                } else {
+                    await model.load()
+                }
+            } else {
+                // Fetch the content rating alongside core details without gating navigation.
+                async let supplementary: Void = model.loadSupplementaryDetails()
+                await model.load()
+                await supplementary
+            }
+        }
+        .fullScreenCover(item: $presentedTrailer) { trailer in
+            YouTubeTrailerPlayer(trailer: trailer)
         }
         .alert("Catalog details copied", isPresented: $copiedCatalogDetails) {
             Button("OK", role: .cancel) {}
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    ShareLink(item: shareURL) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-
-                    if ref.kind == .movie, model?.movieCatalogOutcome != nil {
-                        Button(action: copyCatalogDetails) {
-                            Label("Copy Catalog Details", systemImage: "doc.on.doc")
-                        }
-                    }
-                    Divider()
-                    Button {
-                        if let destination = model?.supplementaryDetails?.trailer?.destinationURL {
-                            openURL(destination)
-                        }
-                    } label: {
-                        Label("Watch Trailer", systemImage: "play.rectangle")
-                    }
-                    .disabled(model?.supplementaryDetails?.trailer?.destinationURL == nil)
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .accessibilityLabel("More")
-                .accessibilityHint(
-                    model?.supplementaryDetails?.trailer.map { "Includes \($0.name) on YouTube" }
-                        ?? "Share and additional options"
-                )
+                if onEpisodeSelection == nil { detailMenu }
 
                 if let onClose, !closeOnLeading {
                     Button(role: .close, action: onClose)
@@ -599,6 +559,36 @@ struct MediaDetailView: View {
                 }
             }
         }
+    }
+
+    private var detailMenu: some View {
+        Menu {
+            ShareLink(item: shareURL) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+
+            if ref.kind == .movie, model?.movieCatalogOutcome != nil {
+                Button(action: copyCatalogDetails) {
+                    Label("Copy Catalog Details", systemImage: "doc.on.doc")
+                }
+            }
+            Divider()
+            Button {
+                if let trailer = model?.supplementaryDetails?.trailer {
+                    presentedTrailer = YouTubeTrailerPlayback(video: trailer)
+                }
+            } label: {
+                Label("Watch Trailer", systemImage: "play.rectangle")
+            }
+            .disabled(model?.supplementaryDetails?.trailer.flatMap { YouTubeTrailerPlayback(video: $0) } == nil)
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More")
+        .accessibilityHint(
+            model?.supplementaryDetails?.trailer.map { "Includes \($0.name) on YouTube" }
+                ?? "Share and additional options"
+        )
     }
 
     private func copyCatalogDetails() {
@@ -641,6 +631,7 @@ private struct MediaDetailBody: View {
     private enum Layout {
         static let horizontalInset: CGFloat = 14
         static let compactHeaderTopInset: CGFloat = 16
+        static let wideInformationLeadingInset: CGFloat = 20
         static let entranceFadeDuration: Double = 0.15
     }
 
@@ -651,9 +642,16 @@ private struct MediaDetailBody: View {
     let fadesInFromPoster: Bool
     let previewsBlurEntrance: Bool
     let copyCatalogDetails: () -> Void
+    let embeddedEpisode: EpisodeRef?
+    let initialPickerTarget: String?
+    let onEpisodeSelection: ((EpisodeDetails) -> Void)?
+    private var isEmbedded: Bool { onEpisodeSelection != nil }
+    @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.usesNativeArtworkCrossfade) private var usesNativeArtworkCrossfade
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var detailColorScheme
-    @State private var wideBackdropArtwork: (path: String, image: UIImage, tonedImage: UIImage, palette: PanelWashPalette?)?
+    @State private var wideBackdropArtwork: DetailPanelArtwork?
+    @State private var wideBackdropInput: (path: String, artwork: UIImage)?
     @State private var posterTarget: CGRect = .zero
     @State private var posterArrived = false
     @State private var posterFlightFinished = false
@@ -669,6 +667,8 @@ private struct MediaDetailBody: View {
     @State private var metadataWidth: CGFloat = 0
     @State private var observedLibraryRevision: Int?
     @State private var seasonRetry = 0
+    @State private var requestedPickerRevealKey: String?
+    @State private var placedPreparedPicker = false
 
     private func savedMovieFallback(_ selection: MovieCatalogSelection, outcome: MovieCatalogLookupOutcome) -> some View {
         ScrollView {
@@ -717,17 +717,21 @@ private struct MediaDetailBody: View {
             case .loaded(let details):
                 let backdropPath = details.backdropPath.flatMap { $0.isEmpty ? nil : $0 }
 
-                DetailToolbarLayout { rail in
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        GeometryReader { geometry in
-                            // A long, shallow phone window is still a single-column layout.
-                            detailScroll(
-                                details, backdropPath: backdropPath, rail: rail,
-                                width: geometry.size.height >= 480 ? geometry.size.width : nil
-                            )
+                if isEmbedded {
+                    episodePicker(details, initialTarget: initialPickerTarget)
+                } else {
+                    DetailToolbarLayout { rail in
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            GeometryReader { geometry in
+                                // A long, shallow phone window is still a single-column layout.
+                                detailScroll(
+                                    details, backdropPath: backdropPath, rail: rail,
+                                    width: geometry.size.height >= DetailPanelWidths.minimumWindowHeight ? geometry.size.width : nil
+                                )
+                            }
+                        } else {
+                            detailScroll(details, backdropPath: backdropPath, rail: rail)
                         }
-                    } else {
-                        detailScroll(details, backdropPath: backdropPath, rail: rail)
                     }
                 }
             }
@@ -737,10 +741,11 @@ private struct MediaDetailBody: View {
                 GeometryReader { geometry in
                     let origin = geometry.frame(in: .global).origin
                     let rect = posterArrived ? posterTarget : posterFlight.source
+                    let size = sourcePosterWidth == nil ? rect.size : posterFlight.source.size
                     Image(uiImage: posterFlight.artwork)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: rect.width, height: rect.height)
+                        .frame(width: size.width, height: size.height)
                         .clipShape(.rect(cornerRadius: PosterImage.defaultCornerRadius))
                         .offset(x: rect.minX - origin.x, y: rect.minY - origin.y)
                 }
@@ -748,13 +753,31 @@ private struct MediaDetailBody: View {
                 .accessibilityHidden(true)
             }
         }
+        .task(id: wideBackdropInput?.path) {
+            guard let input = wideBackdropInput, wideBackdropArtwork?.path != input.path else { return }
+            let rendered: PanelWashRenderer.Output?
+            if let original = input.artwork.cgImage {
+                let preparation = Task.detached(priority: .userInitiated) {
+                    PanelWashRenderer.prepare(original)
+                }
+                rendered = await withTaskCancellationHandler {
+                    await preparation.value
+                } onCancel: {
+                    preparation.cancel()
+                }
+            } else {
+                rendered = nil
+            }
+            guard !Task.isCancelled, wideBackdropInput?.path == input.path else { return }
+            wideBackdropArtwork = DetailPanelArtwork(path: input.path, artwork: input.artwork, rendered: rendered)
+        }
         .task {
             guard posterFlight != nil, !reduceMotion else { return }
             // Fall back to the static poster if its destination never lays out in time.
             do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
             if posterTarget.isEmpty { posterFlightFinished = true }
         }
-        .task(id: posterTarget) {
+        .task(id: showsMovingPoster) {
             guard showsMovingPoster else { return }
             // Render the first frame at the tile before advancing to the header.
             do {
@@ -796,6 +819,118 @@ private struct MediaDetailBody: View {
         }
     }
 
+    private func episodePicker(_ details: MediaDetails, initialTarget: String?) -> some View {
+        let inset: CGFloat = 20
+        let posterPath = details.posterPath.flatMap { $0.isEmpty ? nil : $0 }
+        let observePoster: ((UIImage) -> Void)? = posterPath.map { path in
+            { image in
+                guard wideBackdropInput?.path != path else { return }
+                wideBackdropInput = (path, image)
+            }
+        }
+        return ScrollViewReader { proxy in
+            Group {
+                if let initialTarget, case let .show(show) = details {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 16) {
+                                introSection(details, onDisplayedPoster: observePoster)
+                                if let message = model.operationError {
+                                    RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
+                                }
+                                seasonPicker(show.seasons.filter { $0.seasonNumber >= 0 }.sorted(by: seasonSort),
+                                             rail: .init(edge: nil, leadingGutter: inset, trailingGutter: inset))
+                                if model.expandedSeason != nil { Divider() }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            if let season = model.expandedSeason {
+                                seasonEpisodeRows(season)
+                            }
+                        }
+                        .padding(.top, 12)
+                        .padding(.bottom, 24)
+                        .onAppear {
+                            guard !placedPreparedPicker else { return }
+                            placedPreparedPicker = true
+                            var transaction = Transaction(animation: nil)
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) { proxy.scrollTo(initialTarget) }
+                        }
+                    }
+                    #if DEBUG
+                    .accessibilityValue(ProcessInfo.processInfo.arguments.contains("UITEST_MODE") ? "Prepared episode list" : "")
+                    #endif
+                    .task(id: [model.expandedSeason, seasonRetry]) {
+                        guard let season = model.expandedSeason else { return }
+                        await model.loadSeason(season)
+                    }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            introSection(details, onDisplayedPoster: observePoster)
+                            if let message = model.operationError {
+                                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
+                            }
+                            seasonsSection(details, rail: .init(edge: nil, leadingGutter: inset, trailingGutter: inset))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 12)
+                    }
+                }
+            }
+            // The viewport owns this margin, so it does not move with a target
+            // or the padded stack while the native cover is taking shape.
+            .contentMargins(.horizontal, inset, for: .scrollContent)
+            .background {
+                if let artwork = wideBackdropArtwork, artwork.path == posterPath {
+                    artwork
+                        .overlay {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color(uiColor: .systemBackground).opacity(0.10), location: 0),
+                                    .init(color: Color(uiColor: .systemBackground).opacity(0.40), location: 0.55),
+                                    .init(color: Color(uiColor: .systemBackground).opacity(0.54), location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                        .ignoresSafeArea(.container, edges: .vertical)
+                }
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("episode-show-pane")
+            .onChange(of: embeddedEpisode?.key) { _, key in
+                // Only follow changes made after opening. Do not reposition the entering pane.
+                requestedPickerRevealKey = key
+                if let season = embeddedEpisode?.season, model.expandedSeason != season {
+                    model.expandedSeason = season
+                }
+            }
+            .task(id: pickerRevealTarget) {
+                guard let target = pickerRevealTarget else { return }
+                // Let the selected season's LazyVStack register the new row before scrolling.
+                await Task.yield()
+                guard !Task.isCancelled, pickerRevealTarget == target else { return }
+                requestedPickerRevealKey = nil
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    // With no anchor, SwiftUI only scrolls as far as needed to show the row.
+                    proxy.scrollTo(target)
+                }
+            }
+        }
+    }
+
+    private var pickerRevealTarget: String? {
+        guard let selected = embeddedEpisode, selected.key == requestedPickerRevealKey,
+              model.expandedSeason == selected.season,
+              model.episodesBySeason[selected.season]?.contains(where: { $0.ref.key == selected.key }) == true
+        else { return nil }
+        return selected.key
+    }
+
     private func detailScroll(
         _ details: MediaDetails, backdropPath: String?, rail: DetailRailLayout, width: CGFloat? = nil
     ) -> some View {
@@ -814,6 +949,7 @@ private struct MediaDetailBody: View {
                         .padding(.horizontal, Layout.horizontalInset)
                     }
                 }
+                .accessibilityIdentifier("media-detail-compact-scroll")
             }
         }
         .navigationTitle(showsNavigationTitle ? details.title : "")
@@ -854,8 +990,8 @@ private struct MediaDetailBody: View {
     ) -> some View {
         let artworkObserver: ((UIImage) -> Void)? = if case .panel = placement, let path = backdropPath {
             { image in
-                guard wideBackdropArtwork?.path != path else { return }
-                wideBackdropArtwork = (path, image, tonedPanelArtwork(image), panelWashPalette(image))
+                guard wideBackdropInput?.path != path else { return }
+                wideBackdropInput = (path, image)
             }
         } else {
             nil
@@ -872,6 +1008,7 @@ private struct MediaDetailBody: View {
             }
             introSection(details)
                 .padding(.horizontal, Layout.horizontalInset)
+
         }
         .frame(maxWidth: .infinity)
         .padding(.top, backdropPath == nil ? Layout.compactHeaderTopInset : 0)
@@ -885,9 +1022,14 @@ private struct MediaDetailBody: View {
     private func wideDetail(
         _ details: MediaDetails, backdropPath: String?, panels: DetailPanelWidths, rail: DetailRailLayout
     ) -> some View {
-        // Only the outside edge of the trailing panel adjoins this rail.
-        let detailRail = rail.edge == .trailing ? rail : DetailRailLayout(edge: nil)
-        return HStack(alignment: .top, spacing: DetailPanelWidths.gap) {
+        // Pull the carousel viewport through the information inset to the shared seam.
+        // The mirrored content inset keeps resting cards aligned with headings.
+        let detailRail = DetailRailLayout(
+            edge: rail.edge == .trailing ? .trailing : nil,
+            inset: rail.edge == .trailing ? rail.inset : 0,
+            leadingGutter: Layout.wideInformationLeadingInset
+        )
+        return HStack(alignment: .top, spacing: 0) {
             ScrollView {
                 VStack(spacing: 16) {
                     detailHeader(details, backdropPath: backdropPath, placement: .panel(width: panels.header))
@@ -902,11 +1044,7 @@ private struct MediaDetailBody: View {
             .accessibilityIdentifier("media-detail-overview-panel")
             .background {
                 if let artwork = wideBackdropArtwork, artwork.path == backdropPath {
-                    detailPanelArtwork(
-                        detailColorScheme == .dark ? artwork.tonedImage : artwork.image,
-                        palette: artwork.palette
-                    )
-                        .ignoresSafeArea(.container, edges: .bottom)
+                    artwork.ignoresSafeArea(.container, edges: .bottom)
                 }
             }
             .ignoresSafeArea(edges: backdropPath == nil ? [] : .top)
@@ -916,129 +1054,15 @@ private struct MediaDetailBody: View {
                     detailSections(details, rail: detailRail, includeOverview: false)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, Layout.wideInformationLeadingInset)
                 .padding(.trailing, Layout.horizontalInset)
                 .padding(.top, Layout.compactHeaderTopInset)
                 .padding(.bottom, Layout.horizontalInset)
             }
-            .scrollClipDisabled(!detailRail.peekEdge.isEmpty)
+            .scrollClipDisabled(detailRail.leadingGutter > 0 || !detailRail.peekEdge.isEmpty)
             .frame(width: panels.details)
             .accessibilityIdentifier("media-detail-information-panel")
         }
-    }
-
-    private func detailPanelArtwork(_ artwork: UIImage, palette: PanelWashPalette?) -> some View {
-        GeometryReader { geometry in
-            let bannerHeight = min(220, geometry.size.height)
-            let reflectionHeight = max(0, geometry.size.height - bannerHeight)
-            Image(uiImage: artwork)
-                .resizable()
-                .scaledToFill()
-                .frame(width: geometry.size.width, height: bannerHeight)
-                .clipped()
-                .backgroundExtensionEffect()
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    Color.clear.frame(height: reflectionHeight)
-                }
-        }
-        .blur(radius: 46)
-        .overlay {
-            if detailColorScheme == .dark, let edgeTint = palette?.tint {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.30),
-                        .init(color: edgeTint.opacity(0.30), location: 0.46),
-                        .init(color: edgeTint.opacity(0.44), location: 0.72),
-                        .init(color: edgeTint.opacity(0.44), location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-            }
-        }
-        .overlay {
-            if detailColorScheme == .dark {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.32),
-                        .init(color: .black.opacity(0.08), location: 0.58),
-                        .init(color: .black.opacity(0.24), location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-            }
-        }
-        .background(Color(uiColor: .systemBackground))
-        .overlay {
-            if detailColorScheme == .dark, let palette, palette.shadowLift > 0 {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.31),
-                        .init(color: palette.shadowFloor.opacity(0.52 * palette.shadowLift), location: 0.54),
-                        .init(color: palette.shadowFloor.opacity(0.64 * palette.shadowLift), location: 1)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .blendMode(.lighten)
-            }
-        }
-        .compositingGroup()
-        .clipped()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private static let panelArtworkContext = CIContext()
-
-    // Use one curve for all artwork; preserve the dark tones and roll off highlights
-    // before asking SwiftUI to mirror the background copy.
-    private func tonedPanelArtwork(_ artwork: UIImage) -> UIImage {
-        guard let original = artwork.cgImage else { return artwork }
-        let input = CIImage(cgImage: original)
-        let softened = input.applyingFilter("CIToneCurve", parameters: [
-            "inputPoint0": CIVector(x: 0, y: 0),
-            "inputPoint1": CIVector(x: 0.25, y: 0.23),
-            "inputPoint2": CIVector(x: 0.50, y: 0.36),
-            "inputPoint3": CIVector(x: 0.75, y: 0.44),
-            "inputPoint4": CIVector(x: 1, y: 0.50)
-        ])
-        guard let copy = Self.panelArtworkContext.createCGImage(softened, from: input.extent) else { return artwork }
-        return UIImage(cgImage: copy, scale: artwork.scale, orientation: artwork.imageOrientation)
-    }
-
-    private struct PanelWashPalette {
-        let tint: Color
-        let shadowFloor: Color
-        let shadowLift: Double
-    }
-
-    private func panelWashPalette(_ artwork: UIImage) -> PanelWashPalette? {
-        guard let original = artwork.cgImage,
-              let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        let input = CIImage(cgImage: original)
-        let rect = input.extent
-        // Sample the lower middle, excluding the very edge and any dark border.
-        let band = CGRect(x: rect.minX + rect.width * 0.20, y: rect.minY + rect.height * 0.08,
-                          width: rect.width * 0.60, height: rect.height * 0.16)
-        let average = input.applyingFilter("CIAreaAverage", parameters: ["inputExtent": CIVector(cgRect: band)])
-        var pixel = [UInt8](repeating: 0, count: 4)
-        pixel.withUnsafeMutableBytes { bytes in
-            guard let base = bytes.baseAddress else { return }
-            Self.panelArtworkContext.render(
-                average, toBitmap: base, rowBytes: 4, bounds: average.extent,
-                format: .RGBA8, colorSpace: sRGB
-            )
-        }
-        guard pixel[3] > 0 else { return nil }
-        let r = Double(pixel[0]) / 255, g = Double(pixel[1]) / 255, b = Double(pixel[2]) / 255
-        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        let scale = min(1, 0.43 / max(luma, 0.01))
-        let tint = Color(red: r * scale, green: g * scale, blue: b * scale)
-        let strength = min(1, max(0, (0.25 - luma) / 0.13))
-        let floorScale = min(3, 0.16 / max(luma, 0.04))
-        func floorComponent(_ channel: Double) -> Double {
-            min(0.24, 0.026 + channel * floorScale)
-        }
-        let floor = Color(red: floorComponent(r), green: floorComponent(g), blue: floorComponent(b))
-        return PanelWashPalette(tint: tint, shadowFloor: floor, shadowLift: strength * strength)
     }
 
     // MARK: - Banner Section
@@ -1073,10 +1097,12 @@ private struct MediaDetailBody: View {
 
     // MARK: - Intro Section
     @ViewBuilder
-    private func introSection(_ details: MediaDetails) -> some View {
+    private func introSection(
+        _ details: MediaDetails, onDisplayedPoster: ((UIImage) -> Void)? = nil
+    ) -> some View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 16) {
-                poster(for: details)
+                poster(for: details, onDisplayedArtwork: onDisplayedPoster)
                     .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 16) {
                     introText(for: details)
@@ -1087,7 +1113,7 @@ private struct MediaDetailBody: View {
             }
         } else {
             HStack(alignment: .top, spacing: 16) {
-                poster(for: details)
+                poster(for: details, onDisplayedArtwork: onDisplayedPoster)
                 PosterEdgeColumn(posterHeight: posterWidth / PosterImage.aspectRatio) {
                     introText(for: details)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1116,9 +1142,12 @@ private struct MediaDetailBody: View {
     private var posterWidth: CGFloat { sourcePosterWidth ?? 110 }
 
     @ViewBuilder
-    private func poster(for details: MediaDetails) -> some View {
+    private func poster(
+        for details: MediaDetails, onDisplayedArtwork: ((UIImage) -> Void)? = nil
+    ) -> some View {
         if let posterFlight, details.posterPath == posterFlight.path {
-            PosterImage(path: details.posterPath, width: posterWidth, fallbackArtwork: posterFlight.artwork)
+            PosterImage(path: details.posterPath, width: posterWidth, fallbackArtwork: posterFlight.artwork,
+                        onDisplayedArtwork: onDisplayedArtwork)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     guard !reduceMotion, !posterFlightFinished else { return }
                     if !posterTarget.isEmpty {
@@ -1129,10 +1158,11 @@ private struct MediaDetailBody: View {
                         posterFlightFinished = true
                     }
                 }
+                // Keep the header visible for the moving copy's first frame.
                 .opacity(showsMovingPoster ? 0 : 1)
                 .shadow(radius: 6)
         } else {
-            PosterImage(path: details.posterPath, width: posterWidth)
+            PosterImage(path: details.posterPath, width: posterWidth, onDisplayedArtwork: onDisplayedArtwork)
                 .shadow(radius: 6)
         }
     }
@@ -1141,6 +1171,7 @@ private struct MediaDetailBody: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(details.title)
                 .font(.title2.bold())
+                .accessibilityAddTraits(isEmbedded ? .isHeader : [])
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 .minimumScaleFactor(0.85)
                 .onGeometryChange(for: Bool.self) { geometry in
@@ -1535,87 +1566,14 @@ private struct MediaDetailBody: View {
 
             if !seasons.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Seasons")
-                        .font(.title3.bold())
-
-                    ScrollViewReader { proxy in
-                        DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
-                            LazyHStack(spacing: 12) {
-                                ForEach(seasons) { season in
-                                    Button {
-                                        model.toggleSeason(season.seasonNumber)
-                                    } label: {
-                                        VStack(spacing: 8) {
-                                            PosterImage(path: season.posterPath)
-
-                                        Text(displayTitle(for: season))
-                                            .font(.headline)
-                                                .lineLimit(1)
-
-                                            if let episodeCount = season.episodeCount {
-                                                Text("\(episodeCount) episodes")
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                            }
-
-                                            if model.expandedSeason == season.seasonNumber {
-                                                Capsule()
-                                                    .fill(Color.accentColor)
-                                                    .frame(width: 28, height: 3)
-                                                    .matchedGeometryEffect(
-                                                        id: "seasonIndicator",
-                                                        in: seasonIndicatorNamespace
-                                                    )
-                                            } else {
-                                                Color.clear.frame(height: 3)
-                                            }
-                                        }
-                                        .frame(width: 110)
-                                        .padding(.top, 2)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .id(season.seasonNumber)
-                                }
-                            }
-                            .scrollTargetLayout()
-                        }
-                        .scrollTargetBehavior(.viewAligned)
-                        .onAppear {
-                            if let seasonNumber = model.expandedSeason {
-                                proxy.scrollTo(seasonNumber, anchor: .center)
-                            }
-                        }
-                        .onChange(of: model.expandedSeason) { _, seasonNumber in
-                            if let seasonNumber {
-                                withAnimation(.snappy) {
-                                    proxy.scrollTo(seasonNumber, anchor: .center)
-                                }
-                            }
-                        }
-                    }
+                    seasonPicker(seasons, rail: rail)
 
                     if let seasonNumber = model.expandedSeason,
                        seasons.contains(where: { $0.seasonNumber == seasonNumber }) {
                         Divider()
 
                         LazyVStack(alignment: .leading, spacing: 8) {
-                            if let episodes = model.episodesBySeason[seasonNumber], !episodes.isEmpty {
-                                ForEach(episodes) { episode in
-                                    episodeRow(episode)
-                                }
-                            } else if let error = model.seasonErrors[seasonNumber] {
-                                RecoveryNotice(message: error) { seasonRetry += 1 }
-                            } else if model.episodesBySeason[seasonNumber] != nil {
-                                Text("No episodes available.")
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                HStack(spacing: 8) {
-                                    ProgressView()
-                                    Text("Loading episodes…")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            seasonEpisodeRows(seasonNumber)
                         }
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
@@ -1629,48 +1587,178 @@ private struct MediaDetailBody: View {
         }
     }
 
-    private func episodeRow(_ episode: EpisodeDetails) -> some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .center, spacing: 12) {
-                NavigationLink {
-                    EpisodeView(ref: episode.ref, onClose: onClose)
-                        .navigationTransition(.zoom(sourceID: episode.ref, in: episodeNavigation))
-                } label: {
-                    HStack(alignment: .center, spacing: 12) {
-                        EpisodeStillImage(path: episode.stillPath)
-                            .matchedTransitionSource(id: episode.ref, in: episodeNavigation)
+    private var pickerAccent: Color? {
+        isEmbedded ? wideBackdropArtwork?.pickerSelectionTint(for: colorScheme) : nil
+    }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("E\(episode.episodeNumber) • \(episode.name)")
-                                .font(.headline)
+    private var pickerWatchedTint: Color {
+        // Use the deeper shade from the same poster to keep the white glyph legible.
+        (isEmbedded ? wideBackdropArtwork?.pickerSelectionTint(for: .light) : nil) ?? .accentColor
+    }
 
-                            if let airDate = episode.airDate {
-                                Text(airDate.formatted(date: .abbreviated, time: .omitted))
-                                    .font(.caption)
+    private func seasonPicker(_ seasons: [ShowDetails.Season], rail: DetailRailLayout) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Seasons")
+                .font(.title3.bold())
+
+            ScrollViewReader { proxy in
+                DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(seasons) { season in
+                            Button {
+                                model.toggleSeason(season.seasonNumber)
+                            } label: {
+                                VStack(spacing: 8) {
+                                    PosterImage(path: season.posterPath)
+
+                                Text(displayTitle(for: season))
+                                    .font(.headline)
+                                        .lineLimit(1)
+
+                                    if let episodeCount = season.episodeCount {
+                                        Text("\(episodeCount) episodes")
+                                    .font(.subheadline)
                                     .foregroundStyle(.secondary)
+                                    }
+
+                                    if model.expandedSeason == season.seasonNumber {
+                                        Capsule()
+                                            .fill(pickerAccent ?? Color.accentColor)
+                                            .frame(width: 28, height: 3)
+                                            .matchedGeometryEffect(
+                                                id: "seasonIndicator",
+                                                in: seasonIndicatorNamespace
+                                            )
+                                    } else {
+                                        Color.clear.frame(height: 3)
+                                    }
+                                }
+                                .frame(width: 110)
+                                .padding(.top, 2)
                             }
+                            .buttonStyle(.plain)
+                            .id(season.seasonNumber)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .contentShape(Rectangle())
+                    .scrollTargetLayout()
                 }
-                .buttonStyle(.plain)
+                .scrollTargetBehavior(.viewAligned)
+                .onAppear {
+                    if let seasonNumber = model.expandedSeason {
+                        proxy.scrollTo(seasonNumber, anchor: .center)
+                    }
+                }
+                .onChange(of: model.expandedSeason) { _, seasonNumber in
+                    if let seasonNumber {
+                        withAnimation(.snappy) {
+                            proxy.scrollTo(seasonNumber, anchor: .center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func seasonEpisodeRows(_ seasonNumber: Int) -> some View {
+        if let episodes = model.episodesBySeason[seasonNumber], !episodes.isEmpty {
+            ForEach(episodes) { episode in
+                episodeRow(episode)
+                    .id(episode.ref.key)
+            }
+        } else if let error = model.seasonErrors[seasonNumber] {
+            RecoveryNotice(message: error) { seasonRetry += 1 }
+        } else if model.episodesBySeason[seasonNumber] != nil {
+            Text("No episodes available.")
+                .foregroundStyle(.secondary)
+        } else {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Loading episodes…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func episodeRow(_ episode: EpisodeDetails) -> some View {
+        let isSelected = episode.ref.key == embeddedEpisode?.key
+        let selectionTint = pickerAccent ?? Color.primary
+        return VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                if let onEpisodeSelection {
+                    Button {
+                        onEpisodeSelection(episode)
+                    } label: {
+                        episodeRowLabel(episode)
+                            .padding(6)
+
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("show-pane-episode-\(episode.seasonNumber)-\(episode.episodeNumber)")
+                } else if usesNativeArtworkCrossfade, let openArtworkDetail {
+                    Button {
+                        openArtworkDetail(ArtworkDetailRoute(destination: .episode(episode.ref)))
+                    } label: {
+                        episodeRowLabel(episode)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        EpisodeView(ref: episode.ref, onClose: onClose)
+                            .navigationTransition(.zoom(sourceID: episode.ref, in: episodeNavigation))
+                    } label: {
+                        episodeRowLabel(episode)
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 if let airDate = episode.airDate, airDate > Date() {
                     releaseCountdown(for: airDate)
                 } else {
                     let isWatched = model.isEpisodeWatched(episode)
-                    EpisodeWatchButton(isWatched: isWatched) {
+                    EpisodeWatchButton(isWatched: isWatched, watchedTint: pickerWatchedTint) {
                         Haptics.notification(.success)
                         Task { await model.requestToggleEpisodeWatched(episode) }
                     }
                     .accessibilityLabel("\(isWatched ? "Mark unwatched" : "Mark watched"), Season \(episode.seasonNumber) Episode \(episode.episodeNumber)")
                 }
             }
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(selectionTint.opacity(colorScheme == .dark ? 0.17 : 0.12))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
 
             Divider()
                 .padding(.leading, 130)
         }
+    }
+
+    private func episodeRowLabel(_ episode: EpisodeDetails) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            EpisodeStillImage(path: episode.stillPath)
+                .matchedTransitionSource(id: episode.ref, in: episodeNavigation)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("E\(episode.episodeNumber) • \(episode.name)")
+                    .font(.headline)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+
+                if let airDate = episode.airDate {
+                    Text(airDate.formatted(date: .abbreviated, time: .omitted))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
     }
 
     // MARK: - Credits Section

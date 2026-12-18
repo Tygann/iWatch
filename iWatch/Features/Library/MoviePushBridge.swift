@@ -123,24 +123,29 @@ struct ArtworkZoomSource {
     let namespace: Namespace.ID
 }
 
-struct ArtworkDetailRoute: Hashable {
+struct ArtworkDetailRoute: Hashable, Identifiable {
     let id = UUID()
     let destination: ArtworkDetailDestination
     let flight: MoviePosterFlight?
+    let sourcePosterWidth: CGFloat?
     let zoomSource: ArtworkZoomSource?
     let labStyle: ArtworkNavigationStyle?
     let movieCatalogSelection: MovieCatalogSelection?
+    let episodePickerSeed: EpisodePickerSeed?
 
     init(
-        destination: ArtworkDetailDestination, flight: MoviePosterFlight?,
+        destination: ArtworkDetailDestination, flight: MoviePosterFlight? = nil,
+        sourcePosterWidth: CGFloat? = nil,
         zoomSource: ArtworkZoomSource? = nil, labStyle: ArtworkNavigationStyle? = nil,
-        movieCatalogSelection: MovieCatalogSelection? = nil
+        movieCatalogSelection: MovieCatalogSelection? = nil, episodePickerSeed: EpisodePickerSeed? = nil
     ) {
         self.destination = destination
         self.flight = flight
+        self.sourcePosterWidth = sourcePosterWidth
         self.zoomSource = zoomSource
         self.labStyle = labStyle
         self.movieCatalogSelection = movieCatalogSelection
+        self.episodePickerSeed = episodePickerSeed
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
@@ -151,11 +156,20 @@ private struct OpenArtworkDetailKey: EnvironmentKey {
     static let defaultValue: (@MainActor (ArtworkDetailRoute) -> Void)? = nil
 }
 
+private struct NativeArtworkCrossfadeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct ArtworkZoomEnabledKey: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
+    var usesNativeArtworkCrossfade: Bool {
+        get { self[NativeArtworkCrossfadeKey.self] }
+        set { self[NativeArtworkCrossfadeKey.self] = newValue }
+    }
+
     var artworkZoomEnabled: Bool {
         get { self[ArtworkZoomEnabledKey.self] }
         set { self[ArtworkZoomEnabledKey.self] = newValue }
@@ -175,10 +189,25 @@ extension View {
     }
 }
 
+struct ArtworkMediaDetailLink<Label: View>: View {
+    @Environment(\.openArtworkDetail) private var openArtworkDetail
+    let ref: MediaRef
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if let openArtworkDetail {
+            Button { openArtworkDetail(ArtworkDetailRoute(destination: .media(ref))) } label: { label() }
+        } else {
+            NavigationLink { MediaDetailView(ref: ref) } label: { label() }
+        }
+    }
+}
+
 private struct ArtworkDetailNavigation: ViewModifier {
     @Environment(AppContainer.self) private var container
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
+    @State private var presentedDetail: ArtworkDetailRoute?
     @State private var bridge = MoviePushBridge()
     @State private var labAvailable = false
     @AppStorage(ArtworkNavigationStyle.storageKey) private var navStyle: ArtworkNavigationStyle = .automatic
@@ -187,6 +216,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.openArtworkDetail, open)
+            .environment(\.usesNativeArtworkCrossfade, usesAutomaticDetailPresentation)
             .environment(\.artworkZoomEnabled, labAvailable && navStyle == .zoom && !reduceMotion)
             .task {
                 ArtworkNavigationStyle.migrateRetiredPosterFade()
@@ -194,6 +224,12 @@ private struct ArtworkDetailNavigation: ViewModifier {
             }
             .navigationDestination(item: $route) { route in
                 labDestination(for: route)
+            }
+            .fullScreenCover(item: $presentedDetail) { presentation in
+                if #available(iOS 27.0, *) {
+                    ArtworkCoverContent(route: presentation) { presentedDetail = nil }
+                        .navigationTransition(.crossFade)
+                }
             }
             .background {
                 MoviePushBridgeReader(bridge: bridge)
@@ -227,12 +263,27 @@ private struct ArtworkDetailNavigation: ViewModifier {
         }
     }
 
+    private var usesAutomaticDetailPresentation: Bool {
+        guard #available(iOS 27.0, *), navStyle == .automatic else { return false }
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("UITEST_MODE"),
+           arguments.contains("UITEST_MOVIE_INSTANT_PUSH") ||
+           arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW") { return false }
+        #endif
+        return true
+    }
+
     private func open(_ requested: ArtworkDetailRoute) {
-        guard route == nil else { return }
+        guard route == nil, presentedDetail == nil else { return }
         if case let .media(ref) = requested.destination {
             container.contentRepository.startSupplementaryDetails(
                 for: ref, regionCode: ContentRepository.currentRegion
             )
+        }
+        if usesAutomaticDetailPresentation {
+            presentedDetail = requested
+            return
         }
         let resolved = labAvailable ? navStyle.resolved(
             reduceMotion: reduceMotion, hasSource: requested.zoomSource != nil,
@@ -251,5 +302,36 @@ private struct ArtworkDetailNavigation: ViewModifier {
         route = ArtworkDetailRoute(destination: requested.destination, flight: flight,
                                    zoomSource: requested.zoomSource, labStyle: resolved,
                                    movieCatalogSelection: requested.movieCatalogSelection)
+    }
+}
+
+
+/// Keep the presenting list in place while the native cover owns its own navigation.
+private struct ArtworkCoverContent: View {
+    let route: ArtworkDetailRoute
+    let close: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            switch route.destination {
+            case let .media(ref):
+                MediaDetailView(
+                    ref: ref, onClose: close, closeOnLeading: true,
+                    sourcePosterWidth: route.sourcePosterWidth, movieCatalogSelection: route.movieCatalogSelection
+                )
+                .artworkDetailNavigation()
+            case let .episode(ref):
+                EpisodeView(ref: ref, onClose: close, closeOnLeading: true, pickerSeed: route.episodePickerSeed)
+                    .artworkDetailNavigation()
+            case let .provider(provider, regionCode):
+                ProviderResultsView(provider: provider, regionCode: regionCode)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button(role: .close, action: close)
+                                .accessibilityIdentifier("provider-detail-close")
+                        }
+                    }
+            }
+        }
     }
 }

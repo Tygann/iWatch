@@ -249,6 +249,21 @@ final class LibraryRepository {
         }
     }
 
+    func cachedEpisodePicker(for ref: EpisodeRef) async throws -> EpisodePickerSeed? {
+        try await detailReader.readMetadata { context in
+            let showID = MediaID(kind: .show, id: ref.showId, traktID: ref.showTraktID)
+            guard let record = self.mediaRecord(for: showID, context: context),
+                  self.isMediaRecordComplete(record) else { return nil }
+            let show = try self.mapMediaRecord(record)
+            guard case let .show(details) = show,
+                  details.seasons.contains(where: { $0.seasonNumber == ref.season }) else { return nil }
+            let rows = self.episodeRecords(forShowID: ref.showId, seasonNumber: ref.season, context: context)
+                .map(self.mapEpisodeRecord(_:))
+            guard let selected = rows.first(where: { $0.ref.key == ref.key }) else { return nil }
+            return EpisodePickerSeed(show: show, episodes: rows, selected: selected)
+        }
+    }
+
     func cachedShowTitle(for id: MediaID) async throws -> String? {
         try await detailReader.readMetadata { context in
             self.mediaRecord(for: id, context: context)?.title

@@ -52,6 +52,9 @@ final class SearchScreenModel {
         if ProviderHeaderTestFixture.isEnabled {
             ProviderHeaderTestFixture.seedLogo()
             providers = [ProviderHeaderTestFixture.provider]
+            if ProcessInfo.processInfo.arguments.contains("UITEST_DISCOVERY_CROSSFADE") {
+                trending = [SearchItem(id: 101, kind: .movie, title: "Trending Fixture", posterPath: nil, year: "2024")]
+            }
             return
         }
         #endif
@@ -366,6 +369,7 @@ private struct ScopedDiscoveryGrid: View {
             }
             .padding(.top, 4)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

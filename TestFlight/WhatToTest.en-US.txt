@@ -1,3 +1,4 @@
-• On iPhone Duo unfolded in landscape, open a movie from Movies and a series from Shows. Scroll the Overview independently from the sections on the right. Check the sharper banner blending into the softer reflection. Compare Dune, Doomsday World Premiere, and Ray Gunn for color and readability.
-• On folded Duo, open Stick from Shows and pull down on the banner. Look for a stable horizontal crop and artwork reaching the left edge.
-• Confirm the Movies crossfade and Close button still return you to the same spot. Native Back and swipe remain on the existing navigation routes.
+• On unfolded Duo, try the two-pane layouts for movies, shows, and episodes. Open an episode from Continue Watching, switch episodes, and pull down on the episode banner to check the stretch.
+• Open details from Trending, Search, or a streaming provider. Check the crossfade and confirm Close returns you to the same list.
+• Watch a trailer without leaving iWatch. If it can’t load, you can choose to open it in YouTube.
+• On folded Duo, open Stick from Shows and pull down on the banner. The artwork should cover the left edge without shifting sideways.

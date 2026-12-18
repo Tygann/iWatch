@@ -268,6 +268,7 @@ private struct WatchlistBody: View {
                                 item.progress.nextEpisode.map { "\(item.title), Season \($0.season) Episode \($0.episode), Continue Watching" }
                                     ?? item.title
                             )
+                            .accessibilityIdentifier("continue-watching-grid-episode-\(item.id)")
                             .overlay(alignment: .topLeading) {
                                 if let next = item.progress.nextEpisode {
                                     Text("S\(next.season) E\(next.episode)")
@@ -345,6 +346,7 @@ private struct WatchlistBody: View {
                 showsWatchlistAction: false,
                 posterWidth: posterWidth,
                 transitionID: .episode(episodeRef),
+                preparesEpisodePicker: true,
                 destination: { EpisodeView(ref: episodeRef) },
                 extraMenu: { continueWatchingMenu(for: item) }
             )
@@ -364,9 +366,7 @@ private struct WatchlistBody: View {
     @ViewBuilder
     private func continueWatchingMenu(for item: LibraryShowItem) -> some View {
         if item.progress.nextEpisode != nil {
-            NavigationLink {
-                MediaDetailView(ref: item.mediaID)
-            } label: {
+            ArtworkMediaDetailLink(ref: item.mediaID) {
                 Label("Go to Show", systemImage: "info.circle")
             }
             Divider()

@@ -296,39 +296,6 @@ struct MoviesView: View {
 private struct MoviesViewBody: View {
     @Bindable var model: MoviesScreenModel
     @Environment(AppSession.self) private var session
-    @Environment(AppContainer.self) private var container
-    @AppStorage(ArtworkNavigationStyle.storageKey) private var navigationStyle: ArtworkNavigationStyle = .automatic
-    @State private var presentedMovie: PresentedMovie?
-
-    private struct PresentedMovie: Identifiable {
-        let item: LibraryMovieItem
-        let posterWidth: CGFloat
-        var id: LibraryMovieItem.ID { item.id }
-    }
-
-    private var usesMovieCover: Bool {
-        guard #available(iOS 27.0, *), navigationStyle == .automatic else { return false }
-        #if DEBUG
-        // Preserve the dedicated native-push regression probes.
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("UITEST_MODE"),
-           arguments.contains("UITEST_MOVIE_INSTANT_PUSH") ||
-           arguments.contains("UITEST_ARTWORK_RETURN_PREVIEW") { return false }
-        #endif
-        return true
-    }
-
-    private func movieCoverAction(_ item: LibraryMovieItem, posterWidth: CGFloat) -> (() -> Void)? {
-        guard usesMovieCover else { return nil }
-        return {
-            guard presentedMovie == nil else { return }
-            container.contentRepository.startSupplementaryDetails(
-                for: item.mediaID, regionCode: ContentRepository.currentRegion
-            )
-            presentedMovie = PresentedMovie(item: item, posterWidth: posterWidth)
-        }
-    }
-
 
     @AppStorage("movieSortOption") private var sortOption = MovieSortOption.recentActivity
     @AppStorage("movieSortDirection") private var sortDirection = MovieSortDirection.descending
@@ -394,23 +361,6 @@ private struct MoviesViewBody: View {
             }
         }
         .artworkDetailNavigation()
-        .fullScreenCover(item: $presentedMovie) { presentation in
-            if #available(iOS 27.0, *) {
-                let item = presentation.item
-                NavigationStack {
-                    MediaDetailView(
-                        ref: item.mediaID,
-                        onClose: { presentedMovie = nil },
-                        closeOnLeading: true,
-                        sourcePosterWidth: presentation.posterWidth,
-                        movieCatalogSelection: MovieCatalogSelection(
-                            origin: .savedLibrary, title: item.title, posterPath: item.posterPath
-                        )
-                    )
-                }
-                .navigationTransition(.crossFade)
-            }
-        }
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -503,7 +453,7 @@ private struct MoviesViewBody: View {
                                     switch timing {
                                     case let .datedUpcoming(date): return ComingUpArtworkPill.countdown(for: date, now: now, calendar: calendar)
                                     case let .yearOnlyUpcoming(year): return String(year)
-                                    case .undatedUpcoming: return "TBA"
+                                    case .undatedUpcoming: return timing.label(now: now, calendar: calendar, yearHint: yearHint)
                                     case .released, .unknown: return nil
                                     }
                                 }()
@@ -555,7 +505,19 @@ private struct MoviesViewBody: View {
             showTitle: showTitle,
             showsWatchlistAction: !item.isWatched,
             posterWidth: posterWidth,
-            onOpen: movieCoverAction(item, posterWidth: posterWidth),
+            transitionID: .media(item.mediaID),
+            destination: {
+                #if DEBUG
+                MediaDetailView(
+                    ref: item.mediaID,
+                    movieCatalogSelection: MovieCatalogSelection(
+                        origin: .savedLibrary, title: item.title, posterPath: item.posterPath
+                    )
+                )
+                #else
+                MediaDetailView(ref: item.mediaID, fadesInFromPoster: true)
+                #endif
+            },
             extraMenu: {
                 if item.isWatched {
                     Button {

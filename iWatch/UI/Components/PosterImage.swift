@@ -24,6 +24,7 @@ struct PosterImage: View {
     var width: CGFloat = 110
     var cornerRadius: CGFloat = Self.defaultCornerRadius
     var fallbackArtwork: UIImage?
+    var onDisplayedArtwork: ((UIImage) -> Void)? = nil
 
     static func cachedTileArtwork(path: String, width: CGFloat, scale: CGFloat) -> UIImage? {
         guard let url = ImageURLBuilder.make(path, size: width <= 120 ? .posterTile : .posterLarge)
@@ -40,7 +41,9 @@ struct PosterImage: View {
     var body: some View {
         let url = ImageURLBuilder.make(path, size: width <= 120 ? .posterTile : .posterLarge)
 
-        CachedArtworkImage(url: url, targetSize: CGSize(width: width, height: height)) { image in
+        CachedArtworkImage(
+            url: url, targetSize: CGSize(width: width, height: height), onDisplayedArtwork: onDisplayedArtwork
+        ) { image in
             image
                 .resizable()
                 .scaledToFill()

@@ -90,6 +90,18 @@ private struct VerticalToolbarReader<Content: View>: View {
 struct DetailRailLayout {
     let edge: HorizontalEdge?
     var inset: CGFloat = 0
+    var leadingGutter: CGFloat = 0
+    var trailingGutter: CGFloat = 0
+
+    static func wideEpisode(trailingRailInset: CGFloat, contentInset: CGFloat) -> Self {
+        let extendsIntoRail = trailingRailInset > 0
+        return .init(
+            edge: extendsIntoRail ? .trailing : nil,
+            inset: trailingRailInset,
+            leadingGutter: contentInset,
+            trailingGutter: extendsIntoRail ? 0 : contentInset
+        )
+    }
 
     var peekEdge: Edge.Set {
         guard inset > 0 else { return [] }
@@ -118,9 +130,13 @@ struct DetailRailCarousel<Content: View>: View {
         ScrollView(.horizontal, showsIndicators: false) {
             content()
                 .padding(edge, extensionWidth)
+                .padding(.leading, rail.leadingGutter)
+                .padding(.trailing, rail.trailingGutter)
         }
         .clipped()
         .padding(edge, -extensionWidth)
+        .padding(.leading, -rail.leadingGutter)
+        .padding(.trailing, -rail.trailingGutter)
     }
 }
 

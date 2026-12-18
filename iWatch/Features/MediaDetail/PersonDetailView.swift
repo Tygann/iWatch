@@ -376,9 +376,7 @@ private struct PersonFilmographyView: View {
                         if dynamicTypeSize.isAccessibilitySize {
                             LazyVStack(spacing: 12) {
                                 ForEach(group.credits) { credit in
-                                    NavigationLink {
-                                        MediaDetailView(ref: credit.media.mediaID)
-                                    } label: {
+                                    ArtworkMediaDetailLink(ref: credit.media.mediaID) {
                                         PersonFilmographyRow(credit: credit)
                                     }
                                     .buttonStyle(.plain)
