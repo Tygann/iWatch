@@ -420,7 +420,11 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         verifyArtworkReturn(in: app, destination: status, source: movieTile, backLabel: "Movies")
 
-        app.tabBars.buttons["Search"].tap()
+        let tabSearch = app.tabBars.buttons["Search"]
+        let search = tabSearch.exists ? tabSearch : app.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.isHittable)
+        search.tap()
         let provider = app.buttons["Fixture Service"]
         XCTAssertTrue(provider.waitForExistence(timeout: 5))
         provider.tap()
