@@ -417,14 +417,12 @@ final class iWatchUITests: XCTestCase {
         app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS"]
         app.launch()
         guard app.frame.width >= 780, app.frame.height >= 500 else { throw XCTSkip("Needs unfolded Duo or a wide window") }
-        let collection = app.buttons["Continue Watching"]
-        XCTAssertTrue(collection.waitForExistence(timeout: 10))
-        XCTAssertTrue(collection.isHittable)
-        collection.tap()
-
-        let show = app.buttons["UI Test Show"]
-        XCTAssertTrue(show.waitForExistence(timeout: 5))
-        show.tap()
+        let show = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        show.press(forDuration: 0.8)
+        let showDetails = app.buttons["Go to Show"]
+        XCTAssertTrue(showDetails.waitForExistence(timeout: 5))
+        showDetails.tap()
 
         let overview = app.scrollViews["media-detail-overview-panel"]
         let information = app.scrollViews["media-detail-information-panel"]
