@@ -446,10 +446,13 @@ final class iWatchUITests: XCTestCase {
 
         source.tap()
         XCTAssertTrue(destination.waitForExistence(timeout: 5))
-        // Native back items can omit the previous screen name in some size classes.
+        // Unfolded Duo puts the system Back button outside the navigation bar.
         let labeledBack = app.navigationBars.buttons[backLabel]
-        let back = labeledBack.exists ? labeledBack : app.navigationBars.buttons.firstMatch
-        XCTAssertTrue(back.exists)
+        let railBack = app.buttons["BackButton"]
+        let back = labeledBack.exists ? labeledBack :
+            (railBack.exists ? railBack : app.navigationBars.buttons.firstMatch)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(back.isHittable)
         back.tap()
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
