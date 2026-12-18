@@ -538,7 +538,7 @@ final class iWatchUITests: XCTestCase {
     @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH", "UITEST_SEEDED_EPISODE_DETAILS"]
         app.launch()
 
         let moviesTab = app.tabBars.buttons["Movies"]

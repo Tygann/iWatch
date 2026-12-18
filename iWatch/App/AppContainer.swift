@@ -242,10 +242,12 @@ final class AppContainer {
             ? LibraryPreviewStore(directory: URL.cachesDirectory.appendingPathComponent("UITestLibraryPreviews")) : nil
         if ProcessInfo.processInfo.arguments.contains("UITEST_CLEAR_LIBRARY_PREVIEW") { previewStore?.clear() }
         let metadataFreshness = MetadataFreshnessStore()
-        if ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH") {
+        let isQuickWatch = ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH")
+        let usesSeededEpisodeDetails = ProcessInfo.processInfo.arguments.contains("UITEST_SEEDED_EPISODE_DETAILS")
+        if isQuickWatch || usesSeededEpisodeDetails {
             metadataFreshness.markFetched(MediaID(kind: .show, id: 202).stableKey)
             metadataFreshness.markFetched("season:202:1")
-            for episode in 1...3 {
+            for episode in 1...(isQuickWatch ? 3 : 2) {
                 metadataFreshness.markFetched("episode:202:1:\(episode)")
             }
         }
@@ -556,6 +558,10 @@ private func seedPreviewCatalog(into persistence: Persistence) {
             tmdbID: 303, traktID: 3003, seasonNumber: 1, episodeNumber: 3,
             name: "Third Time", airDate: Date().addingTimeInterval(-3600),
             overview: "The next episode for quick watch testing."))
+        show.totalEpisodes = 3
+    }
+    if ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH")
+        || ProcessInfo.processInfo.arguments.contains("UITEST_SEEDED_EPISODE_DETAILS") {
         for episode in episodes {
             let extras = EpisodeDetails.Extras(seasonNumber: 1, runtime: 45,
                 voteAverage: nil, voteCount: nil, productionCode: nil,
@@ -564,7 +570,6 @@ private func seedPreviewCatalog(into persistence: Persistence) {
                     facebook: nil, instagram: nil, twitter: nil))
             episode.extrasData = try? JSONEncoder().encode(extras)
         }
-        show.totalEpisodes = 3
     }
 
     let watchlist = [
