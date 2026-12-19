@@ -609,7 +609,7 @@ final class iWatchUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_QUICK_WATCH", "UITEST_EPISODE_REVEAL",
-            "UITEST_SKIP_PICKER_SEED"
+            "UITEST_SKIP_PICKER_SEED", "UITEST_STICKY_PICKER"
         ]
         app.launch()
         guard app.frame.width >= 780, app.frame.height >= 500 else {
@@ -622,14 +622,20 @@ final class iWatchUITests: XCTestCase {
         let showPane = app.scrollViews["episode-show-pane"]
         XCTAssertTrue(showPane.waitForExistence(timeout: 8))
 
-        let season = app.buttons["episode-picker-pinned-season"]
+        let season = app.descendants(matching: .any)["episode-picker-pinned-season"].firstMatch
         XCTAssertFalse(season.exists, "The season posters must remain unpinned at rest")
         let details = app.scrollViews["episode-selected-pane"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
         let originalDetails = details.frame
-        for _ in 0..<4 where !season.isHittable {
-            showPane.swipeUp()
+        let start = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.88))
+        let end = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.22))
+        for _ in 0..<3 where !season.isHittable {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
         }
-        XCTAssertTrue(season.waitForExistence(timeout: 5))
+        guard season.waitForExistence(timeout: 5) else {
+            XCTFail("Pinned season is missing: \(String(describing: showPane.value))\n\(showPane.debugDescription)")
+            return
+        }
         XCTAssertTrue(season.isHittable)
         XCTAssertTrue(details.exists)
         XCTAssertEqual(details.frame, originalDetails)
