@@ -266,7 +266,9 @@ struct EpisodeView: View {
         Group {
             if let model {
                 if dynamicTypeSize.isAccessibilitySize {
-                    episodeBody(model)
+                    GeometryReader { geometry in
+                        episodeBody(model, windowWidth: geometry.size.width)
+                    }
                 } else {
                     GeometryReader { geometry in
                         if geometry.size.height >= DetailPanelWidths.minimumWindowHeight,
@@ -302,7 +304,7 @@ struct EpisodeView: View {
                             }
                             .toolbar { episodeToolbar(includesMenu: false) }
                         } else {
-                            episodeBody(model)
+                            episodeBody(model, windowWidth: geometry.size.width)
                         }
                     }
                 }
@@ -354,7 +356,12 @@ struct EpisodeView: View {
                         }
                     }
                     if let model, let details = model.details {
-                        ShareLink(item: model.shareText, subject: Text(details.name.isEmpty ? "Episode" : details.name))
+                        ShareLink(
+                            item: model.shareText,
+                            subject: Text(details.name.isEmpty ? "Episode" : details.name)
+                        ) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
@@ -377,7 +384,7 @@ struct EpisodeView: View {
 
     private func episodeBody(
         _ model: EpisodeScreenModel, paneWidth: CGFloat? = nil,
-        bannerTopInset: CGFloat = 0, trailingRailInset: CGFloat = 0
+        bannerTopInset: CGFloat = 0, trailingRailInset: CGFloat = 0, windowWidth: CGFloat = 0
     ) -> some View {
         EpisodeViewBody(
             model: model,
@@ -385,7 +392,8 @@ struct EpisodeView: View {
             fadesInFromArtwork: paneWidth == nil && model.ref == ref && fadesInFromArtwork,
             paneWidth: paneWidth,
             bannerTopInset: bannerTopInset,
-            trailingRailInset: trailingRailInset
+            trailingRailInset: trailingRailInset,
+            windowWidth: windowWidth
         )
         .toolbar {
             if paneWidth == nil { episodeToolbar() }
@@ -394,6 +402,22 @@ struct EpisodeView: View {
 }
 
 // MARK: - Episode Content
+
+struct EpisodeTopToolbarBannerLayout {
+    let height: CGFloat
+
+    init(windowWidth: CGFloat) {
+        // Keep the original compact height on phones, but give a 16:9 still enough room
+        // on taller/wider portrait windows rather than clipping it into a 220-point strip.
+        height = max(220, windowWidth * 9 / 16)
+    }
+
+    static func topCropOffset(imageSize: CGSize, targetSize: CGSize, progress: CGFloat) -> CGFloat {
+        guard imageSize.width > 0 else { return 0 }
+        let excessHeight = targetSize.width * imageSize.height / imageSize.width - targetSize.height
+        return max(0, excessHeight) / 2 * min(max(progress, 0), 1)
+    }
+}
 
 struct WideEpisodeBannerLayout {
     let paneSize: CGSize
@@ -424,6 +448,7 @@ private struct EpisodeViewBody: View {
     let paneWidth: CGFloat?
     let bannerTopInset: CGFloat
     let trailingRailInset: CGFloat
+    let windowWidth: CGFloat
     private let contentInset: CGFloat = 20
     private var embedded: Bool { paneWidth != nil }
     @Environment(AppSession.self) private var session
@@ -441,16 +466,6 @@ private struct EpisodeViewBody: View {
     @State private var showsSettledBanner = false
     @State private var bannerFinished = false
     @State private var bannerPullDistance: CGFloat = 0
-
-    private var bannerShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: 0,
-            bottomLeadingRadius: 26,
-            bottomTrailingRadius: 26,
-            topTrailingRadius: 0,
-            style: .continuous
-        )
-    }
 
     // MARK: - Body
     var body: some View {
@@ -625,21 +640,16 @@ private struct EpisodeViewBody: View {
                 wideEpisodeBanner(path: path, width: paneWidth)
             }
         } else if let path {
-            BackdropImage(path: path, fallbackArtwork: fallback)
-                .frame(height: 220)
-                .clipShape(bannerShape)
+            let layout = EpisodeTopToolbarBannerLayout(windowWidth: windowWidth)
+            BackdropImage(
+                path: path, height: layout.height, fallbackArtwork: fallback,
+                cropWidth: windowWidth > 0 ? windowWidth : nil, cropAlignment: .top
+            )
                 .onGeometryChange(for: CGRect.self) { geometry in
                     bannerFlight == nil ? .zero : geometry.frame(in: .global)
                 } action: { frame in
                     updateBannerTarget(frame, usesRail: false)
                 }
-                .backgroundExtensionEffect()
-                .safeAreaInset(edge: .top) {
-                    EmptyView()
-                        .padding(25)
-                }
-                .clipped()
-                .glassEffect(.regular, in: bannerShape)
                 .modifier(EpisodeBannerBottomFade())
                 .stretchy()
         } else {
@@ -978,14 +988,11 @@ private struct EpisodeBannerFlightArtwork: View, Animatable {
         Image(uiImage: artwork)
             .resizable()
             .scaledToFill()
-            .frame(width: width, height: height)
-            .clipShape(UnevenRoundedRectangle(
-                topLeadingRadius: mix(sourceRadius, 0),
-                bottomLeadingRadius: mix(sourceRadius, usesRail ? 0 : 26),
-                bottomTrailingRadius: mix(sourceRadius, usesRail ? 0 : 26),
-                topTrailingRadius: mix(sourceRadius, 0),
-                style: .continuous
+            .offset(y: usesRail ? 0 : EpisodeTopToolbarBannerLayout.topCropOffset(
+                imageSize: artwork.size, targetSize: CGSize(width: width, height: height), progress: progress
             ))
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: mix(sourceRadius, 0), style: .continuous))
             // Keep the source tile unchanged, then match the destination at handoff.
             .modifier(EpisodeBannerBottomFade(amount: Double(min(max(progress, 0), 1))))
             .position(

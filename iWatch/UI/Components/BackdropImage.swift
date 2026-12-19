@@ -9,6 +9,8 @@ struct BackdropImage: View {
     var waitsForReveal: Bool = false
     var fallbackArtwork: UIImage?
     var onDisplayedArtwork: ((UIImage) -> Void)? = nil
+    var cropWidth: CGFloat? = nil
+    var cropAlignment: Alignment = .center
     @Environment(\.displayScale) private var displayScale
 
     private static func decodeSize(height: CGFloat) -> CGSize {
@@ -49,7 +51,7 @@ struct BackdropImage: View {
             }
         }
         .id(url)
-        .frame(height: height)
+        .frame(width: cropWidth, height: height, alignment: cropAlignment)
         .clipped()
         .accessibilityHidden(true)
     }

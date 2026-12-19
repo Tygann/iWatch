@@ -491,6 +491,25 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testEpisodeDetailMenuUsesPlainShareLabel() throws {
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_SEEDED_EPISODE_DETAILS"]
+        app.launch()
+        guard app.frame.width < 720 else { throw XCTSkip("Needs single-column Episode Detail") }
+
+        let episode = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        episode.tap()
+        XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForExistence(timeout: 8))
+        let menu = app.buttons["episode-detail-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testWideEpisodeUsesTwoPanelsAndKeepsEpisodeNavigation() throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the automatic detail presentation") }
         let device = XCUIDevice.shared

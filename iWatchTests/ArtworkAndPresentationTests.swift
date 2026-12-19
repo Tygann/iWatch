@@ -64,6 +64,29 @@ struct ArtworkAndPresentationTests {
 
     @Test
     @MainActor
+    func episodePortraitBannerKeepsSixteenByNineStillAndAnchorsTallerArtworkAtTheTop() {
+        #expect(EpisodeTopToolbarBannerLayout(windowWidth: 375).height == 220)
+        let portrait = EpisodeTopToolbarBannerLayout(windowWidth: 640)
+        #expect(portrait.height == 360)
+        let target = CGSize(width: 640, height: portrait.height)
+        let widescreen = CGSize(width: 1_280, height: 720)
+        let tallerArtwork = CGSize(width: 1_280, height: 960)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: widescreen, targetSize: target, progress: 1
+        ) == 0)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 0
+        ) == 0)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 0.5
+        ) == 30)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 1
+        ) == 60)
+    }
+
+    @Test
+    @MainActor
     func wideEpisodeBannerPaintsTheSafeAreasWithoutMovingTheDetailContent() {
         let standard = WideEpisodeBannerLayout(paneWidth: 480, topInset: 0, trailingRailInset: 0)
         let duo = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
