@@ -5,8 +5,8 @@ import WidgetKit
 @main
 struct iWatchWidgets: WidgetBundle {
     var body: some Widget {
-        LibraryWidget(kind: .continuing)
-        LibraryWidget(kind: .upcoming)
+        ContinueWatchingWidget()
+        ComingUpWidget()
     }
 }
 
@@ -26,17 +26,22 @@ private enum LibraryWidgetKind: Sendable {
     }
 }
 
-private struct LibraryWidget: Widget {
-    let kind: LibraryWidgetKind
+private struct ContinueWatchingWidget: Widget {
+    var body: some WidgetConfiguration { libraryConfiguration(.continuing) }
+}
 
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind.identifier, provider: LibraryWidgetProvider(kind: kind)) {
-            LibraryWidgetView(entry: $0)
-        }
-        .configurationDisplayName(kind.title)
-        .description(kind.explanation)
-        .supportedFamilies([.systemSmall, .systemMedium])
+private struct ComingUpWidget: Widget {
+    var body: some WidgetConfiguration { libraryConfiguration(.upcoming) }
+}
+
+@MainActor
+private func libraryConfiguration(_ kind: LibraryWidgetKind) -> some WidgetConfiguration {
+    StaticConfiguration(kind: kind.identifier, provider: LibraryWidgetProvider(kind: kind)) {
+        LibraryWidgetView(entry: $0)
     }
+    .configurationDisplayName(kind.title)
+    .description(kind.explanation)
+    .supportedFamilies([.systemSmall, .systemMedium])
 }
 
 private struct LibraryWidgetEntry: TimelineEntry {
