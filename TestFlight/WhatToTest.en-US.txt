@@ -4,5 +4,5 @@
 • Search → Services: unfolded windows fit more provider tiles; folded spacing is unchanged.
 • Folded Duo: pull down on a movie, show, or episode banner to check proportional zoom and artwork that reaches behind the side toolbar.
 • On unfolded Duo, open a later episode from Continue Watching. The left pane now picks up the show’s poster colors even when the poster is offscreen.
-• Wide Episode Detail: scroll the left pane. The show header stays available, followed by pinned season controls. Tap the pinned season to switch seasons without moving the episode pane.
-• Regular and folded Episode Detail: the episode artwork now fades into the details, matching wide mode. Pull down to confirm the banner still zooms proportionally.
+• Wide Episode Detail: open the pinned season picker, switch to a short season, and check that the picker stays pinned and the episode on the right does not change. Long show titles may use two lines in either pinned state.
+• Unfolded Duo in portrait: open an episode and check that the full top of its still is visible, with square bottom corners and a soft fade. Open the episode menu and check that it says Share.

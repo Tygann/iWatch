@@ -632,9 +632,16 @@ private struct DetailEntranceAppearance: ViewModifier {
 nonisolated enum EpisodePickerPinning: Equatable, Sendable {
     case expanded, show, showAndSeason
 
-    static func resolve(offset: CGFloat, introEnd: CGFloat, postersEnd: CGFloat) -> Self {
-        guard introEnd > 0, offset >= introEnd else { return .expanded }
-        return postersEnd > introEnd && offset >= postersEnd ? .showAndSeason : .show
+    static func resolve(
+        offset: CGFloat, introEnd: CGFloat, postersEnd: CGFloat, showHeight: CGFloat, seasonHeight: CGFloat
+    ) -> Self {
+        guard introEnd > 0, offset + showHeight >= introEnd else { return .expanded }
+        return postersEnd > introEnd && offset + showHeight + seasonHeight >= postersEnd ? .showAndSeason : .show
+    }
+
+    static func episodeStartAnchor(viewportHeight: CGFloat, chromeHeight: CGFloat) -> CGFloat {
+        guard viewportHeight > 0 else { return 0 }
+        return min(max(chromeHeight / viewportHeight, 0), 1)
     }
 }
 
@@ -684,10 +691,17 @@ private struct MediaDetailBody: View {
     @State private var pickerIntroEnd: CGFloat = 0
     @State private var pickerPostersEnd: CGFloat = 0
     @State private var pickerOffset: CGFloat = 0
+    @State private var pickerViewportHeight: CGFloat = 0
+    @State private var pickerCompactShowHeight: CGFloat = 60
+    @State private var pickerCompactSeasonHeight: CGFloat = 45
+    @State private var pickedDockedSeason: Int?
+    @State private var keepsDockedSeasonSpace = false
+    @Namespace private var pickerSeasonStart
 
     private var pickerPinning: EpisodePickerPinning {
         EpisodePickerPinning.resolve(
-            offset: pickerOffset, introEnd: pickerIntroEnd, postersEnd: pickerPostersEnd
+            offset: pickerOffset, introEnd: pickerIntroEnd, postersEnd: pickerPostersEnd,
+            showHeight: pickerCompactShowHeight, seasonHeight: pickerCompactSeasonHeight
         )
     }
 
@@ -869,9 +883,18 @@ private struct MediaDetailBody: View {
 
                         if let season = model.expandedSeason,
                            seasons.contains(where: { $0.seasonNumber == season }) {
-                            LazyVStack(alignment: .leading, spacing: 8) {
-                                seasonEpisodeRows(season)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Color.clear.frame(height: 0)
+                                    .accessibilityHidden(true)
+                                    .id(pickerSeasonStart)
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    seasonEpisodeRows(season)
+                                }
                             }
+                            // Keep enough scrollable room even when a newly picked
+                            // season has not loaded yet or contains only one episode.
+                            .frame(minHeight: keepsDockedSeasonSpace ? pickerViewportHeight : 0,
+                                   alignment: .topLeading)
                         }
                     }
                     .padding(.top, originInset)
@@ -938,6 +961,9 @@ private struct MediaDetailBody: View {
                     wideBackdropInput = (posterPath, artwork)
                 }
                 .scrollIndicators(.hidden)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    pickerViewportHeight = height
+                }
                 .accessibilityIdentifier("episode-show-pane")
                 // The controls are viewport siblings. Putting the ID on a
                 // combined scroll/overlay can remove the overlay from the
@@ -952,6 +978,26 @@ private struct MediaDetailBody: View {
 
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: pickerPinning)
+            .onChange(of: pickerPinning) { _, phase in
+                if phase != .showAndSeason && pickedDockedSeason == nil {
+                    keepsDockedSeasonSpace = false
+                }
+            }
+            .task(id: pickedDockedSeason) {
+                guard let season = pickedDockedSeason else { return }
+                // Apply the new season, including the minimum loading extent,
+                // before positioning its first row directly beneath the chrome.
+                await Task.yield()
+                guard !Task.isCancelled, model.expandedSeason == season else { return }
+                let anchor = EpisodePickerPinning.episodeStartAnchor(
+                    viewportHeight: pickerViewportHeight,
+                    chromeHeight: pickerCompactShowHeight + pickerCompactSeasonHeight
+                )
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { proxy.scrollTo(pickerSeasonStart, anchor: UnitPoint(x: 0.5, y: anchor)) }
+                pickedDockedSeason = nil
+            }
             .onChange(of: embeddedEpisode?.key) { _, key in
                 // Only follow changes made after opening. Do not reposition the entering pane.
                 requestedPickerRevealKey = key
@@ -998,22 +1044,35 @@ private struct MediaDetailBody: View {
                 Text(details.title)
                     .font(.headline)
                     .lineLimit(2)
+                    // Preserve the title's ideal vertical size when the season
+                    // strip joins the stack. Short titles still use one line.
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("episode-picker-pinned-title")
                     .frame(maxWidth: .infinity, alignment: .leading)
                 lifecycleControl
                     .controlSize(.small)
                     .layoutPriority(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, inset)
             .padding(.vertical, 6)
-            .accessibilityIdentifier("episode-picker-pinned-show")
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if height > 0 { pickerCompactShowHeight = height }
+            }
             if pickerPinning == .showAndSeason && !seasons.isEmpty {
-                Divider()
-                pinnedSeasonPicker(seasons)
-                    .padding(.horizontal, inset)
-                    .transition(.opacity)
+                VStack(spacing: 0) {
+                    Divider()
+                    pinnedSeasonPicker(seasons)
+                        .padding(.horizontal, inset)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if height > 0 { pickerCompactSeasonHeight = height }
+                }
+                .transition(.opacity)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(alignment: .bottom) {
             Rectangle().fill(.regularMaterial)
                 .overlay(alignment: .bottom) { Divider() }
@@ -1026,39 +1085,36 @@ private struct MediaDetailBody: View {
     private func pinnedSeasonPicker(_ seasons: [ShowDetails.Season]) -> some View {
         let selected = seasons.first { $0.seasonNumber == model.expandedSeason }
         return Menu {
-            ForEach(seasons) { season in
-                Button {
-                    model.expandedSeason = season.seasonNumber
-                } label: {
-                    if season.seasonNumber == model.expandedSeason {
-                        Label(displayTitle(for: season), systemImage: "checkmark")
-                    } else {
-                        Text(displayTitle(for: season))
-                    }
+            Picker("Season", selection: Binding(
+                get: { model.expandedSeason },
+                set: { season in
+                    guard let season, model.expandedSeason != season else { return }
+                    keepsDockedSeasonSpace = true
+                    pickedDockedSeason = season
+                    model.expandedSeason = season
+                }
+            )) {
+                ForEach(seasons) { season in
+                    Text(displayTitle(for: season))
+                        .tag(Optional(season.seasonNumber))
                 }
             }
+            .pickerStyle(.inline)
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(selected.map { displayTitle(for: $0) } ?? "Seasons")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let count = selected?.episodeCount {
-                        Text("\(count) episodes")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
+            HStack(spacing: 8) {
+                Text(selected.map { displayTitle(for: $0) } ?? "Seasons")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if let count = selected?.episodeCount {
+                    Text("\(count) episodes")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                if selected != nil {
-                    Capsule()
-                        .fill(pickerAccent ?? Color.accentColor)
-                        .frame(width: 28, height: 3)
-                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())

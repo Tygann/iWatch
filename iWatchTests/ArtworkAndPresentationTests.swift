@@ -8,13 +8,21 @@ import UIKit
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
     @Test
-    func episodePickerPinsOnlyAfterEachContentBoundary() {
-        #expect(EpisodePickerPinning.resolve(offset: 400, introEnd: 0, postersEnd: 0) == .expanded)
-        #expect(EpisodePickerPinning.resolve(offset: -12, introEnd: 180, postersEnd: 410) == .expanded)
-        #expect(EpisodePickerPinning.resolve(offset: 179, introEnd: 180, postersEnd: 410) == .expanded)
-        #expect(EpisodePickerPinning.resolve(offset: 180, introEnd: 180, postersEnd: 410) == .show)
-        #expect(EpisodePickerPinning.resolve(offset: 409, introEnd: 180, postersEnd: 410) == .show)
-        #expect(EpisodePickerPinning.resolve(offset: 410, introEnd: 180, postersEnd: 410) == .showAndSeason)
+    func episodePickerHandsOffAtTheGlassEdges() {
+        func phase(_ offset: CGFloat, intro: CGFloat = 180) -> EpisodePickerPinning {
+            EpisodePickerPinning.resolve(
+                offset: offset, introEnd: intro, postersEnd: 410, showHeight: 60, seasonHeight: 44
+            )
+        }
+
+        #expect(phase(400, intro: 0) == .expanded)
+        #expect(phase(-12) == .expanded)
+        #expect(phase(119) == .expanded)
+        #expect(phase(120) == .show)
+        #expect(phase(305) == .show)
+        #expect(phase(306) == .showAndSeason)
+        #expect(EpisodePickerPinning.episodeStartAnchor(viewportHeight: 520, chromeHeight: 104) == 0.2)
+        #expect(EpisodePickerPinning.episodeStartAnchor(viewportHeight: 0, chromeHeight: 104) == 0)
     }
 
     @Test
@@ -60,6 +68,29 @@ struct ArtworkAndPresentationTests {
         #expect(noRail.peekWidth(detailInset: 20) == 0)
         #expect(noRail.leadingGutter == 20)
         #expect(noRail.trailingGutter == 20)
+    }
+
+    @Test
+    @MainActor
+    func episodePortraitBannerKeepsSixteenByNineStillAndAnchorsTallerArtworkAtTheTop() {
+        #expect(EpisodeTopToolbarBannerLayout(windowWidth: 375).height == 220)
+        let portrait = EpisodeTopToolbarBannerLayout(windowWidth: 640)
+        #expect(portrait.height == 360)
+        let target = CGSize(width: 640, height: portrait.height)
+        let widescreen = CGSize(width: 1_280, height: 720)
+        let tallerArtwork = CGSize(width: 1_280, height: 960)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: widescreen, targetSize: target, progress: 1
+        ) == 0)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 0
+        ) == 0)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 0.5
+        ) == 30)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 1
+        ) == 60)
     }
 
     @Test

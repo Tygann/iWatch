@@ -491,6 +491,25 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testEpisodeDetailMenuUsesPlainShareLabel() throws {
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_SEEDED_EPISODE_DETAILS"]
+        app.launch()
+        guard app.frame.width < 720 else { throw XCTSkip("Needs single-column Episode Detail") }
+
+        let episode = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        episode.tap()
+        XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForExistence(timeout: 8))
+        let menu = app.buttons["episode-detail-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testWideEpisodeUsesTwoPanelsAndKeepsEpisodeNavigation() throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the automatic detail presentation") }
         let device = XCUIDevice.shared
@@ -616,7 +635,8 @@ final class iWatchUITests: XCTestCase {
             throw XCTSkip("Needs unfolded Duo or a wide window")
         }
 
-        let episode = app.buttons["UI Test Show, Season 1 Episode 13, Continue Watching"]
+        let title = "The Enchanted Chronicles of an Unexpected Expedition"
+        let episode = app.buttons["\(title), Season 1 Episode 13, Continue Watching"]
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
         episode.tap()
         let showPane = app.scrollViews["episode-show-pane"]
@@ -627,6 +647,17 @@ final class iWatchUITests: XCTestCase {
         let details = app.scrollViews["episode-selected-pane"]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         let originalDetails = details.frame
+        let originalTitle = details.staticTexts["S1 E13 • Fixture Episode 13"]
+        XCTAssertTrue(originalTitle.exists)
+        let pinnedTitle = app.staticTexts["episode-picker-pinned-title"]
+        let slightStart = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.83))
+        let slightEnd = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.63))
+        slightStart.press(forDuration: 0.05, thenDragTo: slightEnd, withVelocity: .slow, thenHoldForDuration: 0.30)
+        XCTAssertTrue(pinnedTitle.waitForExistence(timeout: 5))
+        XCTAssertFalse(season.exists, "The show first pins independently from the season")
+        let titleWithoutSeason = pinnedTitle.frame.size
+        XCTAssertGreaterThan(titleWithoutSeason.height, 32, "The long show title uses two lines")
+
         let start = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.88))
         let end = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.22))
         for _ in 0..<3 where !season.isHittable {
@@ -637,13 +668,25 @@ final class iWatchUITests: XCTestCase {
             return
         }
         XCTAssertTrue(season.isHittable)
+        XCTAssertEqual(pinnedTitle.frame.width, titleWithoutSeason.width, accuracy: 1)
+        XCTAssertEqual(pinnedTitle.frame.height, titleWithoutSeason.height, accuracy: 1)
         XCTAssertTrue(details.exists)
         XCTAssertEqual(details.frame, originalDetails)
         season.tap()
-        XCTAssertTrue(app.buttons["Season 1"].waitForExistence(timeout: 5),
+        let nextSeason = app.buttons["Season 2"]
+        XCTAssertTrue(nextSeason.waitForExistence(timeout: 5),
                       "A season can be reached without scrolling back to the posters")
-        app.buttons["Season 1"].tap()
-        XCTAssertTrue(details.exists)
+        nextSeason.tap()
+
+        let newFirst = showPane.buttons["show-pane-episode-2-1"]
+        guard newFirst.waitForExistence(timeout: 8), season.isHittable else {
+            XCTFail("Picker bounced out of its docked season: \(String(describing: showPane.value))")
+            return
+        }
+        XCTAssertTrue(newFirst.isHittable, "A short season's first row is visible under the pinned selector")
+        XCTAssertGreaterThanOrEqual(newFirst.frame.minY, season.frame.maxY - 4)
+        XCTAssertTrue(originalTitle.exists, "Switching seasons in the list must not change the episode on the right")
+        XCTAssertEqual(details.frame, originalDetails)
     }
 
     @MainActor

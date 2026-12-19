@@ -511,16 +511,21 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         runtimeMinutes: 104
     )
     let isQuickWatchFixture = ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH")
-    let showSeasons = [
+    var showSeasons = [
         StoredShowSeason(id: 201, traktID: 2001, seasonNumber: 1, name: "Season 1",
                          episodeCount: isQuickWatchFixture ? quickWatchFixtureEpisodeCount : 2, posterPath: "/ui-test-show-season-1.jpg")
     ]
+    let isStickyPickerFixture = ProcessInfo.processInfo.arguments.contains("UITEST_STICKY_PICKER")
+    if isStickyPickerFixture {
+        showSeasons.append(.init(id: 219, traktID: 2019, seasonNumber: 2, name: "Season 2",
+                                 episodeCount: 1, posterPath: nil))
+    }
     let seasonsData = try? JSONEncoder().encode(showSeasons)
     let show = MediaRecord(
         kind: .show,
         tmdbID: 202,
         traktID: 2002,
-        title: "UI Test Show",
+        title: isStickyPickerFixture ? "The Enchanted Chronicles of an Unexpected Expedition" : "UI Test Show",
         overview: "A deterministic local show used for UI smoke testing.",
         tagline: "Watch progress without the network",
         posterPath: "/ui-test-show.jpg",
@@ -580,6 +585,15 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         }
         show.totalEpisodes = count
     }
+    if isStickyPickerFixture {
+        episodes.append(EpisodeRecord(
+            showTMDbID: 202, showTraktID: 2002, tmdbID: 380, traktID: 3080,
+            seasonNumber: 2, episodeNumber: 1, name: "A New Season",
+            airDate: Date().addingTimeInterval(-1200), stillPath: nil,
+            overview: "A shorter season for the pinned picker."
+        ))
+        show.totalEpisodes = (show.totalEpisodes ?? 0) + 1
+    }
     if ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH")
         || ProcessInfo.processInfo.arguments.contains("UITEST_SEEDED_EPISODE_DETAILS") {
         let fixtureCast: [EpisodeDetails.Extras.Credit] = ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_PANE_CREDITS")
@@ -588,7 +602,7 @@ private func seedPreviewCatalog(into persistence: Persistence) {
             }
             : []
         for episode in episodes {
-            let extras = EpisodeDetails.Extras(seasonNumber: 1, runtime: 45,
+            let extras = EpisodeDetails.Extras(seasonNumber: episode.seasonNumber, runtime: 45,
                 voteAverage: nil, voteCount: nil, productionCode: nil,
                 cast: fixtureCast, directors: [], writers: [], guestStars: [], crew: [],
                 images: [], videos: [], externalIDs: .init(imdb: "tt-ui-test", tvdb: nil,
