@@ -425,6 +425,7 @@ final class AppSession {
 
         do {
             let resetAt = try await syncEngine.eraseAllAppData()
+            LibraryWidgetPublisher.shared.clear()
             DataResetReceiptStore.markPending(at: resetAt)
             clearStoredPreferences()
             await clearOnDeviceCaches(cacheService: cacheService)

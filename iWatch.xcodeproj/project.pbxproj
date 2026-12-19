@@ -8,6 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		A19A10022F90000000000001 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = A19A10022F90000000000002 /* Supabase */; };
+		A7D1CE000000000000000008 /* iWatchWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A7D1CE000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A7D1CE00000000000000000C /* LibraryWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D1CE00000000000000000B; };
+		A7D1CE00000000000000000E /* LibraryWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D1CE00000000000000000D; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,12 +28,36 @@
 			remoteGlobalIDString = 2F5CA30F2E4F9E72005780E0;
 			remoteInfo = iWatch;
 		};
+		A7D1CE000000000000000009 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2F5CA3082E4F9E72005780E0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A7D1CE000000000000000001;
+			remoteInfo = iWatchWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A7D1CE000000000000000007 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (A7D1CE000000000000000008 /* iWatchWidgets.appex in Embed App Extensions */, );
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		2F5CA3102E4F9E72005780E0 /* iWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2F5CA3212E4F9E73005780E0 /* iWatchTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iWatchTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2F5CA32B2E4F9E73005780E0 /* iWatchUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iWatchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A7D1CE000000000000000002 /* iWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = iWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A7D1CE00000000000000000B /* LibraryWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryWidgets.swift; sourceTree = "<group>"; };
+		A7D1CE00000000000000000D /* LibraryWidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryWidgetSnapshot.swift; path = iWatch/Domain/LibraryWidgetSnapshot.swift; sourceTree = SOURCE_ROOT; };
+		A7D1CE00000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A7D1CE000000000000000010 /* iWatchWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iWatchWidgets.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -89,6 +116,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A7D1CE000000000000000005 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -98,6 +126,7 @@
 				2FA56F172F773F2B00B45605 /* iWatch */,
 				2F5CA3242E4F9E73005780E0 /* iWatchTests */,
 				2F5CA32E2E4F9E73005780E0 /* iWatchUITests */,
+				A7D1CE000000000000000003 /* iWatchWidgets */,
 				2F5CA3112E4F9E72005780E0 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -106,10 +135,17 @@
 			isa = PBXGroup;
 			children = (
 				2F5CA3102E4F9E72005780E0 /* iWatch.app */,
+				A7D1CE000000000000000002 /* iWatchWidgets.appex */,
 				2F5CA3212E4F9E73005780E0 /* iWatchTests.xctest */,
 				2F5CA32B2E4F9E73005780E0 /* iWatchUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A7D1CE000000000000000003 /* iWatchWidgets */ = {
+			isa = PBXGroup;
+			children = (A7D1CE00000000000000000B, A7D1CE00000000000000000D, A7D1CE00000000000000000F, A7D1CE000000000000000010, );
+			path = iWatchWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -123,10 +159,12 @@
 				2F5CA30D2E4F9E72005780E0 /* Frameworks */,
 				2F5CA30E2E4F9E72005780E0 /* Resources */,
 				A19A10012F90000000000001 /* Configure Trakt */,
+				A7D1CE000000000000000007 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A7D1CE00000000000000000A /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				2FA56F172F773F2B00B45605 /* iWatch */,
@@ -185,6 +223,17 @@
 			productReference = 2F5CA32B2E4F9E73005780E0 /* iWatchUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		A7D1CE000000000000000001 /* iWatchWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A7D1CE000000000000000011;
+			buildPhases = (A7D1CE000000000000000004, A7D1CE000000000000000005, A7D1CE000000000000000006, );
+			buildRules = ();
+			dependencies = ();
+			name = iWatchWidgets;
+			productName = iWatchWidgets;
+			productReference = A7D1CE000000000000000002 /* iWatchWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -197,6 +246,11 @@
 				TargetAttributes = {
 					2F5CA30F2E4F9E72005780E0 = {
 						CreatedOnToolsVersion = 26.0;
+						SystemCapabilities = {com.apple.ApplicationGroups.iOS = {enabled = 1; }; };
+					};
+					A7D1CE000000000000000001 = {
+						CreatedOnToolsVersion = 27.1;
+						SystemCapabilities = {com.apple.ApplicationGroups.iOS = {enabled = 1; }; };
 					};
 					2F5CA3202E4F9E73005780E0 = {
 						CreatedOnToolsVersion = 26.0;
@@ -225,6 +279,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				A7D1CE000000000000000001 /* iWatchWidgets */,
 				2F5CA30F2E4F9E72005780E0 /* iWatch */,
 				2F5CA3202E4F9E73005780E0 /* iWatchTests */,
 				2F5CA32A2E4F9E73005780E0 /* iWatchUITests */,
@@ -254,6 +309,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A7D1CE000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -298,6 +354,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A7D1CE000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A7D1CE00000000000000000C, A7D1CE00000000000000000E, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -311,6 +373,7 @@
 			target = 2F5CA30F2E4F9E72005780E0 /* iWatch */;
 			targetProxy = 2F5CA32C2E4F9E73005780E0 /* PBXContainerItemProxy */;
 		};
+		A7D1CE00000000000000000A /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = A7D1CE000000000000000001; targetProxy = A7D1CE000000000000000009; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -593,6 +656,52 @@
 			};
 			name = Release;
 		};
+		A7D1CE000000000000000012 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = iWatchWidgets/iWatchWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = XKQ424HQ33;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = iWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = iWatch;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 1.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tyler.iWatch.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A7D1CE000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = iWatchWidgets/iWatchWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = XKQ424HQ33;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = iWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = iWatch;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 1.1.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.tyler.iWatch.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -629,6 +738,12 @@
 				2F5CA33D2E4F9E73005780E0 /* Debug */,
 				2F5CA33E2E4F9E73005780E0 /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A7D1CE000000000000000011 /* Build configuration list for PBXNativeTarget "iWatchWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A7D1CE000000000000000012, A7D1CE000000000000000013, );
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};

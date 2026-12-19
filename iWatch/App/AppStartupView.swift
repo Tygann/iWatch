@@ -3,17 +3,21 @@ import SwiftData
 
 struct AppStartupView: View {
     @Bindable var startup: AppStartupController
+    @State private var pendingWidgetRoute: LibraryWidgetSnapshot.Route?
 
     var body: some View {
         Group {
             if let container = startup.container {
-                ReadyAppView(container: container)
+                ReadyAppView(container: container, pendingWidgetRoute: $pendingWidgetRoute)
             } else if let issue = startup.issue {
                 LibraryRecoveryView(issue: issue) { Task { await startup.open() } }
             } else {
                 ProgressView("Opening Library…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .onOpenURL { url in
+            if let route = LibraryWidgetSnapshot.Route(url: url) { pendingWidgetRoute = route }
         }
         .task {
             guard startup.container == nil, startup.issue == nil else { return }
@@ -24,7 +28,18 @@ struct AppStartupView: View {
 
 private struct ReadyAppView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersDubs = false
+    @State private var dub = EnglishDubPreviewState.shared
+    @State private var widgetDestination: ReleaseNotificationResponseStore.Destination?
     let container: AppContainer
+    @Binding var pendingWidgetRoute: LibraryWidgetSnapshot.Route?
+
+    private struct WidgetRefresh: Equatable {
+        var revision: Int
+        var scheduleRevision: Int
+        var prefersDubs: Bool
+        var scenePhase: ScenePhase
+    }
 
     var body: some View {
         ContentView()
@@ -32,6 +47,32 @@ private struct ReadyAppView: View {
             .environment(container.session)
             .environment(container.router)
             .modelContainer(container.persistence.modelContainer)
+            .task(id: pendingWidgetRoute) {
+                guard let route = pendingWidgetRoute else { return }
+                openWidgetRoute(route)
+                pendingWidgetRoute = nil
+            }
+            .fullScreenCover(item: $widgetDestination) { destination in
+                WidgetLibraryDestinationView(destination: destination)
+                    .environment(container)
+                    .environment(container.session)
+                    .environment(container.router)
+                    .modelContainer(container.persistence.modelContainer)
+            }
+            .task(id: [scenePhase == .active, prefersDubs]) {
+                guard scenePhase == .active, prefersDubs,
+                      LibraryWidgetPublisher.hasSharedContainer else { return }
+                await dub.refresh(preferred: true)
+            }
+            .task(id: WidgetRefresh(revision: container.session.libraryRevision,
+                                    scheduleRevision: prefersDubs ? dub.widgetRevision : 0,
+                                    prefersDubs: prefersDubs, scenePhase: scenePhase)) {
+                guard scenePhase == .active else { return }
+                await LibraryWidgetPublisher.shared.refresh(
+                    repository: container.libraryRepository, revision: container.session.libraryRevision,
+                    prefersDubs: prefersDubs
+                )
+            }
             .task {
                 // Opening may finish after the scene's initial active transition.
                 if scenePhase == .active { container.session.appDidBecomeActive() }
@@ -46,6 +87,36 @@ private struct ReadyAppView: View {
                 default: break
                 }
             }
+    }
+
+    private func openWidgetRoute(_ route: LibraryWidgetSnapshot.Route) {
+        container.router.selectedTab = .shows
+        container.router.isShowingSettings = false
+        switch route {
+        case .shows:
+            widgetDestination = nil
+        case let .show(id, traktID):
+            widgetDestination = .media(MediaID(kind: .show, id: id, traktID: traktID))
+        case let .episode(showID, showTraktID, season, number, tmdbID, traktID):
+            widgetDestination = .episode(EpisodeRef(showId: showID, showTraktID: showTraktID,
+                                                   season: season, episode: number, tmdbID: tmdbID, traktID: traktID))
+        }
+    }
+}
+
+private struct WidgetLibraryDestinationView: View {
+    @Environment(\.dismiss) private var dismiss
+    let destination: ReleaseNotificationResponseStore.Destination
+
+    var body: some View {
+        NavigationStack {
+            switch destination {
+            case let .episode(ref):
+                EpisodeView(ref: ref, onClose: { dismiss() }, closeOnLeading: true)
+            case let .media(ref):
+                MediaDetailView(ref: ref, onClose: { dismiss() }, closeOnLeading: true)
+            }
+        }
     }
 }
 

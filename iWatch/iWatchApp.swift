@@ -30,6 +30,11 @@ struct iWatchApp: App {
              guard let container = await startup.container else { return }
              await container.session.handleBackgroundRefresh()
              await container.releaseNotificationCoordinator.reconcile()
+             await LibraryWidgetPublisher.shared.refresh(
+                 repository: container.libraryRepository, revision: container.session.libraryRevision,
+                 prefersDubs: UserDefaults.standard.bool(forKey: EnglishDubPreview.preferenceKey),
+                 loadArtwork: false
+             )
          }
      }
 }

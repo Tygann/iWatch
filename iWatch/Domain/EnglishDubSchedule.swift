@@ -295,7 +295,10 @@ final class EnglishDubPreviewState {
     private var lastAttempt: Date?
     private var loading = false
     private(set) var isAvailable = false
-    private(set) var schedule = EnglishDubSchedule.empty
+    private(set) var widgetRevision = 0
+    private(set) var schedule = EnglishDubSchedule.empty {
+        didSet { widgetRevision &+= 1 }
+    }
 
     init(client: EnglishDubWeekClient = .init()) { self.client = client }
 

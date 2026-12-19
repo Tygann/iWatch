@@ -109,6 +109,32 @@ struct EnglishDubScheduleTests {
             .scheduledDate(for: show, among: [show]) == nil)
     }
 
+    @Test @MainActor
+    func widgetProjectionSharesDubDatesAndBoundsEpisodeLinks() {
+        let items = (17...22).map { makeShow(id: $0) }
+        let snapshot = ShowLibrarySnapshot(items: items, referenceDate: now)
+        let later = now.addingTimeInterval(4 * 86400)
+        let schedule = EnglishDubSchedule(resolvedEntries: [
+            .init(tmdbShowID: 17, season: 2, episode: 3, scheduledAt: later)
+        ])
+
+        let (original, originalUpcoming) = LibraryWidgetPublisher.rows(snapshot, dubSchedule: nil, now: now)
+        #expect(original.count == LibraryWidgetSnapshot.limit)
+        #expect(original.contains { $0.0.title == "Fixture 17" })
+        #expect(originalUpcoming.isEmpty)
+
+        let (continuing, upcoming) = LibraryWidgetPublisher.rows(snapshot, dubSchedule: schedule, now: now)
+        #expect(continuing.count == LibraryWidgetSnapshot.limit)
+        #expect(!continuing.contains { $0.0.title == "Fixture 17" })
+        #expect(upcoming.count == 1)
+        #expect(upcoming.first?.0.releaseDate == later)
+        #expect(upcoming.first?.0.route == .show(id: 17, traktID: nil))
+        #expect(continuing.allSatisfy { row, _ in
+            if case let .episode(_, _, season, number, _, _) = row.route { return season == 2 && number == 3 }
+            return false
+        })
+    }
+
     private func makeShow(id: Int, disposition: ShowDisposition = .active) -> LibraryShowItem {
         let next = ShowProgress.NextEpisode(tmdbID: id * 100 + 3, traktID: nil, season: 2, episode: 3,
                                             airDate: now.addingTimeInterval(-86400), airedAt: nil)
