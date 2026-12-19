@@ -200,12 +200,12 @@ private struct WatchlistBody: View {
     @Bindable var model: WatchlistScreenModel
     @Environment(AppSession.self) private var session
 
-    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersEnglishDubs = false
+    @AppStorage(EnglishDubTracking.preferenceKey) private var prefersEnglishDubs = false
     @State private var dubReferenceDate = Date.now
-    @State private var englishDub = EnglishDubPreviewState.shared
+    @State private var englishDub = EnglishDubScheduleState.shared
 
     private var visibleShowItems: [LibraryShowItem] {
-        if prefersEnglishDubs && englishDub.isAvailable {
+        if prefersEnglishDubs {
             return model.showItems.filter {
                 EnglishDubPresentation.futureDubDate(for: $0, among: model.showItems,
                                                      schedule: englishDub.schedule,
@@ -308,7 +308,7 @@ private struct WatchlistBody: View {
             guard model.kind == .show else { return }
             dubReferenceDate = .now
             await englishDub.refresh(preferred: prefersEnglishDubs)
-            guard prefersEnglishDubs, englishDub.isAvailable else { return }
+            guard prefersEnglishDubs else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 dubReferenceDate = .now

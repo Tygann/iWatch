@@ -73,17 +73,34 @@ struct ProviderBrowseView: View {
 
 // MARK: - Provider Browser Content
 
+enum ServiceProviderGridSizing {
+    static let logoSize: CGFloat = 64
+    static let columnSpacing: CGFloat = 10
+    static let horizontalInset: CGFloat = 16
+    private static let captionAllowance: CGFloat = 14
+
+    static func columnCount(availableWidth: CGFloat, usesAccessibilitySize: Bool) -> Int {
+        guard !usesAccessibilitySize else { return 2 }
+        // Use the folded tile rhythm to decide when an extra column fits.
+        let gridWidth = max(0, availableWidth - 2 * horizontalInset)
+        let columnPitch = logoSize + captionAllowance + columnSpacing
+        return max(4, Int((gridWidth + columnSpacing) / columnPitch))
+    }
+}
+
 private struct ProviderBrowseBody: View {
     @Bindable var model: ProviderBrowseModel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var columns: [GridItem] {
-        let count = dynamicTypeSize.isAccessibilitySize ? 2 : 4
-        return Array(repeating: GridItem(.flexible(), spacing: 10), count: count)
+    private func columns(availableWidth: CGFloat) -> [GridItem] {
+        let count = ServiceProviderGridSizing.columnCount(
+            availableWidth: availableWidth, usesAccessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
+        return Array(repeating: GridItem(.flexible(), spacing: ServiceProviderGridSizing.columnSpacing), count: count)
     }
 
     private var providerSize: CGFloat {
-        dynamicTypeSize.isAccessibilitySize ? 72 : 64
+        dynamicTypeSize.isAccessibilitySize ? 72 : ServiceProviderGridSizing.logoSize
     }
 
     var body: some View {
@@ -93,22 +110,25 @@ private struct ProviderBrowseBody: View {
             } else if let errorText = model.errorText {
                 ContentUnavailableView("Services Unavailable", systemImage: "wifi.exclamationmark", description: Text(errorText))
             } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 20) {
-                        ForEach(model.providers) { provider in
-                            ProviderArtworkLink(
-                                provider: provider, regionCode: model.regionCode, size: providerSize
-                            )
+                GeometryReader { geometry in
+                    ScrollView {
+                        LazyVGrid(columns: columns(availableWidth: geometry.size.width), spacing: 20) {
+                            ForEach(model.providers) { provider in
+                                ProviderArtworkLink(
+                                    provider: provider, regionCode: model.regionCode, size: providerSize
+                                )
+                            }
                         }
-                    }
-                    .padding()
+                        .padding(.horizontal, ServiceProviderGridSizing.horizontalInset)
+                        .padding(.vertical)
 
-                    Text("Availability for \(Locale.current.localizedString(forRegionCode: model.regionCode) ?? model.regionCode). Provider data by JustWatch.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                        .padding(.bottom, 24)
+                        Text("Availability for \(Locale.current.localizedString(forRegionCode: model.regionCode) ?? "US"). Provider data by JustWatch.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                            .padding(.bottom, 24)
+                    }
                 }
             }
         }

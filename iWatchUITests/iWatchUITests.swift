@@ -109,6 +109,26 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testEnglishDubPreferenceIsVisibleWithoutPreviewConfiguration() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS"]
+        app.launch()
+
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Preferences"].firstMatch.waitForExistence(timeout: 6))
+        let toggle = app.switches["prefer-english-dubs"]
+        for _ in 0..<6 {
+            if toggle.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertTrue(toggle.label.contains("Track English Dubs"))
+        XCTAssertEqual(toggle.value as? String, "0", "A fresh install should not opt in")
+    }
+
+    @MainActor
     func testContinueWatchingEnglishDubPreferenceMovesKnownFutureEpisodeToComingUp() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_ENGLISH_DUB_SCHEDULE"]
@@ -267,8 +287,16 @@ final class iWatchUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Updating Library…"].exists)
         capture(app, "Interactive saved Shows before local refresh - \(accessibility)")
         title.tap()
-        XCTAssertTrue(app.navigationBars.buttons["Shows"].waitForExistence(timeout: 3))
-        capture(app, "Opened saved episode during refresh - \(accessibility)")
+        XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForExistence(timeout: 5))
+        if #available(iOS 27.0, *) {
+            let close = app.buttons["episode-detail-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            close.tap()
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+        } else {
+            XCTAssertTrue(app.navigationBars.buttons["Shows"].waitForExistence(timeout: 3))
+        }
+        capture(app, "Saved episode opens during library refresh - \(accessibility)")
         app.terminate()
     }
 
@@ -343,7 +371,7 @@ final class iWatchUITests: XCTestCase {
         status.tap()
         app.buttons["Remove from Watchlist"].tap()
         XCTAssertTrue(app.buttons["Add to Watchlist"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["Not Started"].tap()
+        dismissCatalogDetail(in: app, legacyBackTitle: "Not Started")
         let after = app.buttons[anchor]
         XCTAssertTrue(after.waitForExistence(timeout: 4))
         let removed = app.buttons[targetLabel]
@@ -855,9 +883,20 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    private func dismissCatalogDetail(in app: XCUIApplication, legacyBackTitle: String) {
+        if #available(iOS 27.0, *) {
+            let close = app.buttons["movie-detail-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            close.tap()
+        } else {
+            app.navigationBars.buttons[legacyBackTitle].tap()
+        }
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_INSTANT_PUSH", "UITEST_SEEDED_EPISODE_DETAILS"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_SEEDED_EPISODE_DETAILS"]
         app.launch()
 
         let moviesTab = app.tabBars.buttons["Movies"]
@@ -868,7 +907,6 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(showsTab.exists)
         XCTAssertTrue(searchTab.exists)
         XCTAssertTrue(app.buttons["Watched"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["UI Test Watched Movie"].exists)
 
         let movieTile = app.buttons["UI Test Movie"]
         XCTAssertTrue(movieTile.waitForExistence(timeout: 5))
@@ -880,14 +918,19 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Remove from Watchlist"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Mark as Watched"].exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
-        app.navigationBars.buttons["Movies"].tap()
+        dismissCatalogDetail(in: app, legacyBackTitle: "Movies")
         XCTAssertTrue(movieTile.waitForExistence(timeout: 5))
 
         movieTile.tap()
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         let leadingEdge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
         let swipeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.48))
-        leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        if #available(iOS 27.0, *) {
+            XCTAssertFalse(moviesTab.isHittable)
+            dismissCatalogDetail(in: app, legacyBackTitle: "Movies")
+        } else {
+            leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        }
         XCTAssertTrue(movieTile.waitForExistence(timeout: 5))
         XCTAssertFalse(status.exists)
 
@@ -896,12 +939,14 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Remove from Watchlist"].exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
 
-        app.buttons["Watched"].tap()
+        let watchedSection = app.buttons["Watched"]
+        if !watchedSection.isHittable { app.swipeUp() }
+        watchedSection.tap()
         let collectionPoster = app.buttons["UI Test Watched Movie"]
         XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
         collectionPoster.tap()
         XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons["Watched"].tap()
+        dismissCatalogDetail(in: app, legacyBackTitle: "Watched")
         XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
         app.navigationBars.buttons["Movies"].tap()
 
@@ -910,7 +955,13 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(continueWatching.waitForExistence(timeout: 5))
         continueWatching.tap()
         XCTAssertTrue(app.staticTexts["S1 E2 • Second Look"].waitForExistence(timeout: 5))
-        leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        if #available(iOS 27.0, *) {
+            let close = app.buttons["episode-detail-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            close.tap()
+        } else {
+            leadingEdge.press(forDuration: 0.05, thenDragTo: swipeEnd)
+        }
         XCTAssertTrue(continueWatching.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Coming Up"].exists)
         XCTAssertTrue(app.staticTexts["2 days"].exists)
