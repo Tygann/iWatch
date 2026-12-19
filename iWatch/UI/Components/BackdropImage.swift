@@ -151,6 +151,21 @@ struct DetailRailCarousel<Content: View>: View {
     }
 }
 
+/// Fade the bottom of the rendered crop, without changing its size or alignment.
+struct EpisodeBannerBottomFade: ViewModifier {
+    var amount: Double = 1
+
+    func body(content: Content) -> some View {
+        content.mask {
+            LinearGradient(
+                stops: [.init(color: .black, location: 0.82),
+                        .init(color: .black.opacity(1 - amount), location: 1)],
+                startPoint: .top, endPoint: .bottom
+            )
+        }
+    }
+}
+
 /// Paint the actual artwork under the native rail instead of reflecting a blurred copy.
 /// Its layout and hit testing stay in the detail column.
 struct DetailRailBackdrop: View {
@@ -161,6 +176,7 @@ struct DetailRailBackdrop: View {
     var waitsForReveal: Bool = false
     var fallbackArtwork: UIImage?
     var onArtworkFrameChange: ((CGRect) -> Void)? = nil
+    var fadesBottomEdge = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -208,5 +224,6 @@ struct DetailRailBackdrop: View {
             } action: { frame in
                 onArtworkFrameChange?(frame)
             }
+            .if(fadesBottomEdge) { $0.modifier(EpisodeBannerBottomFade()) }
     }
 }
