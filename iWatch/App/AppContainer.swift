@@ -525,7 +525,7 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         kind: .show,
         tmdbID: 202,
         traktID: 2002,
-        title: "UI Test Show",
+        title: isStickyPickerFixture ? "The Enchanted Chronicles of an Unexpected Expedition" : "UI Test Show",
         overview: "A deterministic local show used for UI smoke testing.",
         tagline: "Watch progress without the network",
         posterPath: "/ui-test-show.jpg",

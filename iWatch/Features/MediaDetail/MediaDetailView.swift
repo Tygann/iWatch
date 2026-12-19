@@ -1044,12 +1044,17 @@ private struct MediaDetailBody: View {
                 Text(details.title)
                     .font(.headline)
                     .lineLimit(2)
+                    // Preserve the title's ideal vertical size when the season
+                    // strip joins the stack. Short titles still use one line.
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("episode-picker-pinned-title")
                     .frame(maxWidth: .infinity, alignment: .leading)
                 lifecycleControl
                     .controlSize(.small)
                     .layoutPriority(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, inset)
             .padding(.vertical, 6)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -1068,6 +1073,7 @@ private struct MediaDetailBody: View {
                 .transition(.opacity)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(alignment: .bottom) {
             Rectangle().fill(.regularMaterial)
                 .overlay(alignment: .bottom) { Divider() }
