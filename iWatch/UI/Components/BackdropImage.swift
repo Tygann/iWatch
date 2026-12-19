@@ -179,6 +179,7 @@ struct DetailRailBackdrop: View {
     var fallbackArtwork: UIImage?
     var onArtworkFrameChange: ((CGRect) -> Void)? = nil
     var fadesBottomEdge = false
+    var cropAlignment: Alignment = .center
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -194,14 +195,14 @@ struct DetailRailBackdrop: View {
                         )
                         // Stretch the full-bleed crop around its own center, not the
                         // narrower scroll column's center beside the rail.
-                        artwork
+                        artwork(width: frame.width)
                             .frame(width: frame.width, height: frame.height)
                             .clipped()
                             .stretchy()
                             .position(x: frame.midX, y: frame.midY)
                     }
                 } else {
-                    artwork
+                    artwork()
                         .ignoresSafeArea(.container, edges: edge == .leading ? .leading : .trailing)
                 }
             }
@@ -210,8 +211,11 @@ struct DetailRailBackdrop: View {
             .if(horizontalSizeClass != .compact) { $0.stretchy() }
     }
 
-    private var artwork: some View {
-        BackdropImage(path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal, fallbackArtwork: fallbackArtwork)
+    private func artwork(width: CGFloat? = nil) -> some View {
+        BackdropImage(
+            path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal, fallbackArtwork: fallbackArtwork,
+            cropWidth: width, cropAlignment: cropAlignment
+        )
             .frame(maxWidth: .infinity)
             .overlay(alignment: edge == .leading ? .leading : .trailing) {
                 LinearGradient(

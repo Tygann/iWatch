@@ -461,7 +461,6 @@ private struct EpisodeViewBody: View {
     @State private var entranceStarted = false
     @State private var bannerTarget: CGRect = .zero
     @State private var bannerProgress: CGFloat = 0
-    @State private var bannerUsesRail = false
     @State private var bannerOverlayOpacity = 1.0
     @State private var showsSettledBanner = false
     @State private var bannerFinished = false
@@ -501,7 +500,7 @@ private struct EpisodeViewBody: View {
                     EpisodeBannerFlightArtwork(
                         artwork: bannerFlight.artwork, source: bannerFlight.source,
                         target: bannerTarget, origin: origin,
-                        sourceRadius: bannerFlight.sourceCornerRadius, usesRail: bannerUsesRail,
+                        sourceRadius: bannerFlight.sourceCornerRadius,
                         progress: bannerProgress
                     )
                 }
@@ -615,11 +614,10 @@ private struct EpisodeViewBody: View {
         bannerFlight != nil && !reduceMotion && !bannerFinished && !showsSettledBanner
     }
 
-    private func updateBannerTarget(_ frame: CGRect, usesRail: Bool) {
+    private func updateBannerTarget(_ frame: CGRect) {
         guard !frame.isEmpty else { return }
         guard let bannerFlight, !reduceMotion, !bannerFinished, !showsSettledBanner,
               hasBannerTarget || bannerFlight.canStart else { return }
-        bannerUsesRail = usesRail
         bannerTarget = frame
     }
 
@@ -632,8 +630,9 @@ private struct EpisodeViewBody: View {
                 edge: railEdge,
                 compactArtworkInsets: rail.artworkInsets,
                 fallbackArtwork: fallback,
-                onArtworkFrameChange: { updateBannerTarget($0, usesRail: true) },
-                fadesBottomEdge: true
+                onArtworkFrameChange: updateBannerTarget,
+                fadesBottomEdge: true,
+                cropAlignment: .top
             )
         } else if let paneWidth {
             if let path {
@@ -648,7 +647,7 @@ private struct EpisodeViewBody: View {
                 .onGeometryChange(for: CGRect.self) { geometry in
                     bannerFlight == nil ? .zero : geometry.frame(in: .global)
                 } action: { frame in
-                    updateBannerTarget(frame, usesRail: false)
+                    updateBannerTarget(frame)
                 }
                 .modifier(EpisodeBannerBottomFade())
                 .stretchy()
@@ -675,7 +674,7 @@ private struct EpisodeViewBody: View {
                 } placeholder: {
                     Rectangle().fill(.gray.opacity(0.12))
                 }
-                .frame(width: artworkFrame.width, height: artworkFrame.height)
+                .frame(width: artworkFrame.width, height: artworkFrame.height, alignment: .top)
                 .clipped()
                 .modifier(EpisodeBannerBottomFade())
                 .offset(y: artworkFrame.minY)
@@ -974,7 +973,6 @@ private struct EpisodeBannerFlightArtwork: View, Animatable {
     let target: CGRect
     let origin: CGPoint
     let sourceRadius: CGFloat
-    let usesRail: Bool
     var progress: CGFloat
 
     var animatableData: CGFloat {
@@ -988,7 +986,7 @@ private struct EpisodeBannerFlightArtwork: View, Animatable {
         Image(uiImage: artwork)
             .resizable()
             .scaledToFill()
-            .offset(y: usesRail ? 0 : EpisodeTopToolbarBannerLayout.topCropOffset(
+            .offset(y: EpisodeTopToolbarBannerLayout.topCropOffset(
                 imageSize: artwork.size, targetSize: CGSize(width: width, height: height), progress: progress
             ))
             .frame(width: width, height: height)

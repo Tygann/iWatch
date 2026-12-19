@@ -95,6 +95,27 @@ struct ArtworkAndPresentationTests {
 
     @Test
     @MainActor
+    func episodeBannerFlightRetainsTopEdgeInShortFullBleedFrames() {
+        let folded = DetailHorizontalInsets(leading: 19, trailing: 69).artworkFrame(
+            viewport: CGSize(width: 378, height: 220), isRightToLeft: false
+        )
+        let wide = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
+        let still = CGSize(width: 640, height: 360)
+        for (frame, offset) in [
+            (folded, 21.0625), (wide.artworkFrame, 11.625),
+            (wide.stretchingArtwork(by: 16), 3.625), (wide.stretchingArtwork(by: 40), 0)
+        ] {
+            #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+                imageSize: still, targetSize: frame.size, progress: 1
+            ) == offset)
+            #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+                imageSize: still, targetSize: frame.size, progress: 0
+            ) == 0)
+        }
+    }
+
+    @Test
+    @MainActor
     func wideEpisodeBannerPaintsTheSafeAreasWithoutMovingTheDetailContent() {
         let standard = WideEpisodeBannerLayout(paneWidth: 480, topInset: 0, trailingRailInset: 0)
         let duo = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
