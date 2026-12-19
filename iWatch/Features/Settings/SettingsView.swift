@@ -21,8 +21,8 @@ struct SettingsView: View {
     @Environment(AppRouter.self) private var router
 
     @State private var showsTransitionLab = false
-    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersEnglishDubs = false
-    @State private var englishDub = EnglishDubPreviewState.shared
+    @AppStorage(EnglishDubTracking.preferenceKey) private var prefersEnglishDubs = false
+    @State private var englishDub = EnglishDubScheduleState.shared
 
     @AppStorage("appTheme") private var appTheme: AppTheme = .system
 
@@ -128,13 +128,11 @@ struct SettingsView: View {
             .pickerStyle(.menu)
             .tint(.secondary)
 
-            if englishDub.isAvailable {
-                Toggle(isOn: $prefersEnglishDubs) {
-                    SettingsNavigationLabel(title: "Track English Dubs", systemImage: "waveform", tint: .indigo)
-                }
-                .accessibilityIdentifier("prefer-english-dubs")
-                .accessibilityHint("Use English dub release dates when available.")
+            Toggle(isOn: $prefersEnglishDubs) {
+                SettingsNavigationLabel(title: "Track English Dubs", systemImage: "waveform", tint: .indigo)
             }
+            .accessibilityIdentifier("prefer-english-dubs")
+            .accessibilityHint("Use English dub release dates when available.")
 
             NavigationLink {
                 ReleaseNotificationsSettingsView()

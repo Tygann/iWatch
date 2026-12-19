@@ -22,9 +22,11 @@ not cached, and client responses remain no-store. Cache entries contain only
 normalized public timetable data, not caller data or tokens.
 Mock entry-point regression: `node --test api/src/*.test.mjs`.
 
-The app-side opt-in is \`IWATCH_DUB_INTERNAL_ENABLE=YES\` in the intended
-internal TestFlight build only (verified sandbox AppTransaction). This setting
-is not an endpoint credential or an internal/external tester distinction.
-The app does not query the route until verified show/episode mappings are configured;
-mappings must establish the provider route and which episode-number range belongs
-to which TMDB season, never guess by name. Simulator fixtures are offline.
+The iOS preference, **Track English Dubs**, is available under Settings → Preferences
+and defaults to off. Turning it on allows the app to request the current and
+next ISO weeks from `/internal/anime-schedule/v2/dub`. No build flag or StoreKit
+environment is involved. With no matching data, the app uses catalog dates.
+The server-side `ANIMESCHEDULE_V2_ENABLED` safeguard is independent of preference
+visibility. Do not enable a public deployment without provider permission and
+deployment approval. Direct mappings and conservative candidate matching remain
+unchanged. Simulator timetable fixtures are offline.

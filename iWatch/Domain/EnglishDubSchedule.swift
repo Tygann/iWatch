@@ -1,8 +1,7 @@
 import Foundation
 import Observation
-import StoreKit
 
-enum EnglishDubPreview {
+enum EnglishDubTracking {
     static let preferenceKey = "preferEnglishDubs"
 
     #if DEBUG
@@ -285,37 +284,26 @@ nonisolated struct EnglishDubWeekClient: Sendable {
     }
 }
 
-/// App-side surface eligibility, not endpoint authentication. Only distribute
-/// a build with the opt-in through the approved internal TestFlight group.
+/// Refreshes only for viewers who opt in. Missing timetable data leaves catalog dates in use.
 @MainActor
 @Observable
-final class EnglishDubPreviewState {
-    static let shared = EnglishDubPreviewState()
+final class EnglishDubScheduleState {
+    static let shared = EnglishDubScheduleState()
     private let client: EnglishDubWeekClient
     private var lastAttempt: Date?
     private var loading = false
-    private(set) var isAvailable = false
     private(set) var schedule = EnglishDubSchedule.empty
 
     init(client: EnglishDubWeekClient = .init()) { self.client = client }
 
     func refresh(preferred: Bool, now: Date = .now) async {
         #if DEBUG
-        if EnglishDubPreview.usesFixture {
-            isAvailable = true
+        if EnglishDubTracking.usesFixture {
             // The view applies the preference; avoid two screen tasks racing to clear the fixture.
-            schedule = EnglishDubPreview.fixture
+            schedule = EnglishDubTracking.fixture
             return
         }
         #endif
-        guard Bundle.main.object(forInfoDictionaryKey: "iWatchEnglishDubInternalPreview") as? String == "YES",
-              case let .verified(transaction)? = try? await AppTransaction.shared,
-              transaction.environment == .sandbox else {
-            isAvailable = false
-            schedule = .empty
-            return
-        }
-        isAvailable = true
         guard preferred, !loading,
               lastAttempt.map({ now.timeIntervalSince($0) >= 300 }) ?? true
         else { return }
