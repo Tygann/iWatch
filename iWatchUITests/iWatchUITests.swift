@@ -605,8 +605,17 @@ final class iWatchUITests: XCTestCase {
         let current = showPane.buttons["show-pane-episode-1-13"]
         let first = showPane.buttons["show-pane-episode-1-1"]
         if prepared {
-            XCTAssertEqual(showPane.value as? String, "Prepared episode list", "Fixture must open from the prepared cache")
+            XCTAssertTrue((showPane.value as? String)?.hasPrefix("Prepared episode list") == true,
+                          "Fixture must open from the prepared cache")
             XCTAssertTrue(current.isHittable && current.isSelected, "A prepared picker starts at the selected row")
+            XCTAssertFalse(first.isHittable, "The header should be offscreen")
+            let tinted = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", "Prepared episode list, poster tint ready"),
+                object: showPane
+            )
+            wait(for: [tinted], timeout: 8)
+            XCTAssertTrue(current.isHittable && current.isSelected, "Loading the tint must not move the selection")
+            XCTAssertFalse(first.isHittable, "The poster tint must load without scrolling to the header")
         } else {
             XCTAssertTrue(first.waitForExistence(timeout: 8))
             XCTAssertTrue(first.isHittable, "An unprepared picker opens at the resting position")
