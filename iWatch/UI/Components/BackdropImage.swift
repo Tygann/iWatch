@@ -179,7 +179,7 @@ struct DetailRailBackdrop: View {
     var fallbackArtwork: UIImage?
     var onArtworkFrameChange: ((CGRect) -> Void)? = nil
     var fadesBottomEdge = false
-    var cropAlignment: Alignment = .center
+    var cropAlignment: Alignment? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -214,7 +214,7 @@ struct DetailRailBackdrop: View {
     private func artwork(width: CGFloat? = nil) -> some View {
         BackdropImage(
             path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal, fallbackArtwork: fallbackArtwork,
-            cropWidth: width, cropAlignment: cropAlignment
+            cropWidth: cropAlignment == nil ? nil : width, cropAlignment: cropAlignment ?? .center
         )
             .frame(maxWidth: .infinity)
             .overlay(alignment: edge == .leading ? .leading : .trailing) {
