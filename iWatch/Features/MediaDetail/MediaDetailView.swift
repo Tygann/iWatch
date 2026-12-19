@@ -649,6 +649,7 @@ private struct MediaDetailBody: View {
     @Environment(\.openArtworkDetail) private var openArtworkDetail
     @Environment(\.usesNativeArtworkCrossfade) private var usesNativeArtworkCrossfade
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var wideBackdropArtwork: DetailPanelArtwork?
     @State private var wideBackdropInput: (path: String, artwork: UIImage)?
@@ -822,19 +823,13 @@ private struct MediaDetailBody: View {
     private func episodePicker(_ details: MediaDetails, initialTarget: String?) -> some View {
         let inset: CGFloat = 20
         let posterPath = details.posterPath.flatMap { $0.isEmpty ? nil : $0 }
-        let observePoster: ((UIImage) -> Void)? = posterPath.map { path in
-            { image in
-                guard wideBackdropInput?.path != path else { return }
-                wideBackdropInput = (path, image)
-            }
-        }
         return ScrollViewReader { proxy in
             Group {
                 if let initialTarget, case let .show(show) = details {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
                             VStack(alignment: .leading, spacing: 16) {
-                                introSection(details, onDisplayedPoster: observePoster)
+                                introSection(details)
                                 if let message = model.operationError {
                                     RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                                 }
@@ -858,7 +853,10 @@ private struct MediaDetailBody: View {
                         }
                     }
                     #if DEBUG
-                    .accessibilityValue(ProcessInfo.processInfo.arguments.contains("UITEST_MODE") ? "Prepared episode list" : "")
+                    .accessibilityValue(ProcessInfo.processInfo.arguments.contains("UITEST_MODE")
+                        ? (posterPath != nil && wideBackdropArtwork?.path == posterPath
+                            ? "Prepared episode list, poster tint ready" : "Prepared episode list")
+                        : "")
                     #endif
                     .task(id: [model.expandedSeason, seasonRetry]) {
                         guard let season = model.expandedSeason else { return }
@@ -867,7 +865,7 @@ private struct MediaDetailBody: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            introSection(details, onDisplayedPoster: observePoster)
+                            introSection(details)
                             if let message = model.operationError {
                                 RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
@@ -899,6 +897,22 @@ private struct MediaDetailBody: View {
                         }
                         .ignoresSafeArea(.container, edges: .vertical)
                 }
+            }
+            .task(id: posterPath) {
+                // The picker can start below the lazy header. Load the pane artwork
+                // independently, sharing the same decoded cache as the visible poster.
+                guard let posterPath, wideBackdropInput?.path != posterPath,
+                      let url = ImageURLBuilder.make(posterPath, size: posterWidth <= 120 ? .posterTile : .posterLarge)
+                else { return }
+                let size = CGSize(width: posterWidth, height: posterWidth / PosterImage.aspectRatio)
+                let artwork: UIImage?
+                if let cached = PosterImage.cachedTileArtwork(path: posterPath, width: posterWidth, scale: displayScale) {
+                    artwork = cached
+                } else {
+                    artwork = await ArtworkLoader.shared.image(for: url, targetSize: size, displayScale: displayScale)
+                }
+                guard !Task.isCancelled, let artwork else { return }
+                wideBackdropInput = (posterPath, artwork)
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("episode-show-pane")
@@ -1097,12 +1111,10 @@ private struct MediaDetailBody: View {
 
     // MARK: - Intro Section
     @ViewBuilder
-    private func introSection(
-        _ details: MediaDetails, onDisplayedPoster: ((UIImage) -> Void)? = nil
-    ) -> some View {
+    private func introSection(_ details: MediaDetails) -> some View {
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 16) {
-                poster(for: details, onDisplayedArtwork: onDisplayedPoster)
+                poster(for: details)
                     .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 16) {
                     introText(for: details)
@@ -1113,7 +1125,7 @@ private struct MediaDetailBody: View {
             }
         } else {
             HStack(alignment: .top, spacing: 16) {
-                poster(for: details, onDisplayedArtwork: onDisplayedPoster)
+                poster(for: details)
                 PosterEdgeColumn(posterHeight: posterWidth / PosterImage.aspectRatio) {
                     introText(for: details)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1142,12 +1154,9 @@ private struct MediaDetailBody: View {
     private var posterWidth: CGFloat { sourcePosterWidth ?? 110 }
 
     @ViewBuilder
-    private func poster(
-        for details: MediaDetails, onDisplayedArtwork: ((UIImage) -> Void)? = nil
-    ) -> some View {
+    private func poster(for details: MediaDetails) -> some View {
         if let posterFlight, details.posterPath == posterFlight.path {
-            PosterImage(path: details.posterPath, width: posterWidth, fallbackArtwork: posterFlight.artwork,
-                        onDisplayedArtwork: onDisplayedArtwork)
+            PosterImage(path: details.posterPath, width: posterWidth, fallbackArtwork: posterFlight.artwork)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     guard !reduceMotion, !posterFlightFinished else { return }
                     if !posterTarget.isEmpty {
@@ -1162,7 +1171,7 @@ private struct MediaDetailBody: View {
                 .opacity(showsMovingPoster ? 0 : 1)
                 .shadow(radius: 6)
         } else {
-            PosterImage(path: details.posterPath, width: posterWidth, onDisplayedArtwork: onDisplayedArtwork)
+            PosterImage(path: details.posterPath, width: posterWidth)
                 .shadow(radius: 6)
         }
     }

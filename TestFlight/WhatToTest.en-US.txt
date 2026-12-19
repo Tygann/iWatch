@@ -1,3 +1,4 @@
 • Settings → Preferences: Track English Dubs is visible without a preview build. Turn it on to use English dub dates when available.
 • Search → Services: unfolded windows fit more provider tiles; folded spacing is unchanged.
 • Folded Duo: pull down on a movie or show banner to check proportional zoom and artwork that reaches behind the side toolbar.
+• On unfolded Duo, open a later episode from Continue Watching. The left pane now picks up the show’s poster colors even when the poster is offscreen.

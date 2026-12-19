@@ -273,7 +273,7 @@ final class iWatchUITests: XCTestCase {
     private func verifySavedShowsAppearBeforeRefresh(accessibility: Bool) {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_LIBRARY_PREVIEW",
-                                "UITEST_CLEAR_LIBRARY_PREVIEW"]
+                                "UITEST_CLEAR_LIBRARY_PREVIEW", "UITEST_SEEDED_EPISODE_DETAILS"]
         if accessibility { app.launchArguments.append("UITEST_ACCESSIBILITY_TEXT") }
         app.launch()
         let title = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
@@ -633,8 +633,17 @@ final class iWatchUITests: XCTestCase {
         let current = showPane.buttons["show-pane-episode-1-13"]
         let first = showPane.buttons["show-pane-episode-1-1"]
         if prepared {
-            XCTAssertEqual(showPane.value as? String, "Prepared episode list", "Fixture must open from the prepared cache")
+            XCTAssertTrue((showPane.value as? String)?.hasPrefix("Prepared episode list") == true,
+                          "Fixture must open from the prepared cache")
             XCTAssertTrue(current.isHittable && current.isSelected, "A prepared picker starts at the selected row")
+            XCTAssertFalse(first.isHittable, "The header should be offscreen")
+            let tinted = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", "Prepared episode list, poster tint ready"),
+                object: showPane
+            )
+            wait(for: [tinted], timeout: 8)
+            XCTAssertTrue(current.isHittable && current.isSelected, "Loading the tint must not move the selection")
+            XCTAssertFalse(first.isHittable, "The poster tint must load without scrolling to the header")
         } else {
             XCTAssertTrue(first.waitForExistence(timeout: 8))
             XCTAssertTrue(first.isHittable, "An unprepared picker opens at the resting position")
@@ -746,19 +755,21 @@ final class iWatchUITests: XCTestCase {
         let header = app.staticTexts["provider-header-name"]
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Filters"].exists)
-        verifyArtworkReturn(in: app, destination: header, source: provider, backLabel: "Search")
+        // Start the gesture in the header, not inside the provider poster grid.
+        verifyArtworkReturn(in: app, destination: header, source: provider, backLabel: "Search", edgeHeight: 0.25)
     }
 
     @MainActor
     private func verifyArtworkReturn(
-        in app: XCUIApplication, destination: XCUIElement, source: XCUIElement, backLabel: String
+        in app: XCUIApplication, destination: XCUIElement, source: XCUIElement, backLabel: String,
+        edgeHeight: CGFloat = 0.48
     ) {
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
-        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.48))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: edgeHeight))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: edgeHeight))
         edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(destination.waitForExistence(timeout: 5))
 
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.48))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: edgeHeight))
         edge.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
