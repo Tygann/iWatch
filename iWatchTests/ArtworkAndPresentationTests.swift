@@ -8,6 +8,20 @@ import UIKit
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
     @Test
+    func compactMediaRailArtworkExpandsToBothPhysicalEdges() {
+        let viewport = CGSize(width: 320, height: 220)
+        let trailingRail = DetailHorizontalInsets(leading: 4, trailing: 58)
+        #expect(trailingRail.artworkFrame(viewport: viewport, isRightToLeft: false)
+                == CGRect(x: -4, y: 0, width: 382, height: 220))
+        #expect(trailingRail.artworkFrame(viewport: viewport, isRightToLeft: true)
+                == CGRect(x: -58, y: 0, width: 382, height: 220))
+
+        let leadingRail = DetailHorizontalInsets(leading: 58, trailing: 4)
+        #expect(leadingRail.artworkFrame(viewport: viewport, isRightToLeft: false)
+                == CGRect(x: -58, y: 0, width: 382, height: 220))
+    }
+
+    @Test
     @MainActor
     func wideDetailUsesAdaptiveFortyFivePercent() throws {
         let wide = try #require(DetailPanelWidths(availableWidth: 1032))

@@ -25,19 +25,16 @@ extension View {
 
 // MARK: - Stretchy Modifier
 extension View {
-    func stretchy(stretchesHorizontally: Bool = true) -> some View {
+    func stretchy() -> some View {
         visualEffect { effect, geometry in
             let currentHeight = geometry.size.height
             let scrollOffset = geometry.frame(in: .scrollView).minY
             let positiveOffset = max(0, scrollOffset)
 
             let newHeight = currentHeight + positiveOffset
-            let scaleFactor = newHeight / currentHeight
+            let scaleFactor = currentHeight > 0 ? newHeight / currentHeight : 1
 
-            return effect.scaleEffect(
-                x: stretchesHorizontally ? scaleFactor : 1, y: scaleFactor,
-                anchor: .bottom
-            )
+            return effect.scaleEffect(x: scaleFactor, y: scaleFactor, anchor: .bottom)
         }
     }
 }

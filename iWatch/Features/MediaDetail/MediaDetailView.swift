@@ -409,11 +409,11 @@ final class MediaDetailScreenModel {
 
 private enum DetailBannerPlacement {
     case topToolbar
-    case sideRail(HorizontalEdge)
+    case sideRail(HorizontalEdge, DetailHorizontalInsets)
     case panel(width: CGFloat)
 
-    init(railEdge: HorizontalEdge?) {
-        self = railEdge.map(Self.sideRail) ?? .topToolbar
+    init(rail: DetailRailLayout) {
+        self = rail.edge.map { .sideRail($0, rail.artworkInsets) } ?? .topToolbar
     }
 }
 
@@ -942,7 +942,7 @@ private struct MediaDetailBody: View {
             } else {
                 ScrollView {
                     VStack(spacing: 16) {
-                        detailHeader(details, backdropPath: backdropPath, placement: .init(railEdge: rail.edge))
+                        detailHeader(details, backdropPath: backdropPath, placement: .init(rail: rail))
                         VStack(alignment: .leading, spacing: 16) {
                             detailSections(details, rail: rail)
                         }
@@ -1083,8 +1083,8 @@ private struct MediaDetailBody: View {
                     }
                     .clipped()
                     .stretchy()
-            case let .sideRail(edge):
-                DetailRailBackdrop(path: backdropPath, edge: edge, fadesIn: true, stabilizesCompactPull: true)
+            case let .sideRail(edge, insets):
+                DetailRailBackdrop(path: backdropPath, edge: edge, fadesIn: true, compactMediaArtworkInsets: insets)
             case let .panel(width):
                 banner
                     .frame(width: width)
