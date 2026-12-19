@@ -28,8 +28,8 @@ struct AppStartupView: View {
 
 private struct ReadyAppView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersDubs = false
-    @State private var dub = EnglishDubPreviewState.shared
+    @AppStorage(EnglishDubTracking.preferenceKey) private var prefersDubs = false
+    @State private var dub = EnglishDubScheduleState.shared
     @State private var widgetDestination: ReleaseNotificationResponseStore.Destination?
     let container: AppContainer
     @Binding var pendingWidgetRoute: LibraryWidgetSnapshot.Route?

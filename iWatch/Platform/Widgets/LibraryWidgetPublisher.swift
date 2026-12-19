@@ -30,9 +30,9 @@ final class LibraryWidgetPublisher {
               !Task.isCancelled, generation == request else { return }
 
         // Publish fresh text before optional artwork is downloaded. The widget itself never makes network requests.
-        let dub = EnglishDubPreviewState.shared
+        let dub = EnglishDubScheduleState.shared
         let previous = LibraryWidgetSnapshot.read(from: directory) ?? .empty
-        let schedule = prefersDubs && dub.isAvailable ? dub.schedule : nil
+        let schedule = prefersDubs ? dub.schedule : nil
         let lists = Self.rows(snapshot, dubSchedule: schedule)
         let cached: [String: Data] = Dictionary(
             (previous.continuing + previous.upcoming).compactMap { row in

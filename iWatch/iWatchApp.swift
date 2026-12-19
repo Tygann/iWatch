@@ -32,7 +32,7 @@ struct iWatchApp: App {
              await container.releaseNotificationCoordinator.reconcile()
              await LibraryWidgetPublisher.shared.refresh(
                  repository: container.libraryRepository, revision: container.session.libraryRevision,
-                 prefersDubs: UserDefaults.standard.bool(forKey: EnglishDubPreview.preferenceKey),
+                 prefersDubs: UserDefaults.standard.bool(forKey: EnglishDubTracking.preferenceKey),
                  loadArtwork: false
              )
          }

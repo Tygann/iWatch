@@ -598,7 +598,8 @@ private func seedPreviewCatalog(into persistence: Persistence) {
     }
 
     #if DEBUG
-    if ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_PANE_CREDITS"),
+    if (ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_PANE_CREDITS")
+        || ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_REVEAL")),
        let posterURL = ImageURLBuilder.make("/ui-test-show.jpg", size: .posterTile) {
         // Exercise the actual poster-to-background path without relying on the network.
         let size = CGSize(width: 110, height: 165)

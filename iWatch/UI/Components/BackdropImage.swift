@@ -71,19 +71,29 @@ struct DetailToolbarLayout<Content: View>: View {
 @available(iOS 27.1, *)
 private struct VerticalToolbarReader<Content: View>: View {
     @Environment(\.toolbarVerticalEdge) private var edge
-    @State private var railInset: CGFloat = 0
+    @State private var horizontalInsets = DetailHorizontalInsets()
     let content: (DetailRailLayout) -> Content
 
     var body: some View {
         let activeEdge = edge
-        content(.init(edge: activeEdge, inset: railInset))
-            .onGeometryChange(for: CGFloat.self) { geometry in
-                switch activeEdge {
-                case .leading: geometry.safeAreaInsets.leading
-                case .trailing: geometry.safeAreaInsets.trailing
-                case nil: 0
-                }
-            } action: { railInset = $0 }
+        content(.init(
+            edge: activeEdge,
+            inset: activeEdge == .leading ? horizontalInsets.leading : (activeEdge == .trailing ? horizontalInsets.trailing : 0),
+            artworkInsets: horizontalInsets
+        ))
+        .onGeometryChange(for: DetailHorizontalInsets.self) { geometry in
+            DetailHorizontalInsets(leading: geometry.safeAreaInsets.leading, trailing: geometry.safeAreaInsets.trailing)
+        } action: { horizontalInsets = $0 }
+    }
+}
+
+nonisolated struct DetailHorizontalInsets: Equatable, Sendable {
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+
+    func artworkFrame(viewport: CGSize, isRightToLeft: Bool) -> CGRect {
+        CGRect(x: -(isRightToLeft ? trailing : leading), y: 0,
+               width: viewport.width + leading + trailing, height: viewport.height)
     }
 }
 
@@ -92,6 +102,7 @@ struct DetailRailLayout {
     var inset: CGFloat = 0
     var leadingGutter: CGFloat = 0
     var trailingGutter: CGFloat = 0
+    var artworkInsets = DetailHorizontalInsets()
 
     static func wideEpisode(trailingRailInset: CGFloat, contentInset: CGFloat) -> Self {
         let extendsIntoRail = trailingRailInset > 0
@@ -149,36 +160,53 @@ struct DetailRailBackdrop: View {
     var waitsForReveal: Bool = false
     var fallbackArtwork: UIImage?
     var onArtworkFrameChange: ((CGRect) -> Void)? = nil
-    var stabilizesCompactPull: Bool = false
+    var compactMediaArtworkInsets: DetailHorizontalInsets? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        let compactPull = stabilizesCompactPull && horizontalSizeClass == .compact
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: 220)
             .background {
-                BackdropImage(path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal, fallbackArtwork: fallbackArtwork)
-                    .frame(maxWidth: .infinity)
-                    .overlay(alignment: edge == .leading ? .leading : .trailing) {
-                        LinearGradient(
-                            colors: [.black.opacity(0.28), .clear],
-                            startPoint: edge == .leading ? .leading : .trailing,
-                            endPoint: edge == .leading ? .trailing : .leading
+                if let compactMediaArtworkInsets, horizontalSizeClass == .compact {
+                    GeometryReader { geometry in
+                        let frame = compactMediaArtworkInsets.artworkFrame(
+                            viewport: geometry.size, isRightToLeft: layoutDirection == .rightToLeft
                         )
-                        .frame(width: 72)
+                        // Stretch the full-bleed crop around its own center, not the
+                        // narrower scroll column's center beside the rail.
+                        artwork
+                            .frame(width: frame.width, height: frame.height)
+                            .clipped()
+                            .stretchy()
+                            .position(x: frame.midX, y: frame.midY)
                     }
-                    .onGeometryChange(for: CGRect.self) { geometry in
-                        onArtworkFrameChange == nil ? .zero : geometry.frame(in: .global)
-                    } action: { frame in
-                        onArtworkFrameChange?(frame)
-                    }
-                    .ignoresSafeArea(
-                        .container, edges: compactPull ? .horizontal : (edge == .leading ? .leading : .trailing)
-                    )
+                } else {
+                    artwork
+                        .ignoresSafeArea(.container, edges: edge == .leading ? .leading : .trailing)
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .stretchy(stretchesHorizontally: !compactPull)
+            .if(compactMediaArtworkInsets == nil || horizontalSizeClass != .compact) { $0.stretchy() }
+    }
+
+    private var artwork: some View {
+        BackdropImage(path: path, fadesIn: fadesIn, waitsForReveal: waitsForReveal, fallbackArtwork: fallbackArtwork)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: edge == .leading ? .leading : .trailing) {
+                LinearGradient(
+                    colors: [.black.opacity(0.28), .clear],
+                    startPoint: edge == .leading ? .leading : .trailing,
+                    endPoint: edge == .leading ? .trailing : .leading
+                )
+                .frame(width: 72)
+            }
+            .onGeometryChange(for: CGRect.self) { geometry in
+                onArtworkFrameChange == nil ? .zero : geometry.frame(in: .global)
+            } action: { frame in
+                onArtworkFrameChange?(frame)
+            }
     }
 }

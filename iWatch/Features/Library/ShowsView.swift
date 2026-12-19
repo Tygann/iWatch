@@ -76,7 +76,7 @@ final class ShowsScreenModel {
         }
 
         #if DEBUG
-        if EnglishDubPreview.usesFixture { return }
+        if EnglishDubTracking.usesFixture { return }
         #endif
 
         let missingMetadata = snapshot.all.filter { $0.posterPath == nil }
@@ -225,11 +225,11 @@ struct ShowsView: View {
 private struct ShowsViewBody: View {
     @Bindable var model: ShowsScreenModel
     @Environment(AppSession.self) private var session
-    @AppStorage(EnglishDubPreview.preferenceKey) private var prefersEnglishDubs = false
+    @AppStorage(EnglishDubTracking.preferenceKey) private var prefersEnglishDubs = false
     @State private var dubReferenceDate = Date.now
-    @State private var englishDub = EnglishDubPreviewState.shared
+    @State private var englishDub = EnglishDubScheduleState.shared
 
-    private var usesDubSchedule: Bool { prefersEnglishDubs && englishDub.isAvailable }
+    private var usesDubSchedule: Bool { prefersEnglishDubs }
 
     private var dubPresentation: EnglishDubPresentation {
         .init(snapshot: model.snapshot, continueWatching: model.continueWatchingItems,
