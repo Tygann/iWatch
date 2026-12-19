@@ -109,6 +109,26 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testEnglishDubPreferenceIsVisibleWithoutPreviewConfiguration() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS"]
+        app.launch()
+
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Preferences"].firstMatch.waitForExistence(timeout: 6))
+        let toggle = app.switches["prefer-english-dubs"]
+        for _ in 0..<6 {
+            if toggle.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertTrue(toggle.label.contains("Track English Dubs"))
+        XCTAssertEqual(toggle.value as? String, "0", "A fresh install should not opt in")
+    }
+
+    @MainActor
     func testContinueWatchingEnglishDubPreferenceMovesKnownFutureEpisodeToComingUp() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_ENGLISH_DUB_SCHEDULE"]

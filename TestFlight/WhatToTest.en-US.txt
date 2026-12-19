@@ -1,4 +1,1 @@
-• On unfolded Duo, try the two-pane layouts for movies, shows, and episodes. Open an episode from Continue Watching, switch episodes, and pull down on the episode banner to check the stretch.
-• Open details from Trending, Search, or a streaming provider. Check the crossfade and confirm Close returns you to the same list.
-• Watch a trailer without leaving iWatch. If it can’t load, you can choose to open it in YouTube.
-• On folded Duo, open Stick from Shows and pull down on the banner. The artwork should cover the left edge without shifting sideways.
+• Track English Dubs is back under Settings → Preferences and no longer depends on a preview build. Turn it on to use English dub dates when available.
