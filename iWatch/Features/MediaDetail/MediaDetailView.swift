@@ -846,105 +846,112 @@ private struct MediaDetailBody: View {
         let seasons = episodePickerSeasons(details)
         let originInset: CGFloat = 12
         return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        introSection(details)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                pickerIntroEnd = originInset + height
+            ZStack(alignment: .top) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 16) {
+                            introSection(details)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                    pickerIntroEnd = originInset + height
+                                }
+                            if let message = model.operationError {
+                                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                             }
-                        if let message = model.operationError {
-                            RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
+                            if !seasons.isEmpty {
+                                seasonPicker(seasons, rail: .init(edge: nil, leadingGutter: inset, trailingGutter: inset))
+                            }
+                            if model.expandedSeason != nil && !seasons.isEmpty { Divider() }
                         }
-                        if !seasons.isEmpty {
-                            seasonPicker(seasons, rail: .init(edge: nil, leadingGutter: inset, trailingGutter: inset))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            pickerPostersEnd = originInset + height
                         }
-                        if model.expandedSeason != nil && !seasons.isEmpty { Divider() }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        pickerPostersEnd = originInset + height
-                    }
 
-                    if let season = model.expandedSeason,
-                       seasons.contains(where: { $0.seasonNumber == season }) {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            seasonEpisodeRows(season)
+                        if let season = model.expandedSeason,
+                           seasons.contains(where: { $0.seasonNumber == season }) {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                seasonEpisodeRows(season)
+                            }
                         }
                     }
+                    .padding(.top, originInset)
+                    .padding(.bottom, 24)
+                    .onAppear {
+                        guard let initialTarget, !placedPreparedPicker else { return }
+                        placedPreparedPicker = true
+                        var transaction = Transaction(animation: nil)
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) { proxy.scrollTo(initialTarget) }
+                    }
                 }
-                .padding(.top, originInset)
-                .padding(.bottom, 24)
-                .onAppear {
-                    guard let initialTarget, !placedPreparedPicker else { return }
-                    placedPreparedPicker = true
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { proxy.scrollTo(initialTarget) }
+                #if DEBUG
+                .accessibilityValue(episodePickerTestValue(initialTarget: initialTarget, posterPath: posterPath))
+                #endif
+                .task(id: [model.expandedSeason, seasonRetry]) {
+                    guard let season = model.expandedSeason else { return }
+                    await model.loadSeason(season)
                 }
-            }
-            #if DEBUG
-            .accessibilityValue(episodePickerTestValue(initialTarget: initialTarget, posterPath: posterPath))
-            #endif
-            .task(id: [model.expandedSeason, seasonRetry]) {
-                guard let season = model.expandedSeason else { return }
-                await model.loadSeason(season)
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                // Measure independently from header layout. The sticky phase is
-                // recomputed when either raw scroll or either measured height changes.
-                let offset = geometry.contentOffset.y + geometry.contentInsets.top
-                return floor(offset / 8) * 8
-            } action: { _, offset in
-                pickerOffset = offset
-            }
-            // The viewport owns this margin, so it does not move with a target
-            // or the padded stack while the native cover is taking shape.
-            .contentMargins(.horizontal, inset, for: .scrollContent)
-            .background {
-                if let artwork = wideBackdropArtwork, artwork.path == posterPath {
-                    artwork
-                        .overlay {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color(uiColor: .systemBackground).opacity(0.10), location: 0),
-                                    .init(color: Color(uiColor: .systemBackground).opacity(0.40), location: 0.55),
-                                    .init(color: Color(uiColor: .systemBackground).opacity(0.54), location: 1)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        }
-                        .ignoresSafeArea(.container, edges: .vertical)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    // Measure independently from header layout. The sticky phase is
+                    // recomputed when either raw scroll or either measured height changes.
+                    let offset = geometry.contentOffset.y + geometry.contentInsets.top
+                    return floor(offset / 8) * 8
+                } action: { _, offset in
+                    pickerOffset = offset
                 }
-            }
-            .task(id: posterPath) {
-                // The picker can start below the header. Load the pane artwork
-                // independently, sharing the same decoded cache as the visible poster.
-                guard let posterPath, wideBackdropInput?.path != posterPath,
-                      let url = ImageURLBuilder.make(posterPath, size: posterWidth <= 120 ? .posterTile : .posterLarge)
-                else { return }
-                let size = CGSize(width: posterWidth, height: posterWidth / PosterImage.aspectRatio)
-                let artwork: UIImage?
-                if let cached = PosterImage.cachedTileArtwork(path: posterPath, width: posterWidth, scale: displayScale) {
-                    artwork = cached
-                } else {
-                    artwork = await ArtworkLoader.shared.image(for: url, targetSize: size, displayScale: displayScale)
+                // The viewport owns this margin, so it does not move with a target
+                // or the padded stack while the native cover is taking shape.
+                .contentMargins(.horizontal, inset, for: .scrollContent)
+                .background {
+                    if let artwork = wideBackdropArtwork, artwork.path == posterPath {
+                        artwork
+                            .overlay {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color(uiColor: .systemBackground).opacity(0.10), location: 0),
+                                        .init(color: Color(uiColor: .systemBackground).opacity(0.40), location: 0.55),
+                                        .init(color: Color(uiColor: .systemBackground).opacity(0.54), location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                            }
+                            .ignoresSafeArea(.container, edges: .vertical)
+                    }
                 }
-                guard !Task.isCancelled, let artwork else { return }
-                wideBackdropInput = (posterPath, artwork)
-            }
-            .overlay(alignment: .top) {
+                .task(id: posterPath) {
+                    // The picker can start below the header. Load the pane artwork
+                    // independently, sharing the same decoded cache as the visible poster.
+                    guard let posterPath, wideBackdropInput?.path != posterPath,
+                          let url = ImageURLBuilder.make(posterPath, size: posterWidth <= 120 ? .posterTile : .posterLarge)
+                    else { return }
+                    let size = CGSize(width: posterWidth, height: posterWidth / PosterImage.aspectRatio)
+                    let artwork: UIImage?
+                    if let cached = PosterImage.cachedTileArtwork(path: posterPath, width: posterWidth, scale: displayScale) {
+                        artwork = cached
+                    } else {
+                        artwork = await ArtworkLoader.shared.image(for: url, targetSize: size, displayScale: displayScale)
+                    }
+                    guard !Task.isCancelled, let artwork else { return }
+                    wideBackdropInput = (posterPath, artwork)
+                }
+                .scrollIndicators(.hidden)
+                .accessibilityIdentifier("episode-show-pane")
+                // The controls are viewport siblings. Putting the ID on a
+                // combined scroll/overlay can remove the overlay from the
+                // accessible scroll container's hierarchy.
                 if pickerPinning != .expanded {
                     episodePickerChrome(details, seasons: seasons, inset: inset)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .contain)
+                        .accessibilitySortPriority(1)
                         .transition(.opacity)
                 }
+
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: pickerPinning)
-            .scrollIndicators(.hidden)
-            .accessibilityIdentifier("episode-show-pane")
             .onChange(of: embeddedEpisode?.key) { _, key in
                 // Only follow changes made after opening. Do not reposition the entering pane.
                 requestedPickerRevealKey = key
