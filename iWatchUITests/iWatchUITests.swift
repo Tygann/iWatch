@@ -616,7 +616,8 @@ final class iWatchUITests: XCTestCase {
             throw XCTSkip("Needs unfolded Duo or a wide window")
         }
 
-        let episode = app.buttons["UI Test Show, Season 1 Episode 13, Continue Watching"]
+        let title = "The Enchanted Chronicles of an Unexpected Expedition"
+        let episode = app.buttons["\(title), Season 1 Episode 13, Continue Watching"]
         XCTAssertTrue(episode.waitForExistence(timeout: 10))
         episode.tap()
         let showPane = app.scrollViews["episode-show-pane"]
@@ -629,6 +630,15 @@ final class iWatchUITests: XCTestCase {
         let originalDetails = details.frame
         let originalTitle = details.staticTexts["S1 E13 • Fixture Episode 13"]
         XCTAssertTrue(originalTitle.exists)
+        let pinnedTitle = app.staticTexts["episode-picker-pinned-title"]
+        let slightStart = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.83))
+        let slightEnd = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.63))
+        slightStart.press(forDuration: 0.05, thenDragTo: slightEnd, withVelocity: .slow, thenHoldForDuration: 0.30)
+        XCTAssertTrue(pinnedTitle.waitForExistence(timeout: 5))
+        XCTAssertFalse(season.exists, "The show first pins independently from the season")
+        let titleWithoutSeason = pinnedTitle.frame.size
+        XCTAssertGreaterThan(titleWithoutSeason.height, 32, "The long show title uses two lines")
+
         let start = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.88))
         let end = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.22))
         for _ in 0..<3 where !season.isHittable {
@@ -639,6 +649,8 @@ final class iWatchUITests: XCTestCase {
             return
         }
         XCTAssertTrue(season.isHittable)
+        XCTAssertEqual(pinnedTitle.frame.width, titleWithoutSeason.width, accuracy: 1)
+        XCTAssertEqual(pinnedTitle.frame.height, titleWithoutSeason.height, accuracy: 1)
         XCTAssertTrue(details.exists)
         XCTAssertEqual(details.frame, originalDetails)
         season.tap()
