@@ -296,3 +296,35 @@ final class EnglishDubScheduleState {
     private(set) var schedule = EnglishDubSchedule.empty {
         didSet { widgetRevision &+= 1 }
     }
+
+    init(client: EnglishDubWeekClient = .init()) { self.client = client }
+
+    func refresh(preferred: Bool, now: Date = .now) async {
+        #if DEBUG
+        if EnglishDubTracking.usesFixture {
+            // The view applies the preference; avoid two screen tasks racing to clear the fixture.
+            schedule = EnglishDubTracking.fixture
+            return
+        }
+        #endif
+        guard preferred, !loading,
+              lastAttempt.map({ now.timeIntervalSince($0) >= 300 }) ?? true
+        else { return }
+
+        lastAttempt = now
+        loading = true
+        defer { loading = false }
+        // Current and next ISO week cover a typical weekly delay and the Sunday boundary.
+        async let current = try? client.entries(weekOf: now)
+        async let next = try? client.entries(weekOf: now.addingTimeInterval(7 * 86_400))
+        let (currentRows, nextRows) = await (current, next)
+        guard !Task.isCancelled else {
+            lastAttempt = nil
+            return
+        }
+        schedule = EnglishDubSchedule(
+            resolvedEntries: (currentRows?.entries ?? []) + (nextRows?.entries ?? []),
+            candidates: (currentRows?.candidates ?? []) + (nextRows?.candidates ?? [])
+        )
+    }
+}
