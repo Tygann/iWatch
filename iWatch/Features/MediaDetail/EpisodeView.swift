@@ -617,7 +617,8 @@ private struct EpisodeViewBody: View {
                 edge: railEdge,
                 compactArtworkInsets: rail.artworkInsets,
                 fallbackArtwork: fallback,
-                onArtworkFrameChange: { updateBannerTarget($0, usesRail: true) }
+                onArtworkFrameChange: { updateBannerTarget($0, usesRail: true) },
+                fadesBottomEdge: true
             )
         } else if let paneWidth {
             if let path {
@@ -639,6 +640,7 @@ private struct EpisodeViewBody: View {
                 }
                 .clipped()
                 .glassEffect(.regular, in: bannerShape)
+                .modifier(EpisodeBannerBottomFade())
                 .stretchy()
         } else {
             Color.clear
@@ -665,12 +667,7 @@ private struct EpisodeViewBody: View {
                 }
                 .frame(width: artworkFrame.width, height: artworkFrame.height)
                 .clipped()
-                .mask {
-                    LinearGradient(
-                        stops: [.init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                }
+                .modifier(EpisodeBannerBottomFade())
                 .offset(y: artworkFrame.minY)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -989,6 +986,8 @@ private struct EpisodeBannerFlightArtwork: View, Animatable {
                 topTrailingRadius: mix(sourceRadius, 0),
                 style: .continuous
             ))
+            // Keep the source tile unchanged, then match the destination at handoff.
+            .modifier(EpisodeBannerBottomFade(amount: Double(min(max(progress, 0), 1))))
             .position(
                 x: mix(source.midX, target.midX) - origin.x,
                 y: mix(source.midY, target.midY) - origin.y

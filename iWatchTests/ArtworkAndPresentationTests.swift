@@ -8,6 +8,16 @@ import UIKit
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
     @Test
+    func episodePickerPinsOnlyAfterEachContentBoundary() {
+        #expect(EpisodePickerPinning.resolve(offset: 400, introEnd: 0, postersEnd: 0) == .expanded)
+        #expect(EpisodePickerPinning.resolve(offset: -12, introEnd: 180, postersEnd: 410) == .expanded)
+        #expect(EpisodePickerPinning.resolve(offset: 179, introEnd: 180, postersEnd: 410) == .expanded)
+        #expect(EpisodePickerPinning.resolve(offset: 180, introEnd: 180, postersEnd: 410) == .show)
+        #expect(EpisodePickerPinning.resolve(offset: 409, introEnd: 180, postersEnd: 410) == .show)
+        #expect(EpisodePickerPinning.resolve(offset: 410, introEnd: 180, postersEnd: 410) == .showAndSeason)
+    }
+
+    @Test
     func compactDetailRailArtworkExpandsToBothPhysicalEdges() {
         let viewport = CGSize(width: 320, height: 220)
         let trailingRail = DetailHorizontalInsets(leading: 4, trailing: 58)
