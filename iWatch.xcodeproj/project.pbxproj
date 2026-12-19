@@ -158,8 +158,8 @@
 				2F5CA30C2E4F9E72005780E0 /* Sources */,
 				2F5CA30D2E4F9E72005780E0 /* Frameworks */,
 				2F5CA30E2E4F9E72005780E0 /* Resources */,
-				A19A10012F90000000000001 /* Configure Trakt */,
 				A7D1CE000000000000000007 /* Embed App Extensions */,
+				A19A10012F90000000000001 /* Configure Trakt */,
 			);
 			buildRules = (
 			);
