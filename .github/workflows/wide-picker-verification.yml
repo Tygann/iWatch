@@ -1,0 +1,68 @@
+name: Wide episode picker verification
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/wide-picker-verification.yml
+
+permissions:
+  contents: read
+
+jobs:
+  wide-picker:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: cb4fa0485454db2e0ad8158f5ff8605be6da14ee
+      - name: Verify candidate and resolve wide iPad simulator
+        run: |
+          test "$(git rev-parse HEAD^{tree})" = "3517f0383837d9ff93536ed41bd81e9d8bf37ac3"
+          xcrun simctl list devices available -j > /tmp/iwatch-wide-devices.json
+          simulator_id=$(python3 - <<'PY'
+          import json, os
+          devices = json.load(open("/tmp/iwatch-wide-devices.json"))["devices"]
+          candidates = [d for d in devices.get(os.environ["SIMULATOR_RUNTIME"], []) if d["name"].startswith("iPad")]
+          candidates.sort(key=lambda d: ("13-inch" not in d["name"], d["name"]))
+          print(candidates[0]["udid"] if candidates else "")
+          PY
+          )
+          if [ -z "$simulator_id" ]; then
+            xcrun simctl list devicetypes -j >/tmp/iwatch-wide-types.json
+            device_type=$(python3 - <<'PY'
+          import json
+          types = json.load(open("/tmp/iwatch-wide-types.json"))["devicetypes"]
+          supported = [d for d in types if d["name"].startswith("iPad") and d.get("minRuntimeVersion", 0) <= 27 * 65536 + 2 * 256 <= d.get("maxRuntimeVersion", 0)]
+          supported.sort(key=lambda d: ("13-inch" not in d["name"], d["name"]))
+          if not supported:
+              raise SystemExit("No compatible wide iPad device type")
+          print(supported[0]["identifier"])
+          PY
+            )
+            simulator_id=$(xcrun simctl create "iWatch Wide Picker" "$device_type" "$SIMULATOR_RUNTIME")
+          fi
+          echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+      - name: Build and boot
+        run: |
+          xcodebuild build-for-testing -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath work/DerivedData CODE_SIGNING_ALLOWED=NO
+          xcrun simctl bootstatus "$SIMULATOR_ID" -b
+      - name: Run prepared and fallback picker tests
+        run: |
+          tests=(
+            iWatchUITests/iWatchUITests/testContinueWatchingPreparedPickerStartsAtSelectedRow
+            iWatchUITests/iWatchUITests/testContinueWatchingPickerKeepsRestingPositionAndRevealsLaterSelection
+          )
+          arguments=()
+          for test in "${tests[@]}"; do arguments+=("-only-testing:$test"); done
+          xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath work/DerivedData \
+            "${arguments[@]}" -parallel-testing-enabled NO -resultBundlePath work/WidePicker.xcresult
+          python3 -B scripts/verify-xcresult-tests.py work/WidePicker.xcresult "${tests[@]}"
