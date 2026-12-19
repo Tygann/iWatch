@@ -627,6 +627,17 @@ private struct DetailEntranceAppearance: ViewModifier {
 
 // MARK: - Media Detail Content
 
+/// All distances are in the scroll view's content coordinates. Overlay chrome
+/// must not resize the viewport or feed its own height back into these thresholds.
+nonisolated enum EpisodePickerPinning: Equatable, Sendable {
+    case expanded, show, showAndSeason
+
+    static func resolve(offset: CGFloat, introEnd: CGFloat, postersEnd: CGFloat) -> Self {
+        guard introEnd > 0, offset >= introEnd else { return .expanded }
+        return postersEnd > introEnd && offset >= postersEnd ? .showAndSeason : .show
+    }
+}
+
 private struct MediaDetailBody: View {
     private enum Layout {
         static let horizontalInset: CGFloat = 14
@@ -670,6 +681,9 @@ private struct MediaDetailBody: View {
     @State private var seasonRetry = 0
     @State private var requestedPickerRevealKey: String?
     @State private var placedPreparedPicker = false
+    @State private var pickerIntroEnd: CGFloat = 0
+    @State private var pickerPostersEnd: CGFloat = 0
+    @State private var pickerPinning: EpisodePickerPinning = .expanded
 
     private func savedMovieFallback(_ selection: MovieCatalogSelection, outcome: MovieCatalogLookupOutcome) -> some View {
         ScrollView {
@@ -823,57 +837,62 @@ private struct MediaDetailBody: View {
     private func episodePicker(_ details: MediaDetails, initialTarget: String?) -> some View {
         let inset: CGFloat = 20
         let posterPath = details.posterPath.flatMap { $0.isEmpty ? nil : $0 }
+        let seasons = episodePickerSeasons(details)
+        let originInset: CGFloat = 12
         return ScrollViewReader { proxy in
-            Group {
-                if let initialTarget, case let .show(show) = details {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 16) {
-                                introSection(details)
-                                if let message = model.operationError {
-                                    RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
-                                }
-                                seasonPicker(show.seasons.filter { $0.seasonNumber >= 0 }.sorted(by: seasonSort),
-                                             rail: .init(edge: nil, leadingGutter: inset, trailingGutter: inset))
-                                if model.expandedSeason != nil { Divider() }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        introSection(details)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                pickerIntroEnd = originInset + height
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            if let season = model.expandedSeason {
-                                seasonEpisodeRows(season)
-                            }
+                        if let message = model.operationError {
+                            RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
                         }
-                        .padding(.top, 12)
-                        .padding(.bottom, 24)
-                        .onAppear {
-                            guard !placedPreparedPicker else { return }
-                            placedPreparedPicker = true
-                            var transaction = Transaction(animation: nil)
-                            transaction.disablesAnimations = true
-                            withTransaction(transaction) { proxy.scrollTo(initialTarget) }
+                        if !seasons.isEmpty {
+                            seasonPicker(seasons, rail: .init(edge: nil, leadingGutter: inset, trailingGutter: inset))
                         }
+                        if model.expandedSeason != nil && !seasons.isEmpty { Divider() }
                     }
-                    #if DEBUG
-                    .accessibilityValue(ProcessInfo.processInfo.arguments.contains("UITEST_MODE")
-                        ? (posterPath != nil && wideBackdropArtwork?.path == posterPath
-                            ? "Prepared episode list, poster tint ready" : "Prepared episode list")
-                        : "")
-                    #endif
-                    .task(id: [model.expandedSeason, seasonRetry]) {
-                        guard let season = model.expandedSeason else { return }
-                        await model.loadSeason(season)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        pickerPostersEnd = originInset + height
                     }
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            introSection(details)
-                            if let message = model.operationError {
-                                RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
-                            }
-                            seasonsSection(details, rail: .init(edge: nil, leadingGutter: inset, trailingGutter: inset))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 12)
+
+                    if let season = model.expandedSeason,
+                       seasons.contains(where: { $0.seasonNumber == season }) {
+                        seasonEpisodeRows(season)
                     }
+                }
+                .padding(.top, originInset)
+                .padding(.bottom, 24)
+                .onAppear {
+                    guard let initialTarget, !placedPreparedPicker else { return }
+                    placedPreparedPicker = true
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { proxy.scrollTo(initialTarget) }
+                }
+            }
+            #if DEBUG
+            .accessibilityValue(initialTarget != nil && ProcessInfo.processInfo.arguments.contains("UITEST_MODE")
+                ? (posterPath != nil && wideBackdropArtwork?.path == posterPath
+                    ? "Prepared episode list, poster tint ready" : "Prepared episode list")
+                : "")
+            #endif
+            .task(id: [model.expandedSeason, seasonRetry]) {
+                guard let season = model.expandedSeason else { return }
+                await model.loadSeason(season)
+            }
+            .onScrollGeometryChange(for: EpisodePickerPinning.self) { geometry in
+                EpisodePickerPinning.resolve(
+                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                    introEnd: pickerIntroEnd, postersEnd: pickerPostersEnd
+                )
+            } action: { _, pinning in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    pickerPinning = pinning
                 }
             }
             // The viewport owns this margin, so it does not move with a target
@@ -914,6 +933,12 @@ private struct MediaDetailBody: View {
                 guard !Task.isCancelled, let artwork else { return }
                 wideBackdropInput = (posterPath, artwork)
             }
+            .overlay(alignment: .top) {
+                if pickerPinning != .expanded {
+                    episodePickerChrome(details, seasons: seasons, inset: inset)
+                        .transition(.opacity)
+                }
+            }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("episode-show-pane")
             .onChange(of: embeddedEpisode?.key) { _, key in
@@ -935,6 +960,87 @@ private struct MediaDetailBody: View {
                 }
             }
         }
+    }
+
+    private func episodePickerSeasons(_ details: MediaDetails) -> [ShowDetails.Season] {
+        guard case let .show(show) = details else { return [] }
+        return show.seasons.filter { $0.seasonNumber >= 0 }.sorted(by: seasonSort)
+    }
+
+    private func episodePickerChrome(_ details: MediaDetails, seasons: [ShowDetails.Season], inset: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                PosterImage(path: details.posterPath, width: 32)
+                Text(details.title)
+                    .font(.headline)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                lifecycleControl
+                    .controlSize(.small)
+                    .layoutPriority(1)
+            }
+            .padding(.horizontal, inset)
+            .padding(.vertical, 6)
+            .accessibilityIdentifier("episode-picker-pinned-show")
+            if pickerPinning == .showAndSeason && !seasons.isEmpty {
+                Divider()
+                pinnedSeasonPicker(seasons)
+                    .padding(.horizontal, inset)
+                    .transition(.opacity)
+            }
+        }
+        .background(alignment: .bottom) {
+            Rectangle().fill(.regularMaterial)
+                .overlay(alignment: .bottom) { Divider() }
+                .ignoresSafeArea(.container, edges: .top)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func pinnedSeasonPicker(_ seasons: [ShowDetails.Season]) -> some View {
+        let selected = seasons.first { $0.seasonNumber == model.expandedSeason }
+        return Menu {
+            ForEach(seasons) { season in
+                Button {
+                    model.expandedSeason = season.seasonNumber
+                } label: {
+                    if season.seasonNumber == model.expandedSeason {
+                        Label(displayTitle(for: season), systemImage: "checkmark")
+                    } else {
+                        Text(displayTitle(for: season))
+                    }
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(selected.map { displayTitle(for: $0) } ?? "Seasons")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    if let count = selected?.episodeCount {
+                        Text("\(count) episodes")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                if selected != nil {
+                    Capsule()
+                        .fill(pickerAccent ?? Color.accentColor)
+                        .frame(width: 28, height: 3)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("episode-picker-pinned-season")
     }
 
     private var pickerRevealTarget: String? {

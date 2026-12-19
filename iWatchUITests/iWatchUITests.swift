@@ -600,6 +600,47 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testWideEpisodePickerPinsSeasonControlsWhileBrowsing() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the automatic detail presentation") }
+        let device = XCUIDevice.shared
+        device.orientation = .landscapeLeft
+        defer { device.orientation = .portrait }
+
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "UITEST_MODE", "UITEST_START_ON_SHOWS", "UITEST_QUICK_WATCH", "UITEST_EPISODE_REVEAL",
+            "UITEST_SKIP_PICKER_SEED"
+        ]
+        app.launch()
+        guard app.frame.width >= 780, app.frame.height >= 500 else {
+            throw XCTSkip("Needs unfolded Duo or a wide window")
+        }
+
+        let episode = app.buttons["UI Test Show, Season 1 Episode 13, Continue Watching"]
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        episode.tap()
+        let showPane = app.scrollViews["episode-show-pane"]
+        XCTAssertTrue(showPane.waitForExistence(timeout: 8))
+
+        let season = app.buttons["episode-picker-pinned-season"]
+        XCTAssertFalse(season.exists, "The season posters must remain unpinned at rest")
+        let details = app.scrollViews["episode-selected-pane"]
+        let originalDetails = details.frame
+        for _ in 0..<4 where !season.isHittable {
+            showPane.swipeUp()
+        }
+        XCTAssertTrue(season.waitForExistence(timeout: 5))
+        XCTAssertTrue(season.isHittable)
+        XCTAssertTrue(details.exists)
+        XCTAssertEqual(details.frame, originalDetails)
+        season.tap()
+        XCTAssertTrue(app.buttons["Season 1"].waitForExistence(timeout: 5),
+                      "A season can be reached without scrolling back to the posters")
+        app.buttons["Season 1"].tap()
+        XCTAssertTrue(details.exists)
+    }
+
+    @MainActor
     private func checkContinueWatchingPicker(prepared: Bool) throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the automatic detail presentation") }
         let device = XCUIDevice.shared
