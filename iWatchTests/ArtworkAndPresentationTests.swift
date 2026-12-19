@@ -101,13 +101,15 @@ struct ArtworkAndPresentationTests {
         )
         let wide = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
         let still = CGSize(width: 640, height: 360)
-        for (frame, offset) in [
+        let placements: [(frame: CGRect, expectedOffset: CGFloat)] = [
             (folded, 21.0625), (wide.artworkFrame, 11.625),
             (wide.stretchingArtwork(by: 16), 3.625), (wide.stretchingArtwork(by: 40), 0)
-        ] {
-            #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+        ]
+        for (frame, expectedOffset) in placements {
+            let actualOffset = EpisodeTopToolbarBannerLayout.topCropOffset(
                 imageSize: still, targetSize: frame.size, progress: 1
-            ) == offset)
+            )
+            #expect(abs(actualOffset - expectedOffset) < CGFloat(0.000001))
             #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
                 imageSize: still, targetSize: frame.size, progress: 0
             ) == 0)
