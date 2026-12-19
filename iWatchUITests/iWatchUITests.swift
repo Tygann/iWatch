@@ -627,6 +627,8 @@ final class iWatchUITests: XCTestCase {
         let details = app.scrollViews["episode-selected-pane"]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         let originalDetails = details.frame
+        let originalTitle = details.staticTexts["S1 E13 • Fixture Episode 13"]
+        XCTAssertTrue(originalTitle.exists)
         let start = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.88))
         let end = showPane.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.22))
         for _ in 0..<3 where !season.isHittable {
@@ -640,10 +642,20 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(details.exists)
         XCTAssertEqual(details.frame, originalDetails)
         season.tap()
-        XCTAssertTrue(app.buttons["Season 1"].waitForExistence(timeout: 5),
+        let nextSeason = app.buttons["Season 2"]
+        XCTAssertTrue(nextSeason.waitForExistence(timeout: 5),
                       "A season can be reached without scrolling back to the posters")
-        app.buttons["Season 1"].tap()
-        XCTAssertTrue(details.exists)
+        nextSeason.tap()
+
+        let newFirst = showPane.buttons["show-pane-episode-2-1"]
+        guard newFirst.waitForExistence(timeout: 8), season.isHittable else {
+            XCTFail("Picker bounced out of its docked season: \(String(describing: showPane.value))")
+            return
+        }
+        XCTAssertTrue(newFirst.isHittable, "A short season's first row is visible under the pinned selector")
+        XCTAssertGreaterThanOrEqual(newFirst.frame.minY, season.frame.maxY - 4)
+        XCTAssertTrue(originalTitle.exists, "Switching seasons in the list must not change the episode on the right")
+        XCTAssertEqual(details.frame, originalDetails)
     }
 
     @MainActor
