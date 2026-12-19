@@ -633,7 +633,7 @@ final class iWatchUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
         }
         guard season.waitForExistence(timeout: 5) else {
-            XCTFail("Pinned season is missing: \(String(describing: showPane.value))\n\(showPane.debugDescription)")
+            XCTFail("Pinned season is missing: \(String(describing: showPane.value))\n\(app.debugDescription)")
             return
         }
         XCTAssertTrue(season.isHittable)
