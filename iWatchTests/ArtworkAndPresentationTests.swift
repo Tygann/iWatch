@@ -8,13 +8,17 @@ import UIKit
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
     @Test
-    func compactMediaRailArtworkExpandsToBothPhysicalEdges() {
+    func compactDetailRailArtworkExpandsToBothPhysicalEdges() {
         let viewport = CGSize(width: 320, height: 220)
         let trailingRail = DetailHorizontalInsets(leading: 4, trailing: 58)
         #expect(trailingRail.artworkFrame(viewport: viewport, isRightToLeft: false)
                 == CGRect(x: -4, y: 0, width: 382, height: 220))
         #expect(trailingRail.artworkFrame(viewport: viewport, isRightToLeft: true)
                 == CGRect(x: -58, y: 0, width: 382, height: 220))
+
+        let trailingFrame = trailingRail.artworkFrame(viewport: viewport, isRightToLeft: false)
+        // Center the zoom between the physical edges, not within the asymmetric viewport.
+        #expect(trailingFrame.midX == 187)
 
         let leadingRail = DetailHorizontalInsets(leading: 58, trailing: 4)
         #expect(leadingRail.artworkFrame(viewport: viewport, isRightToLeft: false)

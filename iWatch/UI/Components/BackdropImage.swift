@@ -156,11 +156,11 @@ struct DetailRailCarousel<Content: View>: View {
 struct DetailRailBackdrop: View {
     let path: String
     let edge: HorizontalEdge
+    let compactArtworkInsets: DetailHorizontalInsets
     var fadesIn: Bool = false
     var waitsForReveal: Bool = false
     var fallbackArtwork: UIImage?
     var onArtworkFrameChange: ((CGRect) -> Void)? = nil
-    var compactMediaArtworkInsets: DetailHorizontalInsets? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
 
@@ -169,9 +169,9 @@ struct DetailRailBackdrop: View {
             .frame(maxWidth: .infinity)
             .frame(height: 220)
             .background {
-                if let compactMediaArtworkInsets, horizontalSizeClass == .compact {
+                if horizontalSizeClass == .compact {
                     GeometryReader { geometry in
-                        let frame = compactMediaArtworkInsets.artworkFrame(
+                        let frame = compactArtworkInsets.artworkFrame(
                             viewport: geometry.size, isRightToLeft: layoutDirection == .rightToLeft
                         )
                         // Stretch the full-bleed crop around its own center, not the
@@ -189,7 +189,7 @@ struct DetailRailBackdrop: View {
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .if(compactMediaArtworkInsets == nil || horizontalSizeClass != .compact) { $0.stretchy() }
+            .if(horizontalSizeClass != .compact) { $0.stretchy() }
     }
 
     private var artwork: some View {

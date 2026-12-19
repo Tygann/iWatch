@@ -1098,7 +1098,7 @@ private struct MediaDetailBody: View {
                     .clipped()
                     .stretchy()
             case let .sideRail(edge, insets):
-                DetailRailBackdrop(path: backdropPath, edge: edge, fadesIn: true, compactMediaArtworkInsets: insets)
+                DetailRailBackdrop(path: backdropPath, edge: edge, compactArtworkInsets: insets, fadesIn: true)
             case let .panel(width):
                 banner
                     .frame(width: width)

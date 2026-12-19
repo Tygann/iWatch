@@ -551,7 +551,7 @@ private struct EpisodeViewBody: View {
         let stretchesBanner = embedded && !reduceMotion && path != nil
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                bannerSection(path: path, railEdge: embedded ? nil : rail.edge)
+                bannerSection(path: path, rail: embedded ? nil : rail)
                     .opacity(isWaitingForBannerHandoff ? 0 : 1)
                 if let message = model.operationError {
                     RecoveryNotice(message: message, actionTitle: "Dismiss") { model.operationError = nil }
@@ -609,12 +609,16 @@ private struct EpisodeViewBody: View {
     }
 
     @ViewBuilder
-    private func bannerSection(path: String?, railEdge: HorizontalEdge?) -> some View {
+    private func bannerSection(path: String?, rail: DetailRailLayout?) -> some View {
         let fallback = bannerFlight?.path == path ? bannerFlight?.artwork : nil
-        if let path, let railEdge {
-            DetailRailBackdrop(path: path, edge: railEdge, fallbackArtwork: fallback) {
-                updateBannerTarget($0, usesRail: true)
-            }
+        if let path, let rail, let railEdge = rail.edge {
+            DetailRailBackdrop(
+                path: path,
+                edge: railEdge,
+                compactArtworkInsets: rail.artworkInsets,
+                fallbackArtwork: fallback,
+                onArtworkFrameChange: { updateBannerTarget($0, usesRail: true) }
+            )
         } else if let paneWidth {
             if let path {
                 wideEpisodeBanner(path: path, width: paneWidth)
