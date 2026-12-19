@@ -683,7 +683,13 @@ private struct MediaDetailBody: View {
     @State private var placedPreparedPicker = false
     @State private var pickerIntroEnd: CGFloat = 0
     @State private var pickerPostersEnd: CGFloat = 0
-    @State private var pickerPinning: EpisodePickerPinning = .expanded
+    @State private var pickerOffset: CGFloat = 0
+
+    private var pickerPinning: EpisodePickerPinning {
+        EpisodePickerPinning.resolve(
+            offset: pickerOffset, introEnd: pickerIntroEnd, postersEnd: pickerPostersEnd
+        )
+    }
 
     private func savedMovieFallback(_ selection: MovieCatalogSelection, outcome: MovieCatalogLookupOutcome) -> some View {
         ScrollView {
@@ -841,7 +847,7 @@ private struct MediaDetailBody: View {
         let originInset: CGFloat = 12
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     VStack(alignment: .leading, spacing: 16) {
                         introSection(details)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -862,7 +868,9 @@ private struct MediaDetailBody: View {
 
                     if let season = model.expandedSeason,
                        seasons.contains(where: { $0.seasonNumber == season }) {
-                        seasonEpisodeRows(season)
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            seasonEpisodeRows(season)
+                        }
                     }
                 }
                 .padding(.top, originInset)
@@ -876,24 +884,19 @@ private struct MediaDetailBody: View {
                 }
             }
             #if DEBUG
-            .accessibilityValue(initialTarget != nil && ProcessInfo.processInfo.arguments.contains("UITEST_MODE")
-                ? (posterPath != nil && wideBackdropArtwork?.path == posterPath
-                    ? "Prepared episode list, poster tint ready" : "Prepared episode list")
-                : "")
+            .accessibilityValue(episodePickerTestValue(initialTarget: initialTarget, posterPath: posterPath))
             #endif
             .task(id: [model.expandedSeason, seasonRetry]) {
                 guard let season = model.expandedSeason else { return }
                 await model.loadSeason(season)
             }
-            .onScrollGeometryChange(for: EpisodePickerPinning.self) { geometry in
-                EpisodePickerPinning.resolve(
-                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
-                    introEnd: pickerIntroEnd, postersEnd: pickerPostersEnd
-                )
-            } action: { _, pinning in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                    pickerPinning = pinning
-                }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                // Measure independently from header layout. The sticky phase is
+                // recomputed when either raw scroll or either measured height changes.
+                let offset = geometry.contentOffset.y + geometry.contentInsets.top
+                return floor(offset / 8) * 8
+            } action: { _, offset in
+                pickerOffset = offset
             }
             // The viewport owns this margin, so it does not move with a target
             // or the padded stack while the native cover is taking shape.
@@ -918,7 +921,7 @@ private struct MediaDetailBody: View {
                 }
             }
             .task(id: posterPath) {
-                // The picker can start below the lazy header. Load the pane artwork
+                // The picker can start below the header. Load the pane artwork
                 // independently, sharing the same decoded cache as the visible poster.
                 guard let posterPath, wideBackdropInput?.path != posterPath,
                       let url = ImageURLBuilder.make(posterPath, size: posterWidth <= 120 ? .posterTile : .posterLarge)
@@ -939,6 +942,7 @@ private struct MediaDetailBody: View {
                         .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: pickerPinning)
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("episode-show-pane")
             .onChange(of: embeddedEpisode?.key) { _, key in
@@ -961,6 +965,19 @@ private struct MediaDetailBody: View {
             }
         }
     }
+
+    #if DEBUG
+    private func episodePickerTestValue(initialTarget: String?, posterPath: String?) -> String {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("UITEST_MODE") else { return "" }
+        if arguments.contains("UITEST_STICKY_PICKER") {
+            return "offset=\(pickerOffset), intro=\(pickerIntroEnd), posters=\(pickerPostersEnd), phase=\(pickerPinning)"
+        }
+        guard initialTarget != nil else { return "" }
+        return posterPath != nil && wideBackdropArtwork?.path == posterPath
+            ? "Prepared episode list, poster tint ready" : "Prepared episode list"
+    }
+    #endif
 
     private func episodePickerSeasons(_ details: MediaDetails) -> [ShowDetails.Season] {
         guard case let .show(show) = details else { return [] }
