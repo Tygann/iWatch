@@ -1060,7 +1060,6 @@ private struct MediaDetailBody: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 if height > 0 { pickerCompactShowHeight = height }
             }
-            .accessibilityIdentifier("episode-picker-pinned-show")
             if pickerPinning == .showAndSeason && !seasons.isEmpty {
                 VStack(spacing: 0) {
                     Divider()
@@ -1086,42 +1085,36 @@ private struct MediaDetailBody: View {
     private func pinnedSeasonPicker(_ seasons: [ShowDetails.Season]) -> some View {
         let selected = seasons.first { $0.seasonNumber == model.expandedSeason }
         return Menu {
-            ForEach(seasons) { season in
-                Button {
-                    guard model.expandedSeason != season.seasonNumber else { return }
+            Picker("Season", selection: Binding(
+                get: { model.expandedSeason },
+                set: { season in
+                    guard let season, model.expandedSeason != season else { return }
                     keepsDockedSeasonSpace = true
-                    pickedDockedSeason = season.seasonNumber
-                    model.expandedSeason = season.seasonNumber
-                } label: {
-                    if season.seasonNumber == model.expandedSeason {
-                        Label(displayTitle(for: season), systemImage: "checkmark")
-                    } else {
-                        Text(displayTitle(for: season))
-                    }
+                    pickedDockedSeason = season
+                    model.expandedSeason = season
+                }
+            )) {
+                ForEach(seasons) { season in
+                    Text(displayTitle(for: season))
+                        .tag(Optional(season.seasonNumber))
                 }
             }
+            .pickerStyle(.inline)
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(selected.map { displayTitle(for: $0) } ?? "Seasons")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let count = selected?.episodeCount {
-                        Text("\(count) episodes")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
+            HStack(spacing: 8) {
+                Text(selected.map { displayTitle(for: $0) } ?? "Seasons")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if let count = selected?.episodeCount {
+                    Text("\(count) episodes")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                if selected != nil {
-                    Capsule()
-                        .fill(pickerAccent ?? Color.accentColor)
-                        .frame(width: 28, height: 3)
-                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
