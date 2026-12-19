@@ -20,10 +20,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: 58c2c30ac41ffe99131caed9a98927b2ad7cc77a
+          ref: cb4fa0485454db2e0ad8158f5ff8605be6da14ee
       - name: Verify candidate and resolve wide iPad simulator
         run: |
-          test "$(git rev-parse HEAD^{tree})" = "3bdb6fd9cbd3b078f2e795c7a4d02e453f09ad41"
+          test "$(git rev-parse HEAD^{tree})" = "3517f0383837d9ff93536ed41bd81e9d8bf37ac3"
           xcrun simctl list devices available -j > /tmp/iwatch-wide-devices.json
           simulator_id=$(python3 - <<'PY'
           import json, os
