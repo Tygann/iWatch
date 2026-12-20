@@ -8,6 +8,80 @@ import UIKit
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
     @Test
+    func movieCollectionsFilterInvalidMoviesAndUseFactualDateLabels() throws {
+        let data = Data("""
+        {"id":726871,"name":"Dune Collection","parts":[
+          {"id":8,"title":"Future","release_date":"2099-10-20","media_type":"movie"},
+          {"id":5,"title":"Current","release_date":"2021-10-20"},
+          {"id":3,"title":"  First  ","release_date":"1984-12-14"},
+          {"id":3,"title":"Duplicate","release_date":null},
+          {"id":4,"title":"Unknown","release_date":"2025-02-31"},
+          {"id":1,"title":"Unrelated","media_type":"tv"},
+          {"id":2,"title":"Adult","adult":true},
+          {"id":0,"title":"Invalid ID"},
+          {"id":9,"title":" "}
+        ]}
+        """.utf8)
+        let dto = try JSONDecoder.tmdb.decode(TMDbMovieCollectionDTO.self, from: data)
+        let result = TMDbMappers.movieCollection(dto)
+        let movies = result.otherMovies(excluding: 5)
+        #expect(result.name == "Dune Collection")
+        #expect(result.actionableFilmCount(for: 5) == 4)
+        #expect(result.actionableFilmCount(for: 99) == nil)
+        #expect(MovieCollection(name: "Only self", parts: result.parts.filter { $0.id == 5 })
+            .actionableFilmCount(for: 5) == nil)
+        #expect(movies.map(\.id) == [3, 8, 4])
+        #expect(movies.map { $0.releaseLabel(today: "2026-12-19") } == ["1984", "Upcoming · 2099", "TBA"])
+        #expect(movies.first?.title == "First")
+    }
+
+    @Test
+    func movieRecommendationsKeepRelevantArtworkOrderAndHideWeakRows() throws {
+        let fixture = """
+        {"results":[
+          {"id":1,"title":"Current","poster_path":"/current.jpg"},
+          {"id":8,"title":"First","poster_path":"/first.jpg"},
+          {"id":9,"title":"No art","poster_path":"  "},
+          {"id":10,"title":"Hidden adult","poster_path":"/adult.jpg","adult":true},
+          {"id":8,"title":"Duplicate","poster_path":"/duplicate.jpg"},
+          {"id":4,"title":"Second","poster_path":"/second.jpg"},
+          {"id":6,"title":"Invalid type","poster_path":"/show.jpg","media_type":"tv"},
+          {"id":3,"title":"Third","poster_path":"/third.jpg"}
+        ]}
+        """
+        let dto = try JSONDecoder.tmdb.decode(TMDbMovieRecommendationsDTO.self, from: Data(fixture.utf8))
+        #expect(TMDbMappers.movieRecommendations(dto, excluding: 1).map(\.id) == [8, 4, 3])
+        #expect(TMDbMappers.movieRecommendations(.init(results: Array(dto.results.dropLast())), excluding: 1).isEmpty)
+        let long = TMDbMovieRecommendationsDTO(results: (10 ... 40).map {
+            .init(id: $0, title: "Movie \($0)", posterPath: "/fixture.jpg",
+                  releaseDate: nil, mediaType: nil, adult: false)
+        })
+        #expect(TMDbMappers.movieRecommendations(long, excluding: 11).map(\.id)
+            == [10] + Array(12 ... 22))
+    }
+
+    @Test
+    func supplementaryMetadataKeepsCanonicalSeriesCountsAndMovieCollectionSeparate() throws {
+        let dto = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data("""
+        {"number_of_seasons":3,"number_of_episodes":24,"belongs_to_collection":{"id":726871}}
+        """.utf8))
+        let show = TMDbMappers.supplementary(dto, kind: .show, regionCode: "US")
+        let movie = TMDbMappers.supplementary(dto, kind: .movie, regionCode: "US")
+        #expect(show.seriesCounts?.seasons == 3)
+        #expect(show.seriesCounts?.caption == "24 Episodes")
+        #expect(show.collectionID == nil)
+        #expect(movie.seriesCounts == nil)
+        #expect(movie.collectionID == 726871)
+
+        let missing = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data("""
+        {"number_of_seasons":0,"number_of_episodes":100,"seasons":[{"season_number":0}]}
+        """.utf8))
+        #expect(TMDbMappers.supplementary(missing, kind: .show, regionCode: "US").seriesCounts == nil)
+        #expect(MediaSupplementaryDetails.SeriesCounts(seasons: 1, episodes: nil) == nil)
+        #expect(MediaSupplementaryDetails.SeriesCounts(seasons: 1, episodes: 1)?.caption == "1 Episode")
+    }
+
+    @Test
     func episodePickerHandsOffAtTheGlassEdges() {
         func phase(_ offset: CGFloat, intro: CGFloat = 180) -> EpisodePickerPinning {
             EpisodePickerPinning.resolve(
@@ -618,7 +692,7 @@ struct ArtworkAndPresentationTests {
             ]
           },
           "videos": { "results": [
-            { "id": "trailer", "name": "Official Trailer", "key": "abc123", "site": "YouTube", "type": "Trailer", "official": true }
+            { "id": "trailer", "name": "Official Trailer", "key": "M7lc1UVf-VE", "site": "YouTube", "type": "Trailer", "official": true }
           ] },
           "watch/providers": { "results": {
             "US": {
@@ -649,7 +723,7 @@ struct ArtworkAndPresentationTests {
         #expect(details.watchAvailability?.stream.map(\.name) == ["Netflix"])
         #expect(details.watchAvailability?.rent.map(\.name) == ["Apple TV"])
         #expect(details.certification == "PG-13")
-        #expect(details.trailer?.destinationURL?.absoluteString == "https://www.youtube.com/watch?v=abc123")
+        #expect(details.trailer?.destinationURL?.absoluteString == "https://www.youtube.com/watch?v=M7lc1UVf-VE")
     }
 
     @Test
@@ -697,7 +771,8 @@ struct ArtworkAndPresentationTests {
             { "media_type": "person", "id": 3, "name": "Ignored", "popularity": 20 }
           ], "crew": [
             { "media_type": "movie", "id": 1, "title": "Lower Movie", "release_date": "2022-04-01", "popularity": 2, "job": "Producer", "department": "Production" },
-            { "media_type": "movie", "id": 4, "title": "Directed Movie", "release_date": "2025-01-01", "popularity": 5, "job": "Director", "department": "Directing" }
+            { "media_type": "movie", "id": 4, "title": "Directed Movie", "release_date": "2025-01-01", "popularity": 5, "job": "Director", "department": "Directing" },
+            { "media_type": "movie", "id": 4, "title": "Directed Movie", "job": "Screenplay", "department": "Writing" }
           ] },
           "external_ids": {
             "imdb_id": "nm123",
@@ -717,6 +792,13 @@ struct ArtworkAndPresentationTests {
         #expect(details.knownFor.map(\.media.kind) == [.show, .movie, .movie])
         #expect(details.credits.map(\.media.year) == ["2025", "2024", "2022"])
         #expect(details.credits.last?.role == "Lead • Producer")
+        let directed = try #require(details.credits.first)
+        #expect(directed.id.id == 4)
+        #expect(directed.subtitle(for: .all) == "Director • Screenplay")
+        #expect(directed.subtitle(for: .directing) == "Director")
+        #expect(directed.subtitle(for: .writing) == "Screenplay")
+        #expect(!directed.matches(.acting))
+        #expect(details.credits.filter { $0.matches(.acting) }.map(\.media.title) == ["Popular Show", "Lower Movie"])
         #expect(details.credits.last?.departments == ["Acting", "Production"])
         #expect(details.credits.last?.media.posterPath == "/lower.jpg")
         #expect(details.knownForDepartment == "Acting")
@@ -725,6 +807,25 @@ struct ArtworkAndPresentationTests {
         #expect(details.homepage?.absoluteString == "https://example.com")
         #expect(details.externalIDs.imdb == "nm123")
         #expect(details.externalIDs.instagram == "example")
+    }
+
+    @Test
+    func episodeCreditCardsKeepFirstOrderAndDistinctRoles() {
+        typealias Credit = EpisodeDetails.Extras.Credit
+        let actor = Credit(id: 7, name: "Actor", role: "Lead", job: nil, profilePath: nil, order: 1)
+        let guest = Credit(id: 8, name: "Guest", role: "Visitor", job: nil, profilePath: nil, order: nil)
+        let director = Credit(id: 7, name: "Actor", role: nil, job: "Director", profilePath: "/portrait.jpg", order: nil)
+        let writer = Credit(id: 7, name: "Actor", role: nil, job: "Writer", profilePath: nil, order: nil)
+        let otherCrew = Credit(id: 9, name: "Crew", role: nil, job: "Producer", profilePath: nil, order: nil)
+        let cards = EpisodeDetails.Extras.creditCards(
+            orderedCredits: [actor, guest, director, writer, writer],
+            additionalCrew: [director, otherCrew]
+        )
+
+        #expect(cards.map(\.id) == [7, 8])
+        #expect(cards.first?.subtitle == "Lead · Director · Writer")
+        #expect(cards.first?.profilePath == "/portrait.jpg")
+        #expect(cards.last?.subtitle == "Visitor")
     }
 
     // MARK: Artwork Configuration

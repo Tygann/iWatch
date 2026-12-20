@@ -47,7 +47,9 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
         let official: Bool
 
         var destinationURL: URL? {
-            guard site.caseInsensitiveCompare("YouTube") == .orderedSame else { return nil }
+            let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+            guard site.caseInsensitiveCompare("YouTube") == .orderedSame,
+                  key.utf8.count == 11, key.allSatisfy(allowed.contains) else { return nil }
             return URL(string: "https://www.youtube.com/watch?v=\(key)")
         }
     }
@@ -56,13 +58,36 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
     let watchAvailability: WatchAvailability?
     let certification: String?
     let videos: [Video]
+    var collectionID: Int? = nil
+    var seriesCounts: SeriesCounts? = nil
 
-    var trailer: Video? {
-        videos.first {
-            $0.type.caseInsensitiveCompare("Trailer") == .orderedSame && $0.official && $0.destinationURL != nil
-        } ?? videos.first {
+    struct SeriesCounts: Equatable, Sendable {
+        let seasons: Int
+        let episodes: Int
+
+        init?(seasons: Int?, episodes: Int?) {
+            guard let seasons, seasons > 0, let episodes, episodes > 0 else { return nil }
+            self.seasons = seasons
+            self.episodes = episodes
+        }
+
+        var caption: String { episodes == 1 ? "1 Episode" : "\(episodes) Episodes" }
+    }
+
+    private var eligibleTrailers: [Video] {
+        videos.filter {
             $0.type.caseInsensitiveCompare("Trailer") == .orderedSame && $0.destinationURL != nil
         }
+    }
+
+    var trailer: Video? {
+        eligibleTrailers.first(where: \.official) ?? eligibleTrailers.first
+    }
+
+    var moreTrailers: [Video] {
+        var seen = Set<String>()
+        let official = eligibleTrailers.filter { $0.official && seen.insert($0.key).inserted }
+        return Array(official.dropFirst())
     }
 }
 
@@ -117,6 +142,43 @@ struct EpisodeDetails: Equatable, Identifiable, Sendable {
             let profilePath: String?
             let order: Int?          // NEW: TMDb “cast order” for sorting (optional)
         }
+        nonisolated struct CreditCard: Identifiable, Equatable, Sendable {
+            let id: Int
+            let name: String
+            var profilePath: String?
+            var roles: [String]
+
+            var subtitle: String? { roles.isEmpty ? nil : roles.joined(separator: " · ") }
+        }
+
+        var creditCards: [CreditCard] {
+            let orderedCast = cast.sorted { ($0.order ?? .max) < ($1.order ?? .max) }
+            return Self.creditCards(orderedCredits: orderedCast + guestStars + directors + writers,
+                                    additionalCrew: crew)
+        }
+
+        static func creditCards(orderedCredits: [Credit], additionalCrew: [Credit]) -> [CreditCard] {
+            var cards: [CreditCard] = []
+            var positions: [Int: Int] = [:]
+            for credit in orderedCredits {
+                if positions[credit.id] == nil {
+                    positions[credit.id] = cards.count
+                    cards.append(.init(id: credit.id, name: credit.name,
+                                       profilePath: credit.profilePath, roles: []))
+                }
+            }
+
+            for credit in orderedCredits + additionalCrew {
+                guard let index = positions[credit.id] else { continue }
+                if cards[index].profilePath == nil { cards[index].profilePath = credit.profilePath }
+                for label in [credit.role, credit.job].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
+                where !label.isEmpty && !cards[index].roles.contains(label) {
+                    cards[index].roles.append(label)
+                }
+            }
+            return cards
+        }
+
         nonisolated struct ExternalIDs: Equatable, Sendable, Codable {
             let imdb: String?
             let tvdb: Int?
@@ -178,13 +240,32 @@ struct EpisodeWatchConfirmation: Identifiable, Equatable, Sendable {
 // MARK: - Person Details
 
 struct PersonDetails: Equatable, Sendable {
+    enum RoleFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "All Roles"
+        case acting = "Acting"
+        case directing = "Directing"
+        case writing = "Writing"
+
+        var id: Self { self }
+    }
+
     struct Credit: Equatable, Identifiable, Sendable {
         let media: SearchItem
         let role: String?
         let departments: [String]
         let popularity: Double
+        let rolesByFilter: [RoleFilter: [String]]
 
         var id: MediaID { media.mediaID }
+
+        func matches(_ filter: RoleFilter) -> Bool {
+            filter == .all || rolesByFilter[filter] != nil
+        }
+
+        func subtitle(for filter: RoleFilter) -> String? {
+            if filter == .all { return role ?? departments.first }
+            return rolesByFilter[filter]?.joined(separator: " • ")
+        }
     }
 
     struct ExternalIDs: Equatable, Sendable {
@@ -630,5 +711,34 @@ struct LibraryCounts: Equatable, Sendable {
     }
     var progressDescription: String {
         showsInProgress == 0 ? "No shows in progress" : "\(showsInProgress.formatted()) \(showsInProgress == 1 ? "show" : "shows") in progress"
+    }
+}
+
+struct MovieCollection: Equatable, Sendable {
+    struct Part: Equatable, Identifiable, Sendable {
+        let id: Int
+        let title: String
+        let posterPath: String?
+        let releaseDay: String?
+
+        var mediaID: MediaID { MediaID(kind: .movie, id: id) }
+
+        func releaseLabel(today: String) -> String {
+            guard let releaseDay else { return "TBA" }
+            if releaseDay > today { return "Upcoming · " + String(releaseDay.prefix(4)) }
+            return String(releaseDay.prefix(4))
+        }
+    }
+
+    let name: String
+    let parts: [Part]
+
+    func actionableFilmCount(for movieID: Int) -> Int? {
+        guard parts.count > 1, parts.contains(where: { $0.id == movieID }) else { return nil }
+        return parts.count
+    }
+
+    func otherMovies(excluding movieID: Int) -> [Part] {
+        parts.filter { $0.id != movieID }
     }
 }

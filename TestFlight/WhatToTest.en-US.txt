@@ -9,3 +9,6 @@
 • Folded Duo and unfolded landscape: episode banners keep the top of the still visible without losing the edge-to-edge artwork or pull-to-stretch.
 • Add or resize the Continue Watching and Coming Up Home Screen widgets. Small widgets feature full-bleed artwork; medium widgets show up to three separately tappable shows. Check that Today is easy to spot.
 • Settings → Notifications: try 1 Hour Before and Custom (36 minutes or 3 days). Date-only releases still use 9 a.m. local.
+• Search → Services now shows the full regional list after featured services. Open a service, scroll to load more titles, and check the Recent Releases row against the active filters.
+• Movie Detail: try a franchise collection, a trailer, and More Like This. TV Detail shows season and episode counts when available.
+• Episode Detail keeps multiple roles on the same credit card and labels expected English-dub dates without hiding the original date. A person’s Filmography can filter acting, directing, and writing credits.

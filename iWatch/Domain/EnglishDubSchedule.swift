@@ -188,6 +188,13 @@ nonisolated struct EnglishDubSchedule: Sendable {
         return match.date
     }
 
+    func upcomingDetailDate(for ref: EpisodeRef, preferred: Bool, now: Date) -> Date? {
+        guard preferred,
+              let date = scheduledDate(showID: ref.showId, season: ref.season, episode: ref.episode),
+              date > now else { return nil }
+        return date
+    }
+
     func scheduledDate(showID: Int, season: Int, episode: Int) -> Date? {
         if let dates = resolvedDates[.init(showID: showID, season: season, episode: episode)] {
             return dates.count == 1 ? dates.first : nil

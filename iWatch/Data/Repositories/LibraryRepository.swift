@@ -127,6 +127,17 @@ final class LibraryRepository {
         return items
     }
 
+    func discoverPage(
+        kind: MediaKind, providerID: Int, offerType: ProviderOfferType, regionCode: String,
+        pageNumber: Int, recent: ProviderReleaseWindow? = nil
+    ) async throws -> ProviderDiscoveryPage {
+        let result = try await tmdb.discoverPage(kind: kind, providerID: providerID, offerType: offerType,
+                                                regionCode: regionCode, pageNumber: pageNumber, recent: recent)
+        try Task.checkCancellation()
+        try cacheSearchItems(result.items)
+        return result
+    }
+
     // MARK: Details
 
     func cachedBackdropPath(for id: MediaID) async throws -> String? {
@@ -270,8 +281,49 @@ final class LibraryRepository {
         }
     }
 
+    func movieRecommendations(id: Int) async throws -> [MovieCollection.Part] {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id == 101 {
+            return [102, 103, 104].map {
+                .init(id: $0, title: "Similar Fixture \($0)", posterPath: nil, releaseDay: nil)
+            }
+        }
+        #endif
+        return try await tmdb.movieRecommendations(id: id)
+    }
+
+    func movieCollection(id: Int) async throws -> MovieCollection {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id == 88 {
+            return .init(name: "Fixture Collection", parts: [
+                .init(id: 102, title: "UI Test Watched Movie", posterPath: nil, releaseDay: "2022-08-12"),
+                .init(id: 101, title: "UI Test Movie", posterPath: nil, releaseDay: "2024-03-01"),
+                .init(id: 103, title: "Fixture Future Movie", posterPath: nil, releaseDay: nil)
+            ])
+        }
+        #endif
+        return try await tmdb.movieCollection(id: id)
+    }
+
     func supplementaryDetails(for id: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
-        try await tmdb.supplementaryDetails(for: id, regionCode: regionCode)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MULTIPLE_TRAILERS"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [
+                .init(id: "primary", name: "Fixture Official Trailer", key: "M7lc1UVf-VE", site: "YouTube",
+                      type: "Trailer", official: true),
+                .init(id: "alternate", name: "Fixture Alternate Trailer", key: "Alternat_02", site: "YouTube",
+                      type: "Trailer", official: true)
+            ])
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id.kind == .movie,
+           id.tmdbID == 101 || id.tmdbID == 102 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [], collectionID: 88)
+        }
+        #endif
+        return try await tmdb.supplementaryDetails(for: id, regionCode: regionCode)
     }
 
     func cachedEpisodes(for showID: MediaID, seasonNumber: Int) async throws -> [EpisodeDetails] {

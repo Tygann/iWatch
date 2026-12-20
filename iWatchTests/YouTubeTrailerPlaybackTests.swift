@@ -28,7 +28,38 @@ struct YouTubeTrailerPlaybackTests {
         #expect(YouTubeTrailerPlayback(video: video(key: "short")) == nil)
     }
 
-    private func video(site: String = "YouTube", key: String = "M7lc1UVf-VE") -> MediaSupplementaryDetails.Video {
-        .init(id: "trailer-fixture", name: "Official Trailer", key: key, site: site, type: "Trailer", official: true)
+    @Test
+    func trailerMenuPrefersFirstPlayableOfficialAndOffersOnlyDistinctOfficialAlternatives() {
+        let unofficial = video(key: "UnOfFiCiAl1", official: false)
+        let invalid = video(key: "short")
+        let official = video(key: "M7lc1UVf-VE")
+        let duplicate = video(key: "M7lc1UVf-VE")
+        let alternative = video(key: "Alternat_02")
+        let teaser = video(key: "TeaserTest1", type: "Teaser")
+        let vimeo = video(site: "Vimeo", key: "VimeoTest01")
+        let details = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
+            videos: [unofficial, invalid, official, duplicate, teaser, vimeo, alternative])
+        #expect(details.trailer?.key == official.key)
+        #expect(details.moreTrailers.map(\.key) == [alternative.key])
+
+        let single = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
+            videos: [official, duplicate, unofficial])
+        #expect(single.trailer?.key == official.key)
+        #expect(single.moreTrailers.isEmpty)
+
+        let fallback = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
+            videos: [invalid, vimeo, teaser, unofficial])
+        #expect(fallback.trailer?.key == unofficial.key)
+        #expect(fallback.moreTrailers.isEmpty)
+
+        let unavailable = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
+            videos: [invalid, vimeo, teaser])
+        #expect(unavailable.trailer == nil)
+        #expect(unavailable.moreTrailers.isEmpty)
+    }
+
+    private func video(site: String = "YouTube", key: String = "M7lc1UVf-VE",
+                       type: String = "Trailer", official: Bool = true) -> MediaSupplementaryDetails.Video {
+        .init(id: "trailer-fixture", name: "Official Trailer", key: key, site: site, type: type, official: official)
     }
 }

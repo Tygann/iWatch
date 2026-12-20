@@ -421,6 +421,31 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsProviderGridLoadsNextPageAndShowsRecentReleaseRail() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_PROVIDER_PAGINATION"]
+        app.launch()
+        let nativeSearch = app.tabBars.buttons["Search"]
+        let search = nativeSearch.exists ? nativeSearch : app.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+
+        let provider = app.buttons["Fixture Service"]
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        XCTAssertTrue(app.staticTexts["Recent Releases"].waitForExistence(timeout: 8))
+        let scroll = app.scrollViews["provider-results-scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Movie Page 2 Title 1")).firstMatch
+        for _ in 0..<10 {
+            if next.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertTrue(next.isHittable)
+    }
+
+    @MainActor
     func testWideCatalogMoviesAndShowsUseSharedDetailLayout() throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the automatic media presentation") }
         let device = XCUIDevice.shared
@@ -992,6 +1017,79 @@ final class iWatchUITests: XCTestCase {
         } else {
             app.navigationBars.buttons[legacyBackTitle].tap()
         }
+    }
+
+    @MainActor
+    func testStandaloneMovieRecommendationsAppearAfterApproachingEndOfDetail() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MORE_LIKE_THIS"]
+        app.launch()
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+
+        let first = app.buttons["movie-recommendation-part-102"]
+        for _ in 0 ..< 6 where !first.isHittable { app.swipeUp() }
+        XCTAssertTrue(first.isHittable)
+        XCTAssertTrue(app.staticTexts["movie-recommendations-heading"].exists)
+        XCTAssertFalse(app.staticTexts["movie-collection-heading"].exists)
+        XCTAssertFalse(app.buttons["movie-collection-metric"].exists)
+    }
+
+    @MainActor
+    func testMediaDetailOffersOfficialTrailerAlternativesInExistingMenu() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MULTIPLE_TRAILERS"]
+        app.launch()
+
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+        let more = app.buttons["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+
+        XCTAssertTrue(app.buttons["Watch Trailer"].waitForExistence(timeout: 5))
+        let moreTrailers = app.buttons["More Trailers"]
+        XCTAssertTrue(moreTrailers.waitForExistence(timeout: 5))
+        moreTrailers.tap()
+        XCTAssertTrue(app.buttons["Fixture Alternate Trailer"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Fixture Official Trailer"].exists, "Watch Trailer handles the default")
+    }
+
+    @MainActor
+    func testMovieCollectionOpensSiblingAndReturnsToOriginalDetail() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the shared crossfade cover") }
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_COLLECTION"]
+        app.launch()
+        let original = app.buttons["UI Test Movie"]
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        original.tap()
+
+        let metric = app.buttons["movie-collection-metric"]
+        for _ in 0 ..< 3 where !metric.isHittable { app.swipeUp() }
+        XCTAssertTrue(metric.isHittable)
+        XCTAssertTrue(metric.label.contains("3 films"))
+        metric.tap()
+
+        let sibling = app.buttons["movie-collection-part-102"]
+        XCTAssertTrue(sibling.waitForExistence(timeout: 5))
+        XCTAssertTrue(sibling.isHittable)
+        XCTAssertTrue(app.staticTexts["movie-collection-heading"].exists)
+        XCTAssertFalse(app.buttons["movie-collection-part-101"].exists)
+        let watched = NSPredicate(format: "label CONTAINS %@", "Watched")
+        expectation(for: watched, evaluatedWith: sibling)
+        waitForExpectations(timeout: 5)
+        sibling.tap()
+
+        let destination = app.staticTexts["UI Test Watched Movie"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 8))
+        let close = app.buttons.matching(identifier: "movie-detail-close").allElementsBoundByIndex.last
+        let closeButton = try XCTUnwrap(close)
+        XCTAssertTrue(closeButton.isHittable)
+        closeButton.tap()
+        XCTAssertTrue(sibling.waitForExistence(timeout: 8))
     }
 
     @MainActor

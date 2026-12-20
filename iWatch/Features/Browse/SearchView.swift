@@ -249,11 +249,7 @@ private struct SearchViewBody: View {
 
     @ViewBuilder private var providerSection: some View {
         if !model.providers.isEmpty {
-            let providersByID = Dictionary(uniqueKeysWithValues: model.providers.map { ($0.id, $0) })
-            let featuredProviders = featuredStreamingProviderIDs.compactMap { providersByID[$0] }
-            let previewProviders = featuredProviders.isEmpty
-                ? Array(model.providers.prefix(10))
-                : featuredProviders
+            let previewProviders = DiscoveryProvider.featuredFirst(model.providers, featuredIDs: featuredStreamingProviderIDs)
 
             VStack(alignment: .leading, spacing: 4) {
                 NavigationLink {

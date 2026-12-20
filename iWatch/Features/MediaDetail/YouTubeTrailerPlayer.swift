@@ -8,9 +8,7 @@ struct YouTubeTrailerPlayback: Identifiable {
     let watchURL: URL
 
     init?(video: MediaSupplementaryDetails.Video, bundleID: String? = Bundle.main.bundleIdentifier) {
-        let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
-        guard video.site.caseInsensitiveCompare("YouTube") == .orderedSame,
-              video.key.utf8.count == 11, video.key.allSatisfy(allowed.contains),
+        guard let watchURL = video.destinationURL,
               let bundleID, let origin = URL(string: "https://\(bundleID.lowercased())") else { return nil }
 
         var embed = URLComponents()
@@ -22,7 +20,7 @@ struct YouTubeTrailerPlayback: Identifiable {
             .init(name: "playsinline", value: "1"),
             .init(name: "origin", value: origin.absoluteString)
         ]
-        guard let embedURL = embed.url, let watchURL = video.destinationURL else { return nil }
+        guard let embedURL = embed.url else { return nil }
         var request = URLRequest(url: embedURL)
         // YouTube requires the app's registered bundle identifier as the WebView referrer.
         request.setValue(origin.absoluteString, forHTTPHeaderField: "Referer")
