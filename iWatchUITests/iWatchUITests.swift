@@ -1606,9 +1606,12 @@ final class iWatchUITests: XCTestCase {
         let timing = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Notify Me'")).firstMatch
         reveal(timing, in: app)
         timing.tap()
-        XCTAssertTrue(app.staticTexts["1 Hour Before"].waitForExistence(timeout: 5))
-        let custom = app.staticTexts["Custom"]
+        let hourly = app.buttons["1 Hour Before"]
+        XCTAssertTrue(hourly.waitForExistence(timeout: 5))
+        XCTAssertTrue(hourly.isHittable)
+        let custom = app.buttons["Custom"]
         XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        XCTAssertTrue(custom.isHittable)
         custom.tap()
 
         let amount = app.textFields["Custom reminder amount"]
