@@ -21,3 +21,13 @@ psql -X -v ON_ERROR_STOP=1 "<local database URL>" -f supabase/checks/friends_v1.
 ```
 
 That matrix uses four synthetic accounts and rolls back, covering role grants, private profiles, exact uniqueness, wrong-account/stale-handle requests, invite expiry/reuse, mutual access, revocation, last-friend cleanup, and account deletion. Before internal use, also test the signed-in RPCs through PostgREST in staging, do a two-device publish/revoke pass with synthetic accounts, and confirm displays do not remain accessible after removal. No hosted or production deployment is performed by this migration draft.
+
+## iWatch Card QR
+
+An authenticated owner with a username calls `friends_card()` to reuse or create their opaque card token. An exported card uses the site path `/iwatch/friends/card/<token>`; it does not contain an account ID, username, email, or watch history. The same image is reusable, even after another account used it to request a connection or after a username change. The signed-in scanner calls `friends_preview_card(p_token)` and confirms the resulting minimal profile before `friends_request_card(p_token,p_expected_person)`. That RPC reuses the same pending-request and server rate limits as username invites, returning a UUID or null if the card is no longer valid. It never auto-accepts. `friends_regenerate_card()` retires the prior image immediately without affecting existing requests/friends or one-use invites. Account deletion revokes the card.
+
+With the same disposable test database, also run:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 "<local database URL>" -f supabase/checks/iwatch_card.sql
+```
