@@ -30,6 +30,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Use the camera to scan iWatch cards and open a friend request.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
