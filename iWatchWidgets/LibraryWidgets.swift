@@ -49,6 +49,7 @@ private struct LibraryWidgetEntry: TimelineEntry {
     let date: Date
     let kind: LibraryWidgetKind
     let rows: [LibraryWidgetSnapshot.Row]
+    var isSample = false
 }
 
 private struct LibraryWidgetProvider: TimelineProvider {
@@ -86,16 +87,7 @@ private struct LibraryWidgetProvider: TimelineProvider {
     }
 
     private func sample() -> LibraryWidgetEntry {
-        let now = Date.now
-        let titles = ["The North Star", "Songs of the Sea", "After the Rain"]
-        let rows = titles.enumerated().map { index, title in
-            LibraryWidgetSnapshot.Row(
-                title: title, subtitle: kind == .continuing ? "S1 E\(index + 2) · Next Episode" : nil,
-                route: .show(id: index + 1, traktID: nil), releaseDate: kind == .upcoming
-                    ? Calendar.current.date(byAdding: .day, value: index + 1, to: now) : nil
-            )
-        }
-        return .init(date: now, kind: kind, rows: rows)
+        galleryEntry(kind)
     }
 }
 
@@ -116,10 +108,10 @@ private struct LibraryWidgetView: View {
                 .padding(margins)
                 .widgetURL(LibraryWidgetSnapshot.Route.shows.url)
             } else if family == .systemSmall, let row = entry.rows.first {
-                LibraryArtworkTile(row: row, kind: entry.kind, date: entry.date, prominent: true) {
+                LibraryArtworkTile(row: row, kind: entry.kind, date: entry.date, prominent: true, sampleIndex: entry.isSample ? 0 : nil) {
                     heading(compact: true)
                 }
-                .widgetURL(row.route.url)
+                .widgetURL(entry.isSample ? LibraryWidgetSnapshot.Route.shows.url : row.route.url)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     heading(compact: false)
@@ -127,13 +119,12 @@ private struct LibraryWidgetView: View {
                         let count = max(1, min(entry.rows.count, 3))
                         let width = max(0, (geometry.size.width - CGFloat(count - 1) * 7) / CGFloat(count))
                         HStack(spacing: 7) {
-                            ForEach(entry.rows.prefix(3)) { row in
-                                Link(destination: row.route.url) {
-                                    LibraryArtworkTile(row: row, kind: entry.kind, date: entry.date, prominent: false) {
+                            ForEach(Array(entry.rows.prefix(3).enumerated()), id: \.element.id) { index, row in
+                                Link(destination: entry.isSample ? LibraryWidgetSnapshot.Route.shows.url : row.route.url) {
+                                    LibraryArtworkTile(row: row, kind: entry.kind, date: entry.date, prominent: false, sampleIndex: entry.isSample ? index : nil) {
                                         EmptyView()
                                     }
                                     .frame(width: width, height: geometry.size.height)
-                                    .clipShape(.rect(cornerRadius: 10))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -154,8 +145,9 @@ private struct LibraryWidgetView: View {
             compact && entry.kind == .continuing ? "Continue" : entry.kind.title,
             systemImage: entry.kind == .continuing ? "play.fill" : entry.kind.icon
         )
-        .font(.caption.weight(.semibold))
+        .font(.caption.weight(.medium))
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
         .accessibilityLabel(entry.kind.title)
     }
 }
@@ -167,55 +159,86 @@ private struct LibraryArtworkTile<Heading: View>: View {
     let kind: LibraryWidgetKind
     let date: Date
     let prominent: Bool
+    let sampleIndex: Int?
     @ViewBuilder let heading: () -> Heading
 
     private var fullColor: Bool { renderingMode == .fullColor }
-    private var padding: CGFloat { prominent ? max(10, margins.leading) : 7 }
+    private var padding: CGFloat { max(10, margins.leading) }
 
     var body: some View {
-        ZStack {
-            GeometryReader { geometry in
-                if let data = row.poster, let image = UIImage(data: data) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .widgetAccentedRenderingMode(.desaturated)
-                        .scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                        .clipped()
-                        .opacity(fullColor ? (kind == .upcoming ? 0.70 : 1) : 0.20)
-                } else {
-                    Image(systemName: kind.icon)
-                        .font(.system(size: prominent ? 43 : 25, weight: .light))
-                        .foregroundStyle(.secondary.opacity(0.40))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if prominent {
+                ZStack(alignment: .bottomLeading) {
+                    artwork
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0.43),
+                        .init(color: fullColor ? .black.opacity(0.84) : Color(uiColor: .systemBackground), location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                    VStack(alignment: .leading, spacing: 3) {
+                        heading()
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(.black.opacity(fullColor ? 0.48 : 0), in: Capsule())
+                        Spacer(minLength: 0)
+                        title
+                        if kind == .upcoming {
+                            detail
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(.white.opacity(fullColor ? 0.22 : 0.10), in: Capsule())
+                        } else {
+                            detail
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(padding)
+                    .foregroundStyle(fullColor ? Color.white : Color.primary)
                 }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    artwork
+                        .clipShape(.rect(cornerRadius: 8))
+                        .frame(minHeight: 12)
+                    title
+                    detail
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            tint
-            VStack(alignment: .leading, spacing: 2) {
-                if prominent { heading() }
-                Spacer(minLength: 0)
-                if kind == .upcoming { detail }
-                Text(row.title)
-                    .font((prominent ? Font.subheadline : .caption).weight(.semibold))
-                    .lineLimit(2)
-                if kind == .continuing { detail }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(padding)
-            .foregroundStyle(fullColor ? Color.white : Color.primary)
         }
-        .background(fullColor ? Color(uiColor: .darkGray) : Color.primary.opacity(0.12))
         .clipped()
         .accessibilityElement(children: .combine)
     }
 
-    private var tint: some View {
-        LinearGradient(stops: [
-            .init(color: fullColor ? .black.opacity(prominent ? 0.63 : 0.08) : .clear, location: 0),
-            .init(color: .clear, location: 0.34),
-            .init(color: fullColor ? .black.opacity(0.72) : Color(uiColor: .systemBackground).opacity(0.80), location: 0.70),
-            .init(color: fullColor ? .black.opacity(0.97) : Color(uiColor: .systemBackground), location: 1),
-        ], startPoint: .top, endPoint: .bottom)
+    private var title: some View {
+        Text(row.title)
+            .font((prominent ? Font.subheadline : .caption).weight(.semibold))
+            .lineLimit(2, reservesSpace: !prominent)
+            .minimumScaleFactor(0.75)
+            .layoutPriority(1)
+    }
+
+    private var artwork: some View {
+        GeometryReader { geometry in
+            if let data = row.poster, let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .widgetAccentedRenderingMode(.desaturated)
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                    .clipped()
+                    .opacity(fullColor ? 1 : 0.25)
+            } else if let sampleIndex {
+                GalleryPoster(index: sampleIndex)
+                    .opacity(fullColor ? 1 : 0.25)
+            } else {
+                Image(systemName: kind.icon)
+                    .font(.system(size: prominent ? 43 : 25, weight: .light))
+                    .foregroundStyle(.secondary.opacity(0.40))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(fullColor ? Color(uiColor: .darkGray) : Color.primary.opacity(0.12))
         .accessibilityHidden(true)
     }
 
@@ -223,76 +246,92 @@ private struct LibraryArtworkTile<Heading: View>: View {
         if kind == .upcoming, let releaseDate = row.releaseDate {
             Text(Calendar.current.isDate(releaseDate, inSameDayAs: date)
                  ? "Today" : releaseDate.formatted(.dateTime.month(.abbreviated).day()))
-                .font((prominent ? Font.title3 : .caption).weight(.bold))
+                .font(.caption2.weight(.semibold))
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .widgetAccentable()
         } else if let subtitle = row.subtitle {
             Text(subtitle.components(separatedBy: " · ").first?
                 .replacingOccurrences(of: " E", with: " · E") ?? subtitle)
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
-                .opacity(0.90)
+                .minimumScaleFactor(0.75)
         }
     }
+}
+
+// Original vector illustrations compiled into the extension. No asset fetch or
+// personal snapshot is used in the gallery, and live entries never opt into them.
+private struct GalleryPoster: View {
+    let index: Int
+
+    var body: some View {
+        Canvas { context, size in
+            let palettes: [[Color]] = [
+                [.indigo, .cyan, Color(red: 0.07, green: 0.18, blue: 0.32)],
+                [.purple, .orange, Color(red: 0.19, green: 0.09, blue: 0.28)],
+                [.blue, .mint, Color(red: 0.04, green: 0.23, blue: 0.20)],
+            ]
+            let palette = palettes[index % palettes.count]
+            let w = size.width, h = size.height
+            context.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(.init(colors: [palette[0], palette[1]]),
+                                               startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
+            let sun = min(w, h) * 0.43
+            context.fill(Path(ellipseIn: CGRect(x: w * [0.31, 0.47, 0.22][index % 3], y: h * 0.15,
+                                                width: sun, height: sun)), with: .color(.white.opacity(0.78)))
+            for layer in 0..<3 {
+                let base = 0.54 + CGFloat(layer) * 0.12
+                var ridge = Path()
+                ridge.move(to: CGPoint(x: 0, y: h))
+                for step in 0...6 {
+                    let x = CGFloat(step) / 6
+                    let wave = CGFloat((step * 7 + index * 3 + layer * 5) % 11) / 50
+                    ridge.addLine(to: CGPoint(x: w * x, y: h * (base + wave)))
+                }
+                ridge.addLine(to: CGPoint(x: w, y: h))
+                ridge.closeSubpath()
+                context.fill(ridge, with: .color(palette[2].opacity(0.42 + Double(layer) * 0.22)))
+            }
+        }
+    }
+}
+
+private func galleryEntry(_ kind: LibraryWidgetKind) -> LibraryWidgetEntry {
+    let now = Date.now
+    let titles = ["The North Star", "Songs of the Sea", "Beyond the Mountains of Glass"]
+    let rows = titles.enumerated().map { index, title in
+        LibraryWidgetSnapshot.Row(
+            title: title, subtitle: kind == .continuing ? "S2 E\(index + 3)" : nil,
+            route: .show(id: index + 1, traktID: nil), releaseDate: kind == .upcoming
+                ? Calendar.current.date(byAdding: .day, value: index, to: now) : nil
+        )
+    }
+    return .init(date: now, kind: kind, rows: rows, isSample: true)
 }
 
 #if DEBUG
-@MainActor
-private func artworkPreview(_ kind: LibraryWidgetKind) -> LibraryWidgetEntry {
-    let now = Date.now
-    let titles = ["The North Star", "Songs of the Sea", "Beyond the Mountains of Glass"]
-    let palettes: [(UIColor, UIColor)] = [
-        (.systemIndigo, .systemTeal), (.systemBrown, .systemOrange), (.darkGray, .systemGray)
-    ]
-    let rows = titles.enumerated().map { index, title in
-        let (sky, land) = palettes[index]
-        let poster = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 180)).pngData { context in
-            sky.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 120, height: 180))
-            UIColor.white.withAlphaComponent(0.75).setFill()
-            context.cgContext.fillEllipse(in: CGRect(x: 60 - index * 10, y: 24, width: 27, height: 27))
-            land.setFill()
-            let silhouette = UIBezierPath()
-            silhouette.move(to: CGPoint(x: 0, y: 118))
-            silhouette.addLine(to: CGPoint(x: 37, y: 70 - index * 9))
-            silhouette.addLine(to: CGPoint(x: 65, y: 112))
-            silhouette.addLine(to: CGPoint(x: 120, y: 81))
-            silhouette.addLine(to: CGPoint(x: 120, y: 180))
-            silhouette.addLine(to: CGPoint(x: 0, y: 180))
-            silhouette.close()
-            silhouette.fill()
-        }
-        return LibraryWidgetSnapshot.Row(
-            title: title, subtitle: kind == .continuing ? "S2 E\(index + 3)" : nil,
-            route: .show(id: index + 1, traktID: nil), releaseDate: kind == .upcoming
-                ? Calendar.current.date(byAdding: .day, value: index, to: now) : nil,
-            poster: index == 2 ? nil : poster
-        )
-    }
-    return .init(date: now, kind: kind, rows: rows)
-}
-
 #Preview("Continue Watching · Small", as: .systemSmall) {
     ContinueWatchingWidget()
 } timeline: {
-    artworkPreview(.continuing)
+    galleryEntry(.continuing)
 }
 
 #Preview("Continue Watching · Medium", as: .systemMedium) {
     ContinueWatchingWidget()
 } timeline: {
-    artworkPreview(.continuing)
+    galleryEntry(.continuing)
 }
 
 #Preview("Coming Up · Small", as: .systemSmall) {
     ComingUpWidget()
 } timeline: {
-    artworkPreview(.upcoming)
+    galleryEntry(.upcoming)
 }
 
 #Preview("Coming Up · Medium", as: .systemMedium) {
     ComingUpWidget()
 } timeline: {
-    artworkPreview(.upcoming)
+    galleryEntry(.upcoming)
 }
 #endif
