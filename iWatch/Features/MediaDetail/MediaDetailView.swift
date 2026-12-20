@@ -2075,17 +2075,45 @@ private struct MediaDetailBody: View {
     private func movieRailTile(_ part: MovieCollection.Part, today: String, watched: Bool,
                                section: String) -> some View {
         let release = part.releaseLabel(today: today)
-        let label = VStack(alignment: .leading, spacing: 5) {
+        let isCollection = section == "collection"
+        let label = VStack(alignment: isCollection ? .center : .leading, spacing: 5) {
             PosterImage(path: part.posterPath, width: 100)
-            Text(part.title).font(.caption).lineLimit(2)
-            Text(release).font(.caption2).foregroundStyle(.secondary)
-            if watched {
-                Label("Watched", systemImage: "checkmark.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                .overlay(alignment: .topTrailing) {
+                    if isCollection, let releaseDay = part.releaseDay {
+                        Text(String(releaseDay.prefix(4)))
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(3)
+                            .glassEffect()
+                            .padding(3)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if isCollection, watched {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .padding(4)
+                            .glassEffect()
+                            .padding(3)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+            if isCollection {
+                Text(part.title)
+                    .font(.caption)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                Text(part.title).font(.caption).lineLimit(2)
+                Text(release).font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .frame(width: 100, alignment: .leading)
+        .frame(width: 100, alignment: isCollection ? .center : .leading)
 
         Group {
             if usesNativeArtworkCrossfade, let openArtworkDetail {
