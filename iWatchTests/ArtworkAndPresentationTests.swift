@@ -692,7 +692,7 @@ struct ArtworkAndPresentationTests {
             ]
           },
           "videos": { "results": [
-            { "id": "trailer", "name": "Official Trailer", "key": "abc123", "site": "YouTube", "type": "Trailer", "official": true }
+            { "id": "trailer", "name": "Official Trailer", "key": "M7lc1UVf-VE", "site": "YouTube", "type": "Trailer", "official": true }
           ] },
           "watch/providers": { "results": {
             "US": {
@@ -723,7 +723,7 @@ struct ArtworkAndPresentationTests {
         #expect(details.watchAvailability?.stream.map(\.name) == ["Netflix"])
         #expect(details.watchAvailability?.rent.map(\.name) == ["Apple TV"])
         #expect(details.certification == "PG-13")
-        #expect(details.trailer?.destinationURL?.absoluteString == "https://www.youtube.com/watch?v=abc123")
+        #expect(details.trailer?.destinationURL?.absoluteString == "https://www.youtube.com/watch?v=M7lc1UVf-VE")
     }
 
     @Test
