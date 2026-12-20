@@ -51,6 +51,13 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(guard.missing_selectors(paths, ["iWatchTests/Sync", "OtherTests/Sync"]),
                          ["iWatchTests/Sync"])
 
+    def test_conflicting_url_target_cannot_fall_back_to_relative_identifier(self):
+        case = node("Test Case", "testDark()", result="Passed",
+                    nodeIdentifier="SettingsTests/testDark()",
+                    nodeIdentifierURL="test://com.apple.xcode/iWatch/OtherTests/SettingsTests/testDark()")
+        paths = guard.executed_paths(report(node("UI test bundle", "iWatchUITests", case)))
+        self.assertEqual(paths, set())
+
     def test_matching_prefix_must_end_at_component_boundary(self):
         paths = {("iWatchTests", "SyncTestsLonger", "testOther")}
         self.assertEqual(guard.missing_selectors(paths, ["iWatchTests/SyncTests"]),

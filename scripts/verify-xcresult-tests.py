@@ -35,8 +35,10 @@ def executed_paths(report):
             url = node.get("nodeIdentifierURL")
             if url:
                 qualified = components(unquote(urlparse(url).path))
-                if len(qualified) >= 3 and qualified[1] == target:
-                    paths.add(qualified[1:])
+                if len(qualified) >= 3:
+                    # A conflicting target cannot be repaired by a relative ID.
+                    if qualified[1] == target:
+                        paths.add(qualified[1:])
                     return
             relative = components(node.get("nodeIdentifier", node["name"]))
             if relative and relative[0] == target:
