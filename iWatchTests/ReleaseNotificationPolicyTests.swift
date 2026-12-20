@@ -6,6 +6,72 @@ import Testing
 @MainActor
 struct ReleaseNotificationPolicyTests {
     @Test
+    func customTimingAndSavedPresetsAreCompatible() throws {
+        let name = "ReleaseNotificationPolicyTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        #expect(ReleaseNotificationPreferences.timing(in: defaults) == .atRelease)
+        for option in [ReleaseNotificationTiming.atRelease, .fifteenMinutesBefore, .morningOf, .oneHourBefore, .custom] {
+            defaults.set(option.rawValue, forKey: ReleaseNotificationPreferences.timingKey)
+            #expect(ReleaseNotificationPreferences.timing(in: defaults) == option)
+        }
+        defaults.set("unknown", forKey: ReleaseNotificationPreferences.timingKey)
+        #expect(ReleaseNotificationPreferences.timing(in: defaults) == .atRelease)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults) == .init(amount: 30, unit: .minutes))
+
+        defaults.set(36, forKey: ReleaseNotificationPreferences.customAmountKey)
+        defaults.set("minutes", forKey: ReleaseNotificationPreferences.customUnitKey)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults) == .init(amount: 36, unit: .minutes))
+        defaults.set(Int.max, forKey: ReleaseNotificationPreferences.customAmountKey)
+        defaults.set("days", forKey: ReleaseNotificationPreferences.customUnitKey)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults).amount == 30)
+        defaults.set(0, forKey: ReleaseNotificationPreferences.customAmountKey)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults).amount == 1)
+    }
+
+    @Test
+    func exactAirtimeSupportsHourAndCustomOffsetsWithoutSchedulingInThePast() {
+        let calendar = utcCalendar
+        let airedAt = date(2026, 8, 12, 20, 0, calendar: calendar)
+        let snapshot = ReleaseNotificationSnapshot(
+            movies: [], episodes: [episode(airDate: airedAt, airedAt: airedAt)]
+        )
+        let now = airedAt.addingTimeInterval(-4 * 86_400)
+        func result(
+            timing: ReleaseNotificationTiming, amount: Int, unit: ReleaseReminderUnit, now: Date
+        ) -> [ScheduledReleaseNotification] {
+            ReleaseNotificationPolicy.notifications(
+                from: snapshot, episodesEnabled: true, moviesEnabled: false, timing: timing,
+                customReminder: .init(amount: amount, unit: unit), now: now, calendar: calendar
+            )
+        }
+        #expect(result(timing: .oneHourBefore, amount: 36, unit: .minutes, now: now).first?.fireDate
+            == airedAt.addingTimeInterval(-3600))
+        #expect(result(timing: .custom, amount: 36, unit: .minutes, now: now).first?.fireDate
+            == airedAt.addingTimeInterval(-2160))
+        #expect(result(timing: .custom, amount: 3, unit: .hours, now: now).first?.fireDate
+            == airedAt.addingTimeInterval(-10_800))
+        let early = result(timing: .custom, amount: 3, unit: .days, now: now).first
+        #expect(early?.fireDate == date(2026, 8, 9, 20, 0, calendar: calendar))
+        #expect(early?.body.contains("today") == false)
+        #expect(result(timing: .custom, amount: 36, unit: .minutes,
+                       now: airedAt.addingTimeInterval(-2160)).isEmpty)
+    }
+
+    @Test
+    func customDaysFollowLocalCalendarAcrossDaylightSavingTime() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+        let release = date(2026, 3, 8, 20, 0, calendar: calendar)
+        let dayBefore = date(2026, 3, 7, 20, 0, calendar: calendar)
+        #expect(CustomReleaseReminder(amount: 1, unit: .days).fireDate(before: release, calendar: calendar)
+            == dayBefore)
+        #expect(CustomReleaseReminder(amount: 24, unit: .hours).fireDate(before: release, calendar: calendar)
+            == dayBefore.addingTimeInterval(-3600))
+    }
+
+    @Test
     func exactAirtimeSupportsAtReleaseAndAdvanceReminder() {
         let calendar = utcCalendar
         let airedAt = date(2026, 8, 12, 20, 0, calendar: calendar)
@@ -53,7 +119,8 @@ struct ReleaseNotificationPolicyTests {
             from: snapshot,
             episodesEnabled: true,
             moviesEnabled: true,
-            timing: .atRelease,
+            timing: .custom,
+            customReminder: .init(amount: 3, unit: .days),
             now: date(2026, 8, 10, 12, 0, calendar: calendar),
             calendar: calendar
         )

@@ -7,6 +7,8 @@ enum ReleaseNotificationPreferences {
     static let episodesEnabledKey = "releaseNotifications.episodesEnabled"
     static let moviesEnabledKey = "releaseNotifications.moviesEnabled"
     static let timingKey = "releaseNotificationTiming"
+    static let customAmountKey = "releaseNotifications.customAmount"
+    static let customUnitKey = "releaseNotifications.customUnit"
 
     static var enabled: Bool { episodesEnabled || moviesEnabled }
     static var episodesEnabled: Bool { UserDefaults.standard.bool(forKey: episodesEnabledKey) }
@@ -23,9 +25,18 @@ enum ReleaseNotificationPreferences {
         }
     }
 
-    static var timing: ReleaseNotificationTiming {
-        UserDefaults.standard.string(forKey: timingKey)
+    static func timing(in defaults: UserDefaults = .standard) -> ReleaseNotificationTiming {
+        defaults.string(forKey: timingKey)
             .flatMap(ReleaseNotificationTiming.init(rawValue:)) ?? .atRelease
+    }
+
+    static func customReminder(in defaults: UserDefaults = .standard) -> CustomReleaseReminder {
+        guard let unit = defaults.string(forKey: customUnitKey).flatMap(ReleaseReminderUnit.init(rawValue:))
+        else { return .init(amount: CustomReleaseReminder.defaultAmount, unit: .minutes) }
+        return .init(
+            amount: defaults.object(forKey: customAmountKey) as? Int ?? CustomReleaseReminder.defaultAmount,
+            unit: unit
+        )
     }
 }
 
@@ -110,7 +121,8 @@ final class ReleaseNotificationCoordinator {
             from: snapshot,
             episodesEnabled: ReleaseNotificationPreferences.episodesEnabled,
             moviesEnabled: ReleaseNotificationPreferences.moviesEnabled,
-            timing: ReleaseNotificationPreferences.timing
+            timing: ReleaseNotificationPreferences.timing(),
+            customReminder: ReleaseNotificationPreferences.customReminder()
         )
 
         let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(Self.managedPrefix) }

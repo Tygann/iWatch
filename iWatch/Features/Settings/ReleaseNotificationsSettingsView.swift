@@ -13,6 +13,11 @@ struct ReleaseNotificationsSettingsView: View {
     @AppStorage(ReleaseNotificationPreferences.moviesEnabledKey) private var moviesEnabled = false
     @AppStorage(ReleaseNotificationPreferences.timingKey) private var timing = ReleaseNotificationTiming.atRelease
 
+    @AppStorage(ReleaseNotificationPreferences.customAmountKey)
+    private var customAmount = CustomReleaseReminder.defaultAmount
+    @AppStorage(ReleaseNotificationPreferences.customUnitKey)
+    private var customUnit = ReleaseReminderUnit.minutes
+
     @State private var isUpdatingAuthorization = false
 
     private var coordinator: ReleaseNotificationCoordinator {
@@ -61,7 +66,23 @@ struct ReleaseNotificationsSettingsView: View {
                     }
                 }
                 .pickerStyle(.navigationLink)
+                if timing == .custom {
+                    LabeledContent("Amount") {
+                        TextField("Amount", value: amount, format: .number.grouping(.never))
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .accessibilityLabel("Custom reminder amount")
+                    }
+                    Picker("Unit", selection: $customUnit) {
+                        ForEach(ReleaseReminderUnit.allCases) { unit in
+                            Text(unit.title).tag(unit)
+                        }
+                    }
+                }
             } footer: {
+                if timing == .custom {
+                    Text("Choose up to 30 days in advance. Reminders that would fall in the past aren’t sent.")
+                }
                 Text("When an exact episode airtime isn’t available, iWatch sends the reminder at 9:00 AM local time. Movie reminders are always sent the morning of release.")
             }
             .disabled(!episodesEnabled && !moviesEnabled)
@@ -85,6 +106,20 @@ struct ReleaseNotificationsSettingsView: View {
         .onChange(of: episodesEnabled) { _, enabled in updateReminders(requestPermission: enabled) }
         .onChange(of: moviesEnabled) { _, enabled in updateReminders(requestPermission: enabled) }
         .onChange(of: timing) { _, _ in updateReminders() }
+        .onChange(of: customAmount) { _, _ in
+            if timing == .custom { updateReminders() }
+        }
+        .onChange(of: customUnit) { _, unit in
+            customAmount = CustomReleaseReminder(amount: customAmount, unit: unit).amount
+            if timing == .custom { updateReminders() }
+        }
+    }
+
+    private var amount: Binding<Int> {
+        Binding(
+            get: { CustomReleaseReminder(amount: customAmount, unit: customUnit).amount },
+            set: { customAmount = CustomReleaseReminder(amount: $0, unit: customUnit).amount }
+        )
     }
 
     private var permission: NotificationPermissionPresentation {
