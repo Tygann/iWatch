@@ -465,6 +465,9 @@ private struct EpisodeViewBody: View {
     @State private var showsSettledBanner = false
     @State private var bannerFinished = false
     @State private var bannerPullDistance: CGFloat = 0
+    @AppStorage(EnglishDubTracking.preferenceKey) private var prefersDubs = false
+    @State private var englishDub = EnglishDubScheduleState.shared
+    @State private var elapsedDubDate: Date?
 
     // MARK: - Body
     var body: some View {
@@ -529,6 +532,10 @@ private struct EpisodeViewBody: View {
             guard bannerFlight != nil, !reduceMotion else { return }
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             if !hasBannerTarget { bannerFinished = true }
+        }
+        .task(id: prefersDubs) {
+            guard prefersDubs, !session.isReadOnlyPreview else { return }
+            await englishDub.refresh(preferred: true)
         }
         .task(id: session.libraryRevision) {
             guard observedLibraryRevision != session.libraryRevision else { return }
@@ -717,26 +724,54 @@ private struct EpisodeViewBody: View {
                     showsNavigationTitle = hasReachedToolbar
                 }
 
-            HStack(spacing: 14) {
-                if let airedAt = details.airedAt {
-                    Label(
-                        airedAt.formatted(date: .abbreviated, time: .shortened),
-                        systemImage: "calendar"
-                    )
-                } else if let airDate = details.airDate {
-                    Label(airDate.formatted(date: .abbreviated, time: .omitted), systemImage: "calendar")
+            let dubDate = englishDub.schedule.upcomingDetailDate(for: details.ref, preferred: prefersDubs, now: .now)
+            if let dubDate, dubDate != elapsedDubDate {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        EpisodeDubDateLabel(date: dubDate, originalDate: originalAirDateLabel(details))
+                        runtimeAndRating(details)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        EpisodeDubDateLabel(date: dubDate, originalDate: originalAirDateLabel(details))
+                        HStack(spacing: 14) { runtimeAndRating(details) }
+                    }
                 }
-                if let runtime = details.extras?.runtime {
-                    Label("\(runtime) min", systemImage: "clock")
+                .id(details.ref)
+                .task(id: dubDate) {
+                    do {
+                        try await Task.sleep(for: .seconds(max(0, dubDate.timeIntervalSinceNow)))
+                        elapsedDubDate = dubDate
+                    } catch { /* Leaving the episode cancels the presentation update. */ }
                 }
-                if let rating = details.extras?.voteAverage {
-                    Label(String(format: "%.1f", rating), systemImage: "star.fill")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 14) {
+                    if let original = originalAirDateLabel(details) {
+                        Label(original, systemImage: "calendar")
+                    }
+                    runtimeAndRating(details)
                 }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func originalAirDateLabel(_ details: EpisodeDetails) -> String? {
+        details.airedAt?.formatted(date: .abbreviated, time: .shortened)
+            ?? details.airDate?.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    @ViewBuilder
+    private func runtimeAndRating(_ details: EpisodeDetails) -> some View {
+        if let runtime = details.extras?.runtime {
+            Label("\(runtime) min", systemImage: "clock")
+        }
+        if let rating = details.extras?.voteAverage {
+            Label(String(format: "%.1f", rating), systemImage: "star.fill")
+        }
     }
 
     // MARK: - Actions Section
@@ -878,7 +913,7 @@ private struct EpisodeViewBody: View {
     // MARK: - Credits Section
     @ViewBuilder
     private func creditsSection(_ details: EpisodeDetails, rail: DetailRailLayout) -> some View {
-        let credits = mergedCredits(from: details.extras)
+        let credits = details.extras?.creditCards ?? []
         if !credits.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Cast & Crew")
@@ -892,7 +927,7 @@ private struct EpisodeViewBody: View {
                             } label: {
                                 MediaCreditCard(
                                     name: credit.name,
-                                    subtitle: credit.role ?? credit.job,
+                                    subtitle: credit.subtitle,
                                     profilePath: credit.profilePath
                                 )
                             }
@@ -905,24 +940,41 @@ private struct EpisodeViewBody: View {
         }
     }
 
-    // MARK: - Helpers
-    private func mergedCredits(from extras: EpisodeDetails.Extras?) -> [EpisodeDetails.Extras.Credit] {
-        guard let extras else { return [] }
+}
 
-        let orderedCast = extras.cast.sorted { ($0.order ?? .max) < ($1.order ?? .max) }
-        let sources = [orderedCast, extras.guestStars, extras.directors, extras.writers]
+private struct EpisodeDubDateLabel: View {
+    let date: Date
+    let originalDate: String?
+    @State private var showsOriginalDate = false
 
-        var seen = Set<Int>()
-        var merged: [EpisodeDetails.Extras.Credit] = []
-
-        for source in sources {
-            for credit in source where !seen.contains(credit.id) {
-                seen.insert(credit.id)
-                merged.append(credit)
+    var body: some View {
+        Button {
+            showsOriginalDate = true
+        } label: {
+            HStack(spacing: 6) {
+                Label(date.formatted(date: .abbreviated, time: .omitted), systemImage: "calendar")
+                Text("Dub expected")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.secondary.opacity(0.12), in: .capsule)
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-
-        return merged
+        .buttonStyle(.plain)
+        .accessibilityLabel("English dub expected \(date.formatted(date: .abbreviated, time: .omitted))")
+        .accessibilityHint("Shows the original air date")
+        .accessibilityIdentifier("episode-dub-expected")
+        .popover(isPresented: $showsOriginalDate) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Original Air Date").font(.headline)
+                Text(originalDate ?? "Unavailable").foregroundStyle(.secondary)
+            }
+            .padding()
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
 

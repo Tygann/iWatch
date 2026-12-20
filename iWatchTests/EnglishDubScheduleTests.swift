@@ -6,6 +6,22 @@ struct EnglishDubScheduleTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test
+    func episodeDetailShowsOnlyUnambiguousUpcomingPreferredDub() {
+        let upcoming = now.addingTimeInterval(3600)
+        let ref = EpisodeRef(showId: 12, season: 1, episode: 2)
+        let exact = EnglishDubTimetable.ResolvedEntry(tmdbShowID: 12, season: 1, episode: 2, scheduledAt: upcoming)
+        let schedule = EnglishDubSchedule(resolvedEntries: [exact, exact])
+        #expect(schedule.upcomingDetailDate(for: ref, preferred: true, now: now) == upcoming)
+        #expect(schedule.upcomingDetailDate(for: ref, preferred: false, now: now) == nil)
+        #expect(schedule.upcomingDetailDate(for: ref, preferred: true, now: upcoming) == nil)
+        #expect(schedule.upcomingDetailDate(for: .init(showId: 12, season: 2, episode: 2), preferred: true, now: now) == nil)
+        let ambiguous = EnglishDubSchedule(resolvedEntries: [
+            exact, .init(tmdbShowID: 12, season: 1, episode: 2, scheduledAt: upcoming.addingTimeInterval(300))
+        ])
+        #expect(ambiguous.upcomingDetailDate(for: ref, preferred: true, now: now) == nil)
+    }
+
+    @Test
     func providerNumberingDoesNotGuessSeasonOrIdentity() throws {
         let body = Data(#"""
         {"source":"AnimeSchedule","entries":[

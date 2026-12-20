@@ -268,9 +268,11 @@ enum TMDbMappers {
     // MARK: People
 
     static func person(_ d: TMDbPersonDetailsDTO) -> PersonDetails {
-        let rawCredits = (d.combinedCredits?.cast ?? []) + (d.combinedCredits?.crew ?? [])
-        var creditsByMedia: [MediaID: [TMDbCreditDTO]] = [:]
-        for credit in rawCredits {
+        let cast = (d.combinedCredits?.cast ?? []).map { (credit: $0, isCast: true) }
+        let crew = (d.combinedCredits?.crew ?? []).map { (credit: $0, isCast: false) }
+        var creditsByMedia: [MediaID: [(credit: TMDbCreditDTO, isCast: Bool)]] = [:]
+        for entry in cast + crew {
+            let credit = entry.credit
             guard let id = credit.id else { continue }
             let kind: MediaKind
             switch credit.mediaType {
@@ -278,10 +280,11 @@ enum TMDbMappers {
             case "tv": kind = .show
             default: continue
             }
-            creditsByMedia[MediaID(kind: kind, id: id), default: []].append(credit)
+            creditsByMedia[MediaID(kind: kind, id: id), default: []].append(entry)
         }
 
-        let credits = creditsByMedia.compactMap { mediaID, entries -> PersonDetails.Credit? in
+        let credits = creditsByMedia.compactMap { mediaID, sourcedEntries -> PersonDetails.Credit? in
+            let entries = sourcedEntries.map { $0.credit }
             let rankedEntries = entries.sorted {
                 ($0.popularity ?? 0) > ($1.popularity ?? 0)
             }
@@ -312,6 +315,26 @@ enum TMDbMappers {
                 return department
             }
 
+            var rolesByFilter: [PersonDetails.RoleFilter: [String]] = [:]
+            for (entry, isCast) in sourcedEntries {
+                let filter: PersonDetails.RoleFilter
+                if isCast {
+                    filter = .acting
+                } else {
+                    switch entry.department?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    case "Directing": filter = .directing
+                    case "Writing": filter = .writing
+                    default: continue
+                    }
+                }
+                let rawLabel = (isCast ? entry.character : entry.job)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let label = rawLabel.flatMap { $0.isEmpty ? nil : $0 } ?? filter.rawValue
+                if !rolesByFilter[filter, default: []].contains(label) {
+                    rolesByFilter[filter, default: []].append(label)
+                }
+            }
+
             return PersonDetails.Credit(
                 media: SearchItem(
                     id: mediaID.id,
@@ -322,7 +345,8 @@ enum TMDbMappers {
                 ),
                 role: roles.isEmpty ? nil : roles.joined(separator: " • "),
                 departments: departments,
-                popularity: entries.map { $0.popularity ?? 0 }.max() ?? 0
+                popularity: entries.map { $0.popularity ?? 0 }.max() ?? 0,
+                rolesByFilter: rolesByFilter
             )
         }
 

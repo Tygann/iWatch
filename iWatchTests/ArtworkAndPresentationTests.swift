@@ -697,7 +697,8 @@ struct ArtworkAndPresentationTests {
             { "media_type": "person", "id": 3, "name": "Ignored", "popularity": 20 }
           ], "crew": [
             { "media_type": "movie", "id": 1, "title": "Lower Movie", "release_date": "2022-04-01", "popularity": 2, "job": "Producer", "department": "Production" },
-            { "media_type": "movie", "id": 4, "title": "Directed Movie", "release_date": "2025-01-01", "popularity": 5, "job": "Director", "department": "Directing" }
+            { "media_type": "movie", "id": 4, "title": "Directed Movie", "release_date": "2025-01-01", "popularity": 5, "job": "Director", "department": "Directing" },
+            { "media_type": "movie", "id": 4, "title": "Directed Movie", "job": "Screenplay", "department": "Writing" }
           ] },
           "external_ids": {
             "imdb_id": "nm123",
@@ -717,6 +718,13 @@ struct ArtworkAndPresentationTests {
         #expect(details.knownFor.map(\.media.kind) == [.show, .movie, .movie])
         #expect(details.credits.map(\.media.year) == ["2025", "2024", "2022"])
         #expect(details.credits.last?.role == "Lead • Producer")
+        let directed = try #require(details.credits.first)
+        #expect(directed.id.id == 4)
+        #expect(directed.subtitle(for: .all) == "Director • Screenplay")
+        #expect(directed.subtitle(for: .directing) == "Director")
+        #expect(directed.subtitle(for: .writing) == "Screenplay")
+        #expect(!directed.matches(.acting))
+        #expect(details.credits.filter { $0.matches(.acting) }.map(\.media.title) == ["Popular Show", "Lower Movie"])
         #expect(details.credits.last?.departments == ["Acting", "Production"])
         #expect(details.credits.last?.media.posterPath == "/lower.jpg")
         #expect(details.knownForDepartment == "Acting")
@@ -725,6 +733,25 @@ struct ArtworkAndPresentationTests {
         #expect(details.homepage?.absoluteString == "https://example.com")
         #expect(details.externalIDs.imdb == "nm123")
         #expect(details.externalIDs.instagram == "example")
+    }
+
+    @Test
+    func episodeCreditCardsKeepFirstOrderAndDistinctRoles() {
+        typealias Credit = EpisodeDetails.Extras.Credit
+        let actor = Credit(id: 7, name: "Actor", role: "Lead", job: nil, profilePath: nil, order: 1)
+        let guest = Credit(id: 8, name: "Guest", role: "Visitor", job: nil, profilePath: nil, order: nil)
+        let director = Credit(id: 7, name: "Actor", role: nil, job: "Director", profilePath: "/portrait.jpg", order: nil)
+        let writer = Credit(id: 7, name: "Actor", role: nil, job: "Writer", profilePath: nil, order: nil)
+        let otherCrew = Credit(id: 9, name: "Crew", role: nil, job: "Producer", profilePath: nil, order: nil)
+        let cards = EpisodeDetails.Extras.creditCards(
+            orderedCredits: [actor, guest, director, writer, writer],
+            additionalCrew: [director, otherCrew]
+        )
+
+        #expect(cards.map(\.id) == [7, 8])
+        #expect(cards.first?.subtitle == "Lead · Director · Writer")
+        #expect(cards.first?.profilePath == "/portrait.jpg")
+        #expect(cards.last?.subtitle == "Visitor")
     }
 
     // MARK: Artwork Configuration

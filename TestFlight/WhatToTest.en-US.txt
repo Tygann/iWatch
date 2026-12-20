@@ -7,3 +7,5 @@
 • Wide Episode Detail: open the pinned season picker, switch to a short season, and check that the picker stays pinned and the episode on the right does not change. Long show titles may use two lines in either pinned state.
 • Unfolded Duo in portrait: open an episode and check that the full top of its still is visible, with square bottom corners and a soft fade. Open the episode menu and check that it says Share.
 • Folded Duo and unfolded landscape: episode banners keep the top of the still visible without losing the edge-to-edge artwork or pull-to-stretch.
+• Episode Detail keeps multiple roles on the same credit card and labels expected English-dub dates without hiding the original date.
+• Filmography can filter acting, directing, and writing credits.

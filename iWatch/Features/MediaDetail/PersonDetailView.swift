@@ -341,13 +341,21 @@ private struct PersonFilmographyView: View {
     let person: PersonDetails
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var filter: Filter = .all
+    @State private var role: PersonDetails.RoleFilter = .all
+
+    private var availableRoles: [PersonDetails.RoleFilter] {
+        PersonDetails.RoleFilter.allCases.filter { role in
+            role == .all || person.credits.contains { $0.matches(role) }
+        }
+    }
 
     private var filteredCredits: [PersonDetails.Credit] {
         person.credits.filter { credit in
+            guard credit.matches(role) else { return false }
             switch filter {
-            case .all: true
-            case .movies: credit.media.kind == .movie
-            case .television: credit.media.kind == .show
+            case .all: return true
+            case .movies: return credit.media.kind == .movie
+            case .television: return credit.media.kind == .show
             }
         }
     }
@@ -377,7 +385,7 @@ private struct PersonFilmographyView: View {
                             LazyVStack(spacing: 12) {
                                 ForEach(group.credits) { credit in
                                     ArtworkMediaDetailLink(ref: credit.media.mediaID) {
-                                        PersonFilmographyRow(credit: credit)
+                                        PersonFilmographyRow(credit: credit, subtitle: credit.subtitle(for: role))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -389,7 +397,7 @@ private struct PersonFilmographyView: View {
                                         item: credit.media,
                                         showTitle: true,
                                         showKindBadge: filter == .all,
-                                        subtitle: credit.role ?? credit.departments.first,
+                                        subtitle: credit.subtitle(for: role),
                                         showYearBadge: false,
                                         posterWidth: posterWidth
                                     )
@@ -408,12 +416,28 @@ private struct PersonFilmographyView: View {
         .artworkDetailNavigation()
         .navigationTitle("Filmography")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if availableRoles.count > 1 {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Role", selection: $role) {
+                            ForEach(availableRoles) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
+                    } label: {
+                        Label("Filter by Role", systemImage: "line.3.horizontal.decrease")
+                    }
+                    .accessibilityValue(role.rawValue)
+                }
+            }
+        }
         .overlay {
             if filteredCredits.isEmpty {
                 ContentUnavailableView(
                     "No Credits",
                     systemImage: "film.stack",
-                    description: Text("No \(filter.rawValue.lowercased()) credits are available for \(person.name).")
+                    description: Text("No credits match the selected filters for \(person.name).")
                 )
             }
         }
@@ -424,6 +448,7 @@ private struct PersonFilmographyView: View {
 
 private struct PersonFilmographyRow: View {
     let credit: PersonDetails.Credit
+    let subtitle: String?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -433,8 +458,8 @@ private struct PersonFilmographyRow: View {
                 Text(credit.media.title)
                     .font(.body.weight(.semibold))
 
-                if let role = credit.role ?? credit.departments.first {
-                    Text(role)
+                if let subtitle {
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

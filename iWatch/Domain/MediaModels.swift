@@ -117,6 +117,43 @@ struct EpisodeDetails: Equatable, Identifiable, Sendable {
             let profilePath: String?
             let order: Int?          // NEW: TMDb “cast order” for sorting (optional)
         }
+        nonisolated struct CreditCard: Identifiable, Equatable, Sendable {
+            let id: Int
+            let name: String
+            var profilePath: String?
+            var roles: [String]
+
+            var subtitle: String? { roles.isEmpty ? nil : roles.joined(separator: " · ") }
+        }
+
+        var creditCards: [CreditCard] {
+            let orderedCast = cast.sorted { ($0.order ?? .max) < ($1.order ?? .max) }
+            return Self.creditCards(orderedCredits: orderedCast + guestStars + directors + writers,
+                                    additionalCrew: crew)
+        }
+
+        static func creditCards(orderedCredits: [Credit], additionalCrew: [Credit]) -> [CreditCard] {
+            var cards: [CreditCard] = []
+            var positions: [Int: Int] = [:]
+            for credit in orderedCredits {
+                if positions[credit.id] == nil {
+                    positions[credit.id] = cards.count
+                    cards.append(.init(id: credit.id, name: credit.name,
+                                       profilePath: credit.profilePath, roles: []))
+                }
+            }
+
+            for credit in orderedCredits + additionalCrew {
+                guard let index = positions[credit.id] else { continue }
+                if cards[index].profilePath == nil { cards[index].profilePath = credit.profilePath }
+                for label in [credit.role, credit.job].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) })
+                where !label.isEmpty && !cards[index].roles.contains(label) {
+                    cards[index].roles.append(label)
+                }
+            }
+            return cards
+        }
+
         nonisolated struct ExternalIDs: Equatable, Sendable, Codable {
             let imdb: String?
             let tvdb: Int?
@@ -178,13 +215,32 @@ struct EpisodeWatchConfirmation: Identifiable, Equatable, Sendable {
 // MARK: - Person Details
 
 struct PersonDetails: Equatable, Sendable {
+    enum RoleFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "All Roles"
+        case acting = "Acting"
+        case directing = "Directing"
+        case writing = "Writing"
+
+        var id: Self { self }
+    }
+
     struct Credit: Equatable, Identifiable, Sendable {
         let media: SearchItem
         let role: String?
         let departments: [String]
         let popularity: Double
+        let rolesByFilter: [RoleFilter: [String]]
 
         var id: MediaID { media.mediaID }
+
+        func matches(_ filter: RoleFilter) -> Bool {
+            filter == .all || rolesByFilter[filter] != nil
+        }
+
+        func subtitle(for filter: RoleFilter) -> String? {
+            if filter == .all { return role ?? departments.first }
+            return rolesByFilter[filter]?.joined(separator: " • ")
+        }
     }
 
     struct ExternalIDs: Equatable, Sendable {
