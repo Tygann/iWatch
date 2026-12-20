@@ -1081,6 +1081,12 @@ final class iWatchUITests: XCTestCase {
         let watched = NSPredicate(format: "label CONTAINS %@", "Watched")
         expectation(for: watched, evaluatedWith: sibling)
         waitForExpectations(timeout: 5)
+        XCTAssertTrue(sibling.label.contains("2022"))
+        let unwatched = app.buttons["movie-collection-part-103"]
+        XCTAssertTrue(unwatched.waitForExistence(timeout: 5))
+        XCTAssertTrue(unwatched.label.contains("TBA"))
+        XCTAssertFalse(unwatched.label.contains(", Watched"))
+        capture(app, "Movie collection title and poster badges")
         sibling.tap()
 
         let destination = app.staticTexts["UI Test Watched Movie"]
