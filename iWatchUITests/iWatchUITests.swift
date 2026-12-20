@@ -1595,6 +1595,35 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testNotificationSettingsOffersHourlyAndCustomTiming() {
+        let app = launchSyncSettings(contentSize: "UICTContentSizeCategoryL", state: "normal",
+            additionalArguments: ["-releaseNotifications.episodesEnabled", "YES"])
+        let notifications = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Notifications'")).firstMatch
+        reveal(notifications, in: app)
+        notifications.tap()
+        XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 5))
+
+        let timing = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Notify Me'")).firstMatch
+        reveal(timing, in: app)
+        timing.tap()
+        XCTAssertTrue(app.staticTexts["1 Hour Before"].waitForExistence(timeout: 5))
+        let custom = app.staticTexts["Custom"]
+        XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        custom.tap()
+
+        let amount = app.textFields["Custom reminder amount"]
+        if !app.navigationBars["Notifications"].waitForExistence(timeout: 2) {
+            let back = app.navigationBars.buttons["Notifications"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            back.tap()
+        }
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        let unit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unit'")).firstMatch
+        reveal(unit, in: app)
+        XCTAssertTrue(unit.isHittable)
+    }
+
+    @MainActor
     func testNotificationSettingsAtAccessibilityTextSize() throws {
         verifyNotificationSettings(contentSize: "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge")
     }
