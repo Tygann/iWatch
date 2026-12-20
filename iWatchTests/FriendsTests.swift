@@ -1,0 +1,81 @@
+import Foundation
+import Testing
+@testable import iWatch
+
+struct FriendsTests {
+    @Test func usernamesAreExactCaseInsensitiveASCIIHandles() {
+        #expect(FriendHandle.normalized(" @PoPcOrN_8 ") == "popcorn_8")
+        for invalid in ["aa", "a b", "_sam", "@@sam", "a/b", "café", "Kate", String(repeating: "b", count: 25)] {
+            #expect(FriendHandle.normalized(invalid) == nil)
+        }
+    }
+
+    @Test func inviteTargetsOnlyTheExactAppDomainAndRoute() throws {
+        let token = "da487fefb426479492021d8a13ddcabc"
+        let invite = FriendInvite(token: token)
+        let url = try #require(invite.url)
+        #expect(FriendInvite.token(from: url) == token)
+        #expect(FriendInvite.token(from: token.uppercased()) == token)
+        #expect(FriendInvite.token(from: "iwatch-friends://invite/\(token)") == token)
+        for invalid in [
+            "https://tylerkeegan.com.evil.invalid/iwatch/friends/invite/\(token)",
+            "https://tylerkeegan.com:8000/iwatch/friends/invite/\(token)",
+            "http://tylerkeegan.com/iwatch/friends/invite/\(token)",
+            "https://someone@tylerkeegan.com/iwatch/friends/invite/\(token)",
+            "https://tylerkeegan.com/iwatch/friends/invite/\(token)?next=https://example.com",
+            "https://tylerkeegan.com/iwatch/friends/invite/\(token)/extra",
+            "iwatch-widget://library/invite/\(token)"
+        ] {
+            #expect(FriendInvite.token(from: invalid) == nil)
+        }
+    }
+
+    @Test func persistentCardsAreDistinctFromInvitesAndDoNotAcceptArbitraryLinks() throws {
+        let token = "60800f5dcc454d9db879ee57ba78e032"
+        let url = try #require(FriendCardLink(token: token).url)
+        #expect(FriendsRequestTarget.link(url) == .card(token))
+        #expect(FriendsRequestTarget.link(url.absoluteString) == .card(token))
+        #expect(FriendsRequestTarget.link(token) == .invite(token))
+        #expect(FriendsRequestTarget.link("iwatch-friends://card/\(token)") == .card(token))
+        #expect(FriendsRequestTarget.link("https://nottylerkeegan.com/iwatch/friends/card/\(token)") == nil)
+    }
+
+    @Test func acceptsPostgRESTTimestampsWithOrWithoutFractionalSeconds() throws {
+        for timestamp in ["2026-12-19T20:00:00+00:00", "2026-12-19T20:00:00.123456+00:00"] {
+            let data = Data("""
+                {"media_kind":"movie","tmdb_id":44,"season":0,"episode":0,"watched_at":"\(timestamp)"}
+                """.utf8)
+            let decoded = try JSONDecoder().decode(FriendWatch.self, from: data)
+            #expect(decoded.tmdbID == 44)
+            #expect(decoded.watchedAt.timeIntervalSince1970 > 1_700_000_000)
+        }
+    }
+
+    @Test func snapshotUsesOnlyShareableFieldsAndPreservesRewatches() throws {
+        let latest = Date(timeIntervalSince1970: 1_800_000_000)
+        let show = MediaID(kind: .show, id: 12, traktID: 99)
+        let movie = MediaID(kind: .movie, id: 8, traktID: 97)
+        func event(_ media: MediaID, _ date: Date, showID: MediaID? = nil, season: Int? = nil, episode: Int? = nil) -> WatchHistoryItem {
+            WatchHistoryItem(id: UUID(), mediaID: media, showID: showID, seasonNumber: season,
+                             episodeNumber: episode, watchedAt: date)
+        }
+        let ep = MediaID(kind: .episode, id: 52, traktID: 95)
+        let items = FriendWatch.snapshot([
+            event(movie, latest.addingTimeInterval(-30)),
+            event(ep, latest, showID: show, season: 2, episode: 5),
+            event(ep, latest, showID: show, season: 2, episode: 5),
+            event(ep, latest, showID: nil, season: 2, episode: 5),
+            event(movie, latest.addingTimeInterval(-10)),
+            event(show, latest)
+        ])
+        #expect(items.count == 3)
+        let first = try #require(items.first)
+        #expect(first.kind == .episode)
+        #expect(first.tmdbID == 12)
+        #expect(first.season == 2)
+        #expect(first.episode == 5)
+        #expect(items.last?.watchedAt == latest.addingTimeInterval(-30))
+        let fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? [String: Any])
+        #expect(Set(fields.keys) == ["media_kind", "tmdb_id", "season", "episode", "watched_at"])
+    }
+}

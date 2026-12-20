@@ -7,3 +7,4 @@
 • Wide Episode Detail: open the pinned season picker, switch to a short season, and check that the picker stays pinned and the episode on the right does not change. Long show titles may use two lines in either pinned state.
 • Unfolded Duo in portrait: open an episode and check that the full top of its still is visible, with square bottom corners and a soft fade. Open the episode menu and check that it says Share.
 • Folded Duo and unfolded landscape: episode banners keep the top of the still visible without losing the edge-to-edge artwork or pull-to-stretch.
+• In Account, open My Watch History. With the Friends test backend configured, try a username or invite, accept a request, and remove a friend to check that shared history is no longer accessible.

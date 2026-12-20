@@ -3,6 +3,7 @@ import PhotosUI
 import SwiftUI
 
 struct AccountView: View {
+    @Environment(AppSession.self) private var session
     @Bindable var account: AccountSession
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -71,6 +72,25 @@ struct AccountView: View {
                 .padding(.vertical, AppSpacing.small)
             }
             .listRowBackground(Color.clear)
+
+            if !isEditing {
+                Section {
+                    NavigationLink {
+                        MyWatchHistoryView()
+                    } label: {
+                        Label("My Watch History", systemImage: "clock.arrow.circlepath")
+                    }
+                    .accessibilityIdentifier("account-watch-history")
+                    if account.userID != nil, account.friendsService != nil, !session.isReadOnlyPreview {
+                        NavigationLink {
+                            FriendsView(account: account)
+                        } label: {
+                            Label("Friends", systemImage: "person.2")
+                        }
+                        .accessibilityIdentifier("account-friends")
+                    }
+                }
+            }
 
             if account.userID != nil {
                 if isEditing {
@@ -141,7 +161,7 @@ struct AccountView: View {
             NavigationStack {
                 Form {
                     Section {
-                        Text("This permanently deletes your iWatch account and profile. Your watch history and watchlist stay in your library.")
+                        Text("This permanently deletes your iWatch account, profile, friends, and shared history. Your local watch history and watchlist stay in your library.")
                         SignInWithAppleButton(.continue) { _ in
                         } onCompletion: { result in
                             isDeleting = false
@@ -255,11 +275,11 @@ struct AccountView: View {
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AppSpacing.medium))
 
             layout {
-                Text("Username")
+                Text("Display Name")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
-                TextField("Username", text: $displayName)
+                TextField("Display Name", text: $displayName)
                     .textContentType(.nickname)
                     .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                     .focused($isNameFocused)
@@ -282,7 +302,7 @@ struct AccountView: View {
                 try account.setPhoto(draftPhoto, for: ownerID)
             } catch {
                 account.message = changedName
-                    ? "Your username was saved. Couldn’t save the photo change. Please try again."
+                    ? "Your display name was saved. Couldn’t save the photo change. Please try again."
                     : "Couldn’t save the photo change. Please try again."
                 return
             }
@@ -304,7 +324,10 @@ struct AccountView: View {
 }
 
 #Preview {
+    let container = AppContainer.preview()
     NavigationStack {
-        AccountView(account: AccountSession())
+        AccountView(account: container.account)
     }
+    .environment(container)
+    .environment(container.session)
 }
