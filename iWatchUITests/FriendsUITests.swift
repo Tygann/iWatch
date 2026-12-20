@@ -70,7 +70,6 @@ final class FriendsUITests: XCTestCase {
         app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
         app.launch()
         showAccount(app)
-        app.buttons["account-friends"].tap()
         let card = app.buttons["friends-ticket"]
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         card.tap()
@@ -79,6 +78,34 @@ final class FriendsUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "Sample Viewer")).firstMatch
         XCTAssertTrue(renderedName.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Share Card"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testUsernameLivesInAccountEditAndLookupUsesConsentPreview() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        XCTAssertTrue(app.buttons["friends-ticket"].waitForExistence(timeout: 8))
+        app.navigationBars["Account"].buttons["Edit"].tap()
+        let edit = app.textFields["account-friends-username"]
+        if !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.exists)
+        app.navigationBars.buttons["Cancel"].tap()
+        app.buttons["account-friends"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["friends-ticket"].exists)
+        add.tap()
+        let lookup = app.textFields["friends-lookup-handle"]
+        XCTAssertTrue(lookup.waitForExistence(timeout: 8))
+        lookup.tap()
+        lookup.typeText("arc_friend")
+        XCTAssertFalse(app.buttons["Send Request"].exists)
+        app.buttons["Find Username"].tap()
+        XCTAssertTrue(app.staticTexts["Arc Friend"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Send Request"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
     @MainActor

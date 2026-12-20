@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import SwiftUI
 import Testing
 import UIKit
 @testable import iWatch
@@ -20,6 +21,22 @@ struct FriendsTicketTests {
             let export = try #require(UIImage(data: png)?.cgImage)
             try expectQRCode(export, contains: url)
         }
+    }
+
+    @Test
+    func foldedAccessibilityTicketKeepsQRCodeReadable() throws {
+        let url = try #require(URL(string:
+            "https://tylerkeegan.com/iwatch/friends/card/12345678901234567890123456789012"))
+        let design = FriendsTicketDesign(name: "Alex Example with a Longer Name",
+                                        handle: "alex.example", avatar: nil,
+                                        url: url, accent: .midnight)
+        let renderer = ImageRenderer(content: FriendsTicketArtwork(design: design)
+            .frame(width: 280)
+            .environment(\.dynamicTypeSize, .accessibility3))
+        renderer.scale = 3
+        let image = try #require(renderer.uiImage?.cgImage)
+        #expect(image.width == 840)
+        try expectQRCode(image, contains: url)
     }
 
     @Test
