@@ -40,6 +40,12 @@ enum ReleaseNotificationPreferences {
     }
 }
 
+struct PendingReleaseReminder: Identifiable {
+    let id: String
+    let title: String
+    let fireDate: Date
+}
+
 @MainActor
 @Observable
 final class ReleaseNotificationCoordinator {
@@ -53,7 +59,8 @@ final class ReleaseNotificationCoordinator {
     private var needsReconciliation = false
 
     private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
-    private(set) var scheduledCount = 0
+    private(set) var scheduledReminders: [PendingReleaseReminder] = []
+    var scheduledCount: Int { scheduledReminders.count }
 
     init(
         repository: LibraryRepository,
@@ -70,7 +77,22 @@ final class ReleaseNotificationCoordinator {
     func refreshStatus() async {
         authorizationStatus = await readAuthorization()
         let pending = await center.pendingNotificationRequests()
-        scheduledCount = pending.filter { $0.identifier.hasPrefix(Self.managedPrefix) }.count
+        scheduledReminders = Self.releaseReminders(from: pending)
+    }
+
+    static func releaseReminders(from pending: [UNNotificationRequest]) -> [PendingReleaseReminder] {
+        let movieTitleSuffix = " is out today"
+        return pending.compactMap { request -> PendingReleaseReminder? in
+            guard request.identifier.hasPrefix(managedPrefix),
+                  let trigger = request.trigger as? UNCalendarNotificationTrigger,
+                  let fireDate = trigger.nextTriggerDate() else { return nil }
+            let title = request.content.title
+            let mediaTitle = request.content.userInfo["kind"] as? String == MediaKind.movie.rawValue
+                && title.hasSuffix(movieTitleSuffix) ? String(title.dropLast(movieTitleSuffix.count)) : title
+            return .init(id: request.identifier, title: mediaTitle, fireDate: fireDate)
+        }.sorted { lhs, rhs in
+            lhs.fireDate == rhs.fireDate ? lhs.id < rhs.id : lhs.fireDate < rhs.fireDate
+        }
     }
 
     /// Permission and the in-app reminder preference are separate choices.

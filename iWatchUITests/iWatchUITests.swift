@@ -1697,7 +1697,17 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testNotificationSettingsOffersHourlyAndCustomTiming() {
-        let app = launchSyncSettings(contentSize: "UICTContentSizeCategoryL", state: "normal",
+        verifyNotificationTimingMenu(contentSize: "UICTContentSizeCategoryL")
+    }
+
+    @MainActor
+    func testNotificationTimingMenuAtAccessibilityTextSize() {
+        verifyNotificationTimingMenu(contentSize: "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge")
+    }
+
+    @MainActor
+    private func verifyNotificationTimingMenu(contentSize: String) {
+        let app = launchSyncSettings(contentSize: contentSize, state: "normal",
             additionalArguments: ["-releaseNotifications.episodesEnabled", "YES"])
         let notifications = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Notifications'")).firstMatch
         reveal(notifications, in: app)
@@ -1715,21 +1725,40 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(custom.isHittable)
         custom.tap()
 
-        // LabeledContent adds “Amount” to the field’s accessibility label on iPhone.
+        // Choosing from the menu must not push a separate settings screen.
+        XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 5))
         let amount = app.textFields.matching(
             NSPredicate(format: "label CONTAINS %@", "Custom reminder amount")
         ).firstMatch
-        if !app.navigationBars["Notifications"].waitForExistence(timeout: 2) {
-            let back = app.navigationBars.buttons["Notifications"]
-            XCTAssertTrue(back.waitForExistence(timeout: 5))
-            back.tap()
-        }
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
         reveal(amount, in: app)
         XCTAssertTrue(amount.isHittable)
-        let unit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unit'")).firstMatch
+        let unit = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@", "Unit", "minutes", "minutes"
+        )).firstMatch
         reveal(unit, in: app)
         XCTAssertTrue(unit.isHittable)
+        unit.tap()
+        let hours = app.buttons["hours"]
+        XCTAssertTrue(hours.waitForExistence(timeout: 5))
+        hours.tap()
+        XCTAssertTrue(app.navigationBars["Notifications"].exists)
+        XCTAssertTrue(amount.exists)
+    }
+
+    @MainActor
+    func testScheduledRemindersOpensReadOnlyList() {
+        let app = launchSyncSettings(contentSize: "UICTContentSizeCategoryL", state: "normal",
+            additionalArguments: ["-releaseNotifications.episodesEnabled", "YES"])
+        let notifications = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Notifications'")).firstMatch
+        reveal(notifications, in: app)
+        notifications.tap()
+        let scheduled = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Scheduled Reminders'")).firstMatch
+        reveal(scheduled, in: app)
+        XCTAssertTrue(scheduled.isHittable)
+        scheduled.tap()
+        XCTAssertTrue(app.navigationBars["Scheduled Reminders"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No Scheduled Reminders"].exists || app.staticTexts["Alert Time"].exists)
     }
 
     @MainActor

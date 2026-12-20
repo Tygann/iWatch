@@ -6,6 +6,7 @@ import UserNotifications
 struct ReleaseNotificationsSettingsView: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var settingsOpenFailed = false
 
@@ -65,19 +66,9 @@ struct ReleaseNotificationsSettingsView: View {
                         Text(option.title).tag(option)
                     }
                 }
-                .pickerStyle(.navigationLink)
+                .pickerStyle(.menu)
                 if timing == .custom {
-                    LabeledContent("Amount") {
-                        TextField("Amount", value: amount, format: .number.grouping(.never))
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .accessibilityLabel("Custom reminder amount")
-                    }
-                    Picker("Unit", selection: $customUnit) {
-                        ForEach(ReleaseReminderUnit.allCases) { unit in
-                            Text(unit.title).tag(unit)
-                        }
-                    }
+                    customAmountRow
                 }
             } footer: {
                 if timing == .custom {
@@ -89,7 +80,11 @@ struct ReleaseNotificationsSettingsView: View {
 
             if episodesEnabled || moviesEnabled {
                 Section("Status") {
-                    LabeledContent("Scheduled Reminders", value: "\(coordinator.scheduledCount)")
+                    NavigationLink {
+                        ScheduledReleaseRemindersView()
+                    } label: {
+                        LabeledContent("Scheduled Reminders", value: "\(coordinator.scheduledCount)")
+                    }
                 }
             }
         }
@@ -112,6 +107,30 @@ struct ReleaseNotificationsSettingsView: View {
         .onChange(of: customUnit) { _, unit in
             customAmount = CustomReleaseReminder(amount: customAmount, unit: unit).amount
             if timing == .custom { updateReminders() }
+        }
+    }
+
+    @ViewBuilder
+    private var customAmountRow: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            Text("Amount").accessibilityHidden(true)
+            HStack(spacing: 4) {
+                TextField("Amount", value: amount, format: .number.grouping(.never))
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Custom reminder amount")
+                Picker("Unit", selection: $customUnit) {
+                    ForEach(ReleaseReminderUnit.allCases) { unit in
+                        Text(unit.rawValue).tag(unit)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+            }
         }
     }
 
@@ -146,6 +165,40 @@ struct ReleaseNotificationsSettingsView: View {
             }
             await coordinator.reconcile()
         }
+    }
+}
+
+private struct ScheduledReleaseRemindersView: View {
+    @Environment(AppContainer.self) private var container
+
+    var body: some View {
+        let coordinator = container.releaseNotificationCoordinator
+        List {
+            if coordinator.scheduledReminders.isEmpty {
+                ContentUnavailableView(
+                    "No Scheduled Reminders", systemImage: "bell",
+                    description: Text("Upcoming release alerts will appear here once scheduled.")
+                )
+            } else {
+                Section {
+                    ForEach(coordinator.scheduledReminders) { reminder in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(reminder.title)
+                            Text(reminder.fireDate, format: .dateTime.month().day().year().hour().minute())
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Alert Time")
+                } footer: {
+                    Text("Times show when iWatch will send the alert, in your local time.")
+                }
+            }
+        }
+        .navigationTitle("Scheduled Reminders")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await coordinator.refreshStatus() }
     }
 }
 
