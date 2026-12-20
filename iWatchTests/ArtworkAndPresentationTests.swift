@@ -26,9 +26,38 @@ struct ArtworkAndPresentationTests {
         let result = TMDbMappers.movieCollection(dto)
         let movies = result.otherMovies(excluding: 5)
         #expect(result.name == "Dune Collection")
+        #expect(result.actionableFilmCount(for: 5) == 4)
+        #expect(result.actionableFilmCount(for: 99) == nil)
+        #expect(MovieCollection(name: "Only self", parts: result.parts.filter { $0.id == 5 })
+            .actionableFilmCount(for: 5) == nil)
         #expect(movies.map(\.id) == [3, 8, 4])
         #expect(movies.map { $0.releaseLabel(today: "2026-12-19") } == ["1984", "Upcoming · 2099", "TBA"])
         #expect(movies.first?.title == "First")
+    }
+
+    @Test
+    func movieRecommendationsKeepRelevantArtworkOrderAndHideWeakRows() throws {
+        let fixture = """
+        {"results":[
+          {"id":1,"title":"Current","poster_path":"/current.jpg"},
+          {"id":8,"title":"First","poster_path":"/first.jpg"},
+          {"id":9,"title":"No art","poster_path":"  "},
+          {"id":10,"title":"Hidden adult","poster_path":"/adult.jpg","adult":true},
+          {"id":8,"title":"Duplicate","poster_path":"/duplicate.jpg"},
+          {"id":4,"title":"Second","poster_path":"/second.jpg"},
+          {"id":6,"title":"Invalid type","poster_path":"/show.jpg","media_type":"tv"},
+          {"id":3,"title":"Third","poster_path":"/third.jpg"}
+        ]}
+        """
+        let dto = try JSONDecoder.tmdb.decode(TMDbMovieRecommendationsDTO.self, from: Data(fixture.utf8))
+        #expect(TMDbMappers.movieRecommendations(dto, excluding: 1).map(\.id) == [8, 4, 3])
+        #expect(TMDbMappers.movieRecommendations(.init(results: Array(dto.results.dropLast())), excluding: 1).isEmpty)
+        let long = TMDbMovieRecommendationsDTO(results: (10 ... 40).map {
+            .init(id: $0, title: "Movie \($0)", posterPath: "/fixture.jpg",
+                  releaseDate: nil, mediaType: nil, adult: false)
+        })
+        #expect(TMDbMappers.movieRecommendations(long, excluding: 11).map(\.id)
+            == [10] + Array(12 ... 22))
     }
 
     @Test

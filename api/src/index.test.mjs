@@ -48,6 +48,22 @@ test("proxies only iWatch read shapes, preserving queries and JSON", async () =>
   assert.deepEqual(first.init.headers, { accept: "application/json" });
   assert.equal(first.init.redirect, "manual");
 });
+test("recommendations allow only the first page for a single numeric movie ID", async () => {
+  const { calls, handler } = fixture();
+  for (const [request, code] of [
+    [req("/tmdb/3/movie/0/recommendations"), 404],
+    [req("/tmdb/3/movie/438631/recommendations/other"), 404],
+    [req("/tmdb/3/tv/438631/recommendations"), 404],
+    [req("/tmdb/3/movie/438631/recommendations?page=2"), 400],
+    [req("/tmdb/3/movie/438631/recommendations", { method: "POST" }), 405],
+  ]) {
+    assert.equal((await handler(request, env)).status, code, request.url);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal((await handler(req("/tmdb/3/movie/438631/recommendations"), env)).status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.pathname, "/3/movie/438631/recommendations");
+});
 test("rejects unsupported shapes without calling upstream", async () => {
   const { calls, handler } = fixture();
   const cases = [

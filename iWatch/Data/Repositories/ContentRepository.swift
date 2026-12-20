@@ -35,6 +35,26 @@ final class ContentRepository {
         return try await request.value
     }
 
+    private var recommendations: [Int: (movies: [MovieCollection.Part], expires: Date)] = [:]
+    private var recommendationRequests: [Int: Task<[MovieCollection.Part], Error>] = [:]
+
+    func movieRecommendations(id: Int) async throws -> [MovieCollection.Part] {
+        if let cached = recommendations[id], cached.expires > .now { return cached.movies }
+        if let pending = recommendationRequests[id] { return try await pending.value }
+        let request = Task {
+            defer { recommendationRequests.removeValue(forKey: id) }
+            let movies = try await library.movieRecommendations(id: id)
+            if recommendations.count >= Self.supplementaryLimit,
+               let oldest = recommendations.min(by: { $0.value.expires < $1.value.expires })?.key {
+                recommendations.removeValue(forKey: oldest)
+            }
+            recommendations[id] = (movies, Date().addingTimeInterval(Self.supplementaryLifetime))
+            return movies
+        }
+        recommendationRequests[id] = request
+        return try await request.value
+    }
+
     static var currentRegion: String { Locale.current.region?.identifier ?? "US" }
 
     private func supplementaryKey(for ref: MediaID, regionCode: String) -> String {

@@ -995,6 +995,23 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testStandaloneMovieRecommendationsAppearAfterApproachingEndOfDetail() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MORE_LIKE_THIS"]
+        app.launch()
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+
+        let first = app.buttons["movie-recommendation-part-102"]
+        for _ in 0 ..< 6 where !first.isHittable { app.swipeUp() }
+        XCTAssertTrue(first.isHittable)
+        XCTAssertTrue(app.staticTexts["movie-recommendations-heading"].exists)
+        XCTAssertFalse(app.staticTexts["movie-collection-heading"].exists)
+        XCTAssertFalse(app.buttons["movie-collection-metric"].exists)
+    }
+
+    @MainActor
     func testMediaDetailOffersOfficialTrailerAlternativesInExistingMenu() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MULTIPLE_TRAILERS"]
@@ -1025,8 +1042,14 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout: 8))
         original.tap()
 
+        let metric = app.buttons["movie-collection-metric"]
+        for _ in 0 ..< 3 where !metric.isHittable { app.swipeUp() }
+        XCTAssertTrue(metric.isHittable)
+        XCTAssertTrue(metric.label.contains("3 films"))
+        metric.tap()
+
         let sibling = app.buttons["movie-collection-part-102"]
-        for _ in 0..<5 where !sibling.isHittable { app.swipeUp() }
+        XCTAssertTrue(sibling.waitForExistence(timeout: 5))
         XCTAssertTrue(sibling.isHittable)
         XCTAssertTrue(app.staticTexts["movie-collection-heading"].exists)
         XCTAssertFalse(app.buttons["movie-collection-part-101"].exists)

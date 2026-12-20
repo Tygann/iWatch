@@ -38,6 +38,7 @@ function rules(path, q) {
       /^\/(movie\/(popular|top_rated|now_playing|upcoming)|tv\/(popular|top_rated|on_the_air))$/.test(path) ||
       seasonPath.test(path)) return q.size === 0;
   if (/^\/collection\/[1-9][0-9]{0,9}$/.test(path)) return q.size === 0;
+  if (/^\/movie\/[1-9][0-9]{0,9}\/recommendations$/.test(path)) return q.size === 0;
   if (episodePath.test(path)) return optionalAppend(q, "credits,images,videos,external_ids");
   const kind = path.match(detailPath)?.[1];
   if (kind) return optionalAppend(q, { movie: movieAppend, tv: showAppend, person: "combined_credits,external_ids" }[kind]);

@@ -677,6 +677,11 @@ struct MovieCollection: Equatable, Sendable {
     let name: String
     let parts: [Part]
 
+    func actionableFilmCount(for movieID: Int) -> Int? {
+        guard parts.count > 1, parts.contains(where: { $0.id == movieID }) else { return nil }
+        return parts.count
+    }
+
     func otherMovies(excluding movieID: Int) -> [Part] {
         parts.filter { $0.id != movieID }
     }

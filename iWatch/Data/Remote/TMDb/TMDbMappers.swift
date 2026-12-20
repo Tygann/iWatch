@@ -111,18 +111,18 @@ enum TMDbMappers {
         )
     }
 
+    static func movieRecommendations(
+        _ dto: TMDbMovieRecommendationsDTO, excluding movieID: Int
+    ) -> [MovieCollection.Part] {
+        var seen: Set<Int> = [movieID]
+        let candidates = dto.results.compactMap(movieRailPart).filter {
+            $0.posterPath?.isEmpty == false && seen.insert($0.id).inserted
+        }
+        return candidates.count >= 3 ? Array(candidates.prefix(12)) : []
+    }
+
     static func movieCollection(_ dto: TMDbMovieCollectionDTO) -> MovieCollection {
-        let valid = dto.parts.compactMap { part -> MovieCollection.Part? in
-            guard let id = part.id, id > 0, part.mediaType == nil || part.mediaType == "movie",
-                  part.adult != true, let title = part.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !title.isEmpty else { return nil }
-            let day = part.releaseDate.flatMap { raw -> String? in
-                guard raw.count == 10, let date = DateFormatters.tmdbYMD.date(from: raw),
-                      DateFormatters.tmdbYMD.string(from: date) == raw else { return nil }
-                return raw
-            }
-            return .init(id: id, title: title, posterPath: part.posterPath, releaseDay: day)
-        }.sorted {
+        let valid = dto.parts.compactMap(movieRailPart).sorted {
             if $0.releaseDay != $1.releaseDay { return ($0.releaseDay ?? "~") < ($1.releaseDay ?? "~") }
             return $0.id < $1.id
         }
@@ -130,6 +130,19 @@ enum TMDbMappers {
         var seen = Set<Int>()
         let name = dto.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return .init(name: name, parts: valid.filter { seen.insert($0.id).inserted })
+    }
+
+    private static func movieRailPart(_ part: TMDbMovieCollectionDTO.Part) -> MovieCollection.Part? {
+        guard let id = part.id, id > 0, part.mediaType == nil || part.mediaType == "movie",
+              part.adult != true, let title = part.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        let day = part.releaseDate.flatMap { raw -> String? in
+            guard raw.count == 10, let date = DateFormatters.tmdbYMD.date(from: raw),
+                  DateFormatters.tmdbYMD.string(from: date) == raw else { return nil }
+            return raw
+        }
+        let poster = part.posterPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .init(id: id, title: title, posterPath: poster, releaseDay: day)
     }
 
     private static func releasePriority(_ type: Int) -> Int {

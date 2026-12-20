@@ -270,6 +270,17 @@ final class LibraryRepository {
         }
     }
 
+    func movieRecommendations(id: Int) async throws -> [MovieCollection.Part] {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id == 101 {
+            return [102, 103, 104].map {
+                .init(id: $0, title: "Similar Fixture \($0)", posterPath: nil, releaseDay: nil)
+            }
+        }
+        #endif
+        return try await tmdb.movieRecommendations(id: id)
+    }
+
     func movieCollection(id: Int) async throws -> MovieCollection {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id == 88 {
@@ -285,6 +296,9 @@ final class LibraryRepository {
 
     func supplementaryDetails(for id: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
+        }
         if ProcessInfo.processInfo.arguments.contains("UITEST_MULTIPLE_TRAILERS"), id.kind == .movie, id.tmdbID == 101 {
             return .init(credits: [], watchAvailability: nil, certification: nil, videos: [
                 .init(id: "primary", name: "Fixture Official Trailer", key: "M7lc1UVf-VE", site: "YouTube",

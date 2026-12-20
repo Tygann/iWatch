@@ -347,3 +347,7 @@ struct TMDbMovieCollectionDTO: Decodable {
     let name: String?
     let parts: [Part]
 }
+
+struct TMDbMovieRecommendationsDTO: Decodable {
+    let results: [TMDbMovieCollectionDTO.Part]
+}

@@ -27,6 +27,11 @@ final class TMDbService {
         return TMDbMappers.movieCollection(dto)
     }
 
+    func movieRecommendations(id: Int) async throws -> [MovieCollection.Part] {
+        let dto = try await api.fetch(route("/movie/\(id)/recommendations"), as: TMDbMovieRecommendationsDTO.self)
+        return TMDbMappers.movieRecommendations(dto, excluding: id)
+    }
+
     // MARK: - TV
     func showDetails(id: Int) async throws -> TMDbShowDetailsDTO {
         try await api.fetch(route("/tv/\(id)"), as: TMDbShowDetailsDTO.self)
