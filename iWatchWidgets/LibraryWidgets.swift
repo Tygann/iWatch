@@ -178,10 +178,10 @@ private struct LibraryArtworkTile<Heading: View>: View {
                 if let data = row.poster, let image = UIImage(data: data) {
                     Image(uiImage: image)
                         .resizable()
+                        .widgetAccentedRenderingMode(.desaturated)
                         .scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                         .clipped()
-                        .widgetAccentedRenderingMode(.desaturated)
                         .opacity(fullColor ? (kind == .upcoming ? 0.70 : 1) : 0.20)
                 } else {
                     Image(systemName: kind.icon)
