@@ -273,7 +273,7 @@ final class AppContainer {
         let account: AccountSession
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("UITEST_ACCOUNT_PROFILE") {
+        if arguments.contains("UITEST_ACCOUNT_PROFILE") || arguments.contains("UITEST_FRIENDS") {
             account = AccountSession(previewDisplayName: "Sample Viewer")
         } else if arguments.contains("UITEST_ACCOUNT_SIGN_IN"),
                   let config = AccountBackend.Configuration(

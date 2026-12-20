@@ -12,3 +12,5 @@
 • Search → Services now shows the full regional list after featured services. Open a service, scroll to load more titles, and check the Recent Releases row against the active filters.
 • Movie Detail: try a franchise collection, a trailer, and More Like This. TV Detail shows season and episode counts when available.
 • Episode Detail keeps multiple roles on the same credit card and labels expected English-dub dates without hiding the original date. A person’s Filmography can filter acting, directing, and writing credits.
+• In Account, open My Watch History. With the Friends test backend configured, try a username or invite, accept a request, and remove a friend to check that shared history is no longer accessible.
+• In Friends, personalize and share My iWatch Card, then use Scan iWatch Card or paste its link to preview the same request. Reset the QR and verify the old Card can no longer open a request.
