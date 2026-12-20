@@ -607,6 +607,18 @@ struct MediaDetailView: View {
                 Label("Watch Trailer", systemImage: "play.rectangle")
             }
             .disabled(model?.supplementaryDetails?.trailer.flatMap { YouTubeTrailerPlayback(video: $0) } == nil)
+
+            if let moreTrailers = model?.supplementaryDetails?.moreTrailers, !moreTrailers.isEmpty {
+                Menu {
+                    ForEach(moreTrailers, id: \.key) { trailer in
+                        Button(trailer.name.isEmpty ? "Trailer" : trailer.name) {
+                            presentedTrailer = YouTubeTrailerPlayback(video: trailer)
+                        }
+                    }
+                } label: {
+                    Label("More Trailers", systemImage: "film")
+                }
+            }
         } label: {
             Image(systemName: "ellipsis")
         }

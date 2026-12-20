@@ -47,7 +47,9 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
         let official: Bool
 
         var destinationURL: URL? {
-            guard site.caseInsensitiveCompare("YouTube") == .orderedSame else { return nil }
+            let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+            guard site.caseInsensitiveCompare("YouTube") == .orderedSame,
+                  key.utf8.count == 11, key.allSatisfy(allowed.contains) else { return nil }
             return URL(string: "https://www.youtube.com/watch?v=\(key)")
         }
     }
@@ -72,12 +74,20 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
         var caption: String { episodes == 1 ? "1 Episode" : "\(episodes) Episodes" }
     }
 
-    var trailer: Video? {
-        videos.first {
-            $0.type.caseInsensitiveCompare("Trailer") == .orderedSame && $0.official && $0.destinationURL != nil
-        } ?? videos.first {
+    private var eligibleTrailers: [Video] {
+        videos.filter {
             $0.type.caseInsensitiveCompare("Trailer") == .orderedSame && $0.destinationURL != nil
         }
+    }
+
+    var trailer: Video? {
+        eligibleTrailers.first(where: \.official) ?? eligibleTrailers.first
+    }
+
+    var moreTrailers: [Video] {
+        var seen = Set<String>()
+        let official = eligibleTrailers.filter { $0.official && seen.insert($0.key).inserted }
+        return Array(official.dropFirst())
     }
 }
 

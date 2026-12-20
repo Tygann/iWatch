@@ -285,6 +285,14 @@ final class LibraryRepository {
 
     func supplementaryDetails(for id: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MULTIPLE_TRAILERS"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [
+                .init(id: "primary", name: "Fixture Official Trailer", key: "M7lc1UVf-VE", site: "YouTube",
+                      type: "Trailer", official: true),
+                .init(id: "alternate", name: "Fixture Alternate Trailer", key: "Alternat_02", site: "YouTube",
+                      type: "Trailer", official: true)
+            ])
+        }
         if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id.kind == .movie,
            id.tmdbID == 101 || id.tmdbID == 102 {
             return .init(credits: [], watchAvailability: nil, certification: nil, videos: [], collectionID: 88)

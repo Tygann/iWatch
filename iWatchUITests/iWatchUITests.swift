@@ -995,6 +995,27 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testMediaDetailOffersOfficialTrailerAlternativesInExistingMenu() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MULTIPLE_TRAILERS"]
+        app.launch()
+
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+        let more = app.buttons["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+
+        XCTAssertTrue(app.buttons["Watch Trailer"].waitForExistence(timeout: 5))
+        let moreTrailers = app.buttons["More Trailers"]
+        XCTAssertTrue(moreTrailers.waitForExistence(timeout: 5))
+        moreTrailers.tap()
+        XCTAssertTrue(app.buttons["Fixture Alternate Trailer"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Fixture Official Trailer"].exists, "Watch Trailer handles the default")
+    }
+
+    @MainActor
     func testMovieCollectionOpensSiblingAndReturnsToOriginalDetail() throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the shared crossfade cover") }
         let app = XCUIApplication()
