@@ -31,8 +31,8 @@ enum ReleaseNotificationPreferences {
     }
 
     static func customReminder(in defaults: UserDefaults = .standard) -> CustomReleaseReminder {
-        guard let unit = defaults.string(forKey: customUnitKey).flatMap(ReleaseReminderUnit.init(rawValue:))
-        else { return .init(amount: CustomReleaseReminder.defaultAmount, unit: .minutes) }
+        let unit = defaults.string(forKey: customUnitKey)
+            .flatMap(ReleaseReminderUnit.init(rawValue:)) ?? .minutes
         return .init(
             amount: defaults.object(forKey: customAmountKey) as? Int ?? CustomReleaseReminder.defaultAmount,
             unit: unit

@@ -31,6 +31,26 @@ struct ReleaseNotificationPolicyTests {
     }
 
     @Test
+    func customReminderDefaultsTheUnitWithoutDiscardingAnExistingAmount() throws {
+        let name = "ReleaseNotificationPolicyTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        defaults.set(36, forKey: ReleaseNotificationPreferences.customAmountKey)
+        #expect(defaults.object(forKey: ReleaseNotificationPreferences.customUnitKey) == nil)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults) == .init(amount: 36, unit: .minutes))
+
+        defaults.set("unsupported", forKey: ReleaseNotificationPreferences.customUnitKey)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults) == .init(amount: 36, unit: .minutes))
+
+        defaults.set(Int.max, forKey: ReleaseNotificationPreferences.customAmountKey)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults).amount == ReleaseReminderUnit.minutes.maximum)
+
+        defaults.removeObject(forKey: ReleaseNotificationPreferences.customAmountKey)
+        #expect(ReleaseNotificationPreferences.customReminder(in: defaults) == .init(amount: 30, unit: .minutes))
+    }
+
+    @Test
     func exactAirtimeSupportsHourAndCustomOffsetsWithoutSchedulingInThePast() {
         let calendar = utcCalendar
         let airedAt = date(2026, 8, 12, 20, 0, calendar: calendar)
