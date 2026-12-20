@@ -8,6 +8,51 @@ import UIKit
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
     @Test
+    func movieCollectionsFilterInvalidMoviesAndUseFactualDateLabels() throws {
+        let data = Data("""
+        {"id":726871,"name":"Dune Collection","parts":[
+          {"id":8,"title":"Future","release_date":"2099-10-20","media_type":"movie"},
+          {"id":5,"title":"Current","release_date":"2021-10-20"},
+          {"id":3,"title":"  First  ","release_date":"1984-12-14"},
+          {"id":3,"title":"Duplicate","release_date":null},
+          {"id":4,"title":"Unknown","release_date":"2025-02-31"},
+          {"id":1,"title":"Unrelated","media_type":"tv"},
+          {"id":2,"title":"Adult","adult":true},
+          {"id":0,"title":"Invalid ID"},
+          {"id":9,"title":" "}
+        ]}
+        """.utf8)
+        let dto = try JSONDecoder.tmdb.decode(TMDbMovieCollectionDTO.self, from: data)
+        let result = TMDbMappers.movieCollection(dto)
+        let movies = result.otherMovies(excluding: 5)
+        #expect(result.name == "Dune Collection")
+        #expect(movies.map(\.id) == [3, 8, 4])
+        #expect(movies.map { $0.releaseLabel(today: "2026-12-19") } == ["1984", "Upcoming · 2099", "TBA"])
+        #expect(movies.first?.title == "First")
+    }
+
+    @Test
+    func supplementaryMetadataKeepsCanonicalSeriesCountsAndMovieCollectionSeparate() throws {
+        let dto = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data("""
+        {"number_of_seasons":3,"number_of_episodes":24,"belongs_to_collection":{"id":726871}}
+        """.utf8))
+        let show = TMDbMappers.supplementary(dto, kind: .show, regionCode: "US")
+        let movie = TMDbMappers.supplementary(dto, kind: .movie, regionCode: "US")
+        #expect(show.seriesCounts?.seasons == 3)
+        #expect(show.seriesCounts?.caption == "24 Episodes")
+        #expect(show.collectionID == nil)
+        #expect(movie.seriesCounts == nil)
+        #expect(movie.collectionID == 726871)
+
+        let missing = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data("""
+        {"number_of_seasons":0,"number_of_episodes":100,"seasons":[{"season_number":0}]}
+        """.utf8))
+        #expect(TMDbMappers.supplementary(missing, kind: .show, regionCode: "US").seriesCounts == nil)
+        #expect(MediaSupplementaryDetails.SeriesCounts(seasons: 1, episodes: nil) == nil)
+        #expect(MediaSupplementaryDetails.SeriesCounts(seasons: 1, episodes: 1)?.caption == "1 Episode")
+    }
+
+    @Test
     func episodePickerHandsOffAtTheGlassEdges() {
         func phase(_ offset: CGFloat, intro: CGFloat = 180) -> EpisodePickerPinning {
             EpisodePickerPinning.resolve(

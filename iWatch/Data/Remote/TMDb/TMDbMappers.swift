@@ -105,8 +105,31 @@ enum TMDbMappers {
             credits: credits,
             watchAvailability: availability,
             certification: certification?.isEmpty == false ? certification : nil,
-            videos: videos
+            videos: videos,
+            collectionID: kind == .movie ? dto.belongsToCollection?.id : nil,
+            seriesCounts: kind == .show ? .init(seasons: dto.numberOfSeasons, episodes: dto.numberOfEpisodes) : nil
         )
+    }
+
+    static func movieCollection(_ dto: TMDbMovieCollectionDTO) -> MovieCollection {
+        let valid = dto.parts.compactMap { part -> MovieCollection.Part? in
+            guard let id = part.id, id > 0, part.mediaType == nil || part.mediaType == "movie",
+                  part.adult != true, let title = part.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !title.isEmpty else { return nil }
+            let day = part.releaseDate.flatMap { raw -> String? in
+                guard raw.count == 10, let date = DateFormatters.tmdbYMD.date(from: raw),
+                      DateFormatters.tmdbYMD.string(from: date) == raw else { return nil }
+                return raw
+            }
+            return .init(id: id, title: title, posterPath: part.posterPath, releaseDay: day)
+        }.sorted {
+            if $0.releaseDay != $1.releaseDay { return ($0.releaseDay ?? "~") < ($1.releaseDay ?? "~") }
+            return $0.id < $1.id
+        }
+
+        var seen = Set<Int>()
+        let name = dto.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return .init(name: name, parts: valid.filter { seen.insert($0.id).inserted })
     }
 
     private static func releasePriority(_ type: Int) -> Int {

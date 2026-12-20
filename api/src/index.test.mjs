@@ -25,7 +25,7 @@ test("proxies only iWatch read shapes, preserving queries and JSON", async () =>
   for (const path of [
     "/search/multi?query=film%20%26%20tv&page=1&include_adult=false",
     "/movie/11?append_to_response=credits%2Cvideos%2Cwatch%2Fproviders%2Crelease_dates",
-    "/movie/now_playing", "/movie/upcoming", "/movie/11", "/tv/11",
+    "/collection/726871", "/movie/now_playing", "/movie/upcoming", "/movie/11", "/tv/11",
     "/tv/11?append_to_response=credits%2Cvideos%2Cwatch%2Fproviders%2Ccontent_ratings",
     "/tv/11/season/0", "/tv/11/season/1/episode/1?append_to_response=credits%2Cimages%2Cvideos%2Cexternal_ids",
     "/person/12?append_to_response=combined_credits%2Cexternal_ids",
@@ -52,6 +52,11 @@ test("rejects unsupported shapes without calling upstream", async () => {
   const { calls, handler } = fixture();
   const cases = [
     [req("/tmdb/3/account/4"), 404],
+    [req("/tmdb/3/collection/0"), 404],
+    [req("/tmdb/3/collection/0726871"), 404],
+    [req("/tmdb/3/collection/726871/images"), 404],
+    [req("/tmdb/3/collection/726871?language=en-US"), 400],
+    [req("/tmdb/3/collection/726871", { method: "POST" }), 405],
     [req("/tmdb/3/movie/11?api_key=placeholder"), 400],
     [req("/tmdb/3/search/multi?query=Example&page=501&include_adult=false"), 400],
     [req("/tmdb/3/search/multi?query=Example&page=1&page=2&include_adult=false"), 400],

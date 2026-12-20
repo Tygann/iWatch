@@ -56,6 +56,21 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
     let watchAvailability: WatchAvailability?
     let certification: String?
     let videos: [Video]
+    var collectionID: Int? = nil
+    var seriesCounts: SeriesCounts? = nil
+
+    struct SeriesCounts: Equatable, Sendable {
+        let seasons: Int
+        let episodes: Int
+
+        init?(seasons: Int?, episodes: Int?) {
+            guard let seasons, seasons > 0, let episodes, episodes > 0 else { return nil }
+            self.seasons = seasons
+            self.episodes = episodes
+        }
+
+        var caption: String { episodes == 1 ? "1 Episode" : "\(episodes) Episodes" }
+    }
 
     var trailer: Video? {
         videos.first {
@@ -630,5 +645,29 @@ struct LibraryCounts: Equatable, Sendable {
     }
     var progressDescription: String {
         showsInProgress == 0 ? "No shows in progress" : "\(showsInProgress.formatted()) \(showsInProgress == 1 ? "show" : "shows") in progress"
+    }
+}
+
+struct MovieCollection: Equatable, Sendable {
+    struct Part: Equatable, Identifiable, Sendable {
+        let id: Int
+        let title: String
+        let posterPath: String?
+        let releaseDay: String?
+
+        var mediaID: MediaID { MediaID(kind: .movie, id: id) }
+
+        func releaseLabel(today: String) -> String {
+            guard let releaseDay else { return "TBA" }
+            if releaseDay > today { return "Upcoming · " + String(releaseDay.prefix(4)) }
+            return String(releaseDay.prefix(4))
+        }
+    }
+
+    let name: String
+    let parts: [Part]
+
+    func otherMovies(excluding movieID: Int) -> [Part] {
+        parts.filter { $0.id != movieID }
     }
 }

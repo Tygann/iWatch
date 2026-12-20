@@ -46,6 +46,32 @@ final class MediaDetailScreenModel {
     var loadingSeasons: Set<Int> = []
     var seasonErrors: [Int: String] = [:]
     var supplementaryDetails: MediaSupplementaryDetails?
+    var movieCollection: MovieCollection?
+    var watchedCollectionParts: Set<Int> = []
+
+    var collectionID: Int? {
+        guard ref.kind == .movie, let id = supplementaryDetails?.collectionID, id > 0 else { return nil }
+        return id
+    }
+
+    func loadMovieCollection() async {
+        guard let id = collectionID else { return }
+        guard let collection = try? await contentRepository.movieCollection(id: id),
+              !Task.isCancelled, collectionID == id else { return }
+        movieCollection = collection
+        await refreshCollectionWatchedState()
+    }
+
+    func refreshCollectionWatchedState() async {
+        guard let collection = movieCollection else { return }
+        var watched: Set<Int> = []
+        for part in collection.otherMovies(excluding: ref.tmdbID) {
+            guard !Task.isCancelled else { return }
+            if await libraryRepository.latestWatchEventID(for: part.mediaID) != nil { watched.insert(part.id) }
+        }
+        guard !Task.isCancelled, movieCollection == collection else { return }
+        watchedCollectionParts = watched
+    }
     var watchConfirmation: EpisodeWatchConfirmation?
 
     var isMovieWatched: Bool {
@@ -824,11 +850,13 @@ private struct MediaDetailBody: View {
                 // The detail disappeared or its layout moved during the animation.
             }
         }
+        .task(id: model.collectionID) { await model.loadMovieCollection() }
         .task(id: session.libraryRevision) {
             guard observedLibraryRevision != session.libraryRevision else { return }
             observedLibraryRevision = session.libraryRevision
             if case .loaded = model.loadState {
                 await model.refreshLibraryState()
+                await model.refreshCollectionWatchedState()
             }
         }
         .confirmationDialog(
@@ -1180,6 +1208,8 @@ private struct MediaDetailBody: View {
         whereToWatchSection(rail: rail)
             .modifier(detailEntranceAppearance)
         seasonsSection(details, rail: rail)
+            .modifier(detailEntranceAppearance)
+        collectionSection(rail: rail)
             .modifier(detailEntranceAppearance)
         creditsSection(rail: rail)
             .modifier(detailEntranceAppearance)
@@ -1569,6 +1599,10 @@ private struct MediaDetailBody: View {
             metrics.append(.text(title: "STATUS", value: status, caption: "Series"))
         }
 
+        if details.mediaID.kind == .show, let counts = model.supplementaryDetails?.seriesCounts {
+            metrics.append(.text(title: "SEASONS", value: "\(counts.seasons)", caption: counts.caption))
+        }
+
         let genres = details.genres.filter { !$0.isEmpty }
         if let primary = genres.first {
             let remaining = genres.count - 2
@@ -1954,6 +1988,61 @@ private struct MediaDetailBody: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(Rectangle())
+    }
+
+    // MARK: - Movie Collection
+    @ViewBuilder
+    private func collectionSection(rail: DetailRailLayout) -> some View {
+        if let collection = model.movieCollection {
+            let parts = collection.otherMovies(excluding: model.ref.tmdbID)
+            if !parts.isEmpty {
+                let today = DateFormatters.tmdbYMD.string(from: .now)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(collection.name.isEmpty ? "Collection" : collection.name)
+                        .font(.title3.bold())
+                        .accessibilityIdentifier("movie-collection-heading")
+                    DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(parts) { part in
+                                collectionTile(part, today: today)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func collectionTile(_ part: MovieCollection.Part, today: String) -> some View {
+        let watched = model.watchedCollectionParts.contains(part.id)
+        let release = part.releaseLabel(today: today)
+        let label = VStack(alignment: .leading, spacing: 5) {
+            PosterImage(path: part.posterPath, width: 100)
+            Text(part.title).font(.caption).lineLimit(2)
+            Text(release).font(.caption2).foregroundStyle(.secondary)
+            if watched {
+                Label("Watched", systemImage: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 100, alignment: .leading)
+
+        Group {
+            if usesNativeArtworkCrossfade, let openArtworkDetail {
+                Button {
+                    openArtworkDetail(ArtworkDetailRoute(destination: .media(part.mediaID)))
+                } label: { label }
+            } else {
+                NavigationLink {
+                    MediaDetailView(ref: part.mediaID, fadesInFromPoster: true)
+                } label: { label }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([part.title, release, watched ? "Watched" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityIdentifier("movie-collection-part-\(part.id)")
     }
 
     // MARK: - Credits Section

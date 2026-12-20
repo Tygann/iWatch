@@ -21,6 +21,12 @@ final class TMDbService {
                             as: TMDbMovieDetailsDTO.self)
     }
 
+    func movieCollection(id: Int) async throws -> MovieCollection {
+        let dto = try await api.fetch(route("/collection/\(id)"), as: TMDbMovieCollectionDTO.self)
+        guard dto.id == id else { throw AppError.unknown("Catalog response used a different collection ID.") }
+        return TMDbMappers.movieCollection(dto)
+    }
+
     // MARK: - TV
     func showDetails(id: Int) async throws -> TMDbShowDetailsDTO {
         try await api.fetch(route("/tv/\(id)"), as: TMDbShowDetailsDTO.self)

@@ -270,8 +270,27 @@ final class LibraryRepository {
         }
     }
 
+    func movieCollection(id: Int) async throws -> MovieCollection {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id == 88 {
+            return .init(name: "Fixture Collection", parts: [
+                .init(id: 102, title: "UI Test Watched Movie", posterPath: nil, releaseDay: "2022-08-12"),
+                .init(id: 101, title: "UI Test Movie", posterPath: nil, releaseDay: "2024-03-01"),
+                .init(id: 103, title: "Fixture Future Movie", posterPath: nil, releaseDay: nil)
+            ])
+        }
+        #endif
+        return try await tmdb.movieCollection(id: id)
+    }
+
     func supplementaryDetails(for id: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
-        try await tmdb.supplementaryDetails(for: id, regionCode: regionCode)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id.kind == .movie,
+           id.tmdbID == 101 || id.tmdbID == 102 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [], collectionID: 88)
+        }
+        #endif
+        return try await tmdb.supplementaryDetails(for: id, regionCode: regionCode)
     }
 
     func cachedEpisodes(for showID: MediaID, seasonNumber: Int) async throws -> [EpisodeDetails] {

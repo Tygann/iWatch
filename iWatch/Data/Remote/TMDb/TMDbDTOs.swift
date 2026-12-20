@@ -312,6 +312,13 @@ struct TMDbMediaSupplementaryDTO: Decodable {
     let watchProviders: WatchProviders?
     let releaseDates: MovieReleaseDates?
     let contentRatings: TVContentRatings?
+    let belongsToCollection: CollectionReference?
+    let numberOfSeasons: Int?
+    let numberOfEpisodes: Int?
+
+    struct CollectionReference: Decodable {
+        let id: Int
+    }
 
     enum CodingKeys: String, CodingKey {
         case credits
@@ -320,5 +327,23 @@ struct TMDbMediaSupplementaryDTO: Decodable {
         case watchProviders = "watch/providers"
         case releaseDates
         case contentRatings
+        case belongsToCollection
+        case numberOfSeasons
+        case numberOfEpisodes
     }
+}
+
+struct TMDbMovieCollectionDTO: Decodable {
+    struct Part: Decodable {
+        let id: Int?
+        let title: String?
+        let posterPath: String?
+        let releaseDate: String?
+        let mediaType: String?
+        let adult: Bool?
+    }
+
+    let id: Int
+    let name: String?
+    let parts: [Part]
 }

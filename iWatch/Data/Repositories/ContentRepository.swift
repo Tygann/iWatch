@@ -15,6 +15,26 @@ final class ContentRepository {
     private var recentSupplementary: [String: (details: MediaSupplementaryDetails, expires: Date)] = [:]
     private var supplementaryRequests: [String: Task<MediaSupplementaryDetails, Error>] = [:]
 
+    private var collections: [Int: (collection: MovieCollection, expires: Date)] = [:]
+    private var collectionRequests: [Int: Task<MovieCollection, Error>] = [:]
+
+    func movieCollection(id: Int) async throws -> MovieCollection {
+        if let cached = collections[id], cached.expires > .now { return cached.collection }
+        if let pending = collectionRequests[id] { return try await pending.value }
+        let request = Task {
+            defer { collectionRequests.removeValue(forKey: id) }
+            let collection = try await library.movieCollection(id: id)
+            if collections.count >= Self.supplementaryLimit,
+               let oldest = collections.min(by: { $0.value.expires < $1.value.expires })?.key {
+                collections.removeValue(forKey: oldest)
+            }
+            collections[id] = (collection, Date().addingTimeInterval(Self.supplementaryLifetime))
+            return collection
+        }
+        collectionRequests[id] = request
+        return try await request.value
+    }
+
     static var currentRegion: String { Locale.current.region?.identifier ?? "US" }
 
     private func supplementaryKey(for ref: MediaID, regionCode: String) -> String {

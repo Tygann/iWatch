@@ -995,6 +995,35 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testMovieCollectionOpensSiblingAndReturnsToOriginalDetail() throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the shared crossfade cover") }
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_COLLECTION"]
+        app.launch()
+        let original = app.buttons["UI Test Movie"]
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        original.tap()
+
+        let sibling = app.buttons["movie-collection-part-102"]
+        for _ in 0..<5 where !sibling.isHittable { app.swipeUp() }
+        XCTAssertTrue(sibling.isHittable)
+        XCTAssertTrue(app.staticTexts["movie-collection-heading"].exists)
+        XCTAssertFalse(app.buttons["movie-collection-part-101"].exists)
+        let watched = NSPredicate(format: "label CONTAINS %@", "Watched")
+        expectation(for: watched, evaluatedWith: sibling)
+        waitForExpectations(timeout: 5)
+        sibling.tap()
+
+        let destination = app.staticTexts["UI Test Watched Movie"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 8))
+        let close = app.buttons.matching(identifier: "movie-detail-close").allElementsBoundByIndex.last
+        let closeButton = try XCTUnwrap(close)
+        XCTAssertTrue(closeButton.isHittable)
+        closeButton.tap()
+        XCTAssertTrue(sibling.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_SEEDED_EPISODE_DETAILS"]
