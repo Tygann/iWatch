@@ -214,8 +214,16 @@ private final class ProviderResultsModel {
     var mediaScope: ProviderMediaScope = .all
     var offerType: ProviderOfferType = .stream
     var items: [SearchItem] = []
+    var recentItems: [SearchItem] = []
     var isLoading = true
+    private(set) var isLoadingMore = false
     var errorText: String?
+    private(set) var loadMoreError: String?
+    private(set) var mayAutoLoadMore = true
+    private var pageState = ProviderPagingState()
+    private var generation = UUID()
+    private var loadedFilter: String?
+    private var recentGeneration = UUID()
 
     init(
         providerID: Int,
@@ -230,64 +238,115 @@ private final class ProviderResultsModel {
     }
 
     func load() async {
+        let request = UUID()
+        generation = request
+        loadedFilter = filterID
+        isLoading = true
+        isLoadingMore = false
+        errorText = nil
+        loadMoreError = nil
+        mayAutoLoadMore = true
+        pageState = ProviderPagingState()
+        items = []
+
         #if DEBUG
-        if ProviderHeaderTestFixture.isEnabled {
+        if ProviderHeaderTestFixture.isEnabled && !ProviderHeaderTestFixture.pagingEnabled {
+            loadedFilter = nil
             items = ProviderHeaderTestFixture.items
             isLoading = false
             return
         }
         #endif
-        let requestedScope = mediaScope
-        let requestedOfferType = offerType
-        isLoading = true
-        errorText = nil
-
-        do {
-            let loadedItems: [SearchItem]
-            switch requestedScope {
-            case .all:
-                async let movies = repository.discover(
-                    kind: .movie,
-                    providerID: providerID,
-                    offerType: requestedOfferType,
-                    regionCode: regionCode
-                )
-                async let shows = repository.discover(
-                    kind: .show,
-                    providerID: providerID,
-                    offerType: requestedOfferType,
-                    regionCode: regionCode
-                )
-                loadedItems = try await interleaved(movies, shows)
-            case .movies:
-                loadedItems = try await repository.discover(
-                    kind: .movie,
-                    providerID: providerID,
-                    offerType: requestedOfferType,
-                    regionCode: regionCode
-                )
-            case .shows:
-                loadedItems = try await repository.discover(
-                    kind: .show,
-                    providerID: providerID,
-                    offerType: requestedOfferType,
-                    regionCode: regionCode
-                )
-            }
-
-            guard !Task.isCancelled, requestedScope == mediaScope, requestedOfferType == offerType else { return }
-            items = loadedItems
-        } catch {
-            guard !error.isCancelled else { return }
-            guard requestedScope == mediaScope, requestedOfferType == offerType else { return }
-            items = []
-            errorText = UserFacingError.message(for: error)
-        }
-        guard requestedScope == mediaScope, requestedOfferType == offerType else { return }
-        isLoading = false
+        await loadBatch(request: request, initial: true)
     }
 
+    func loadMore() async {
+        guard !isLoading, !isLoadingMore, hasMore else { return }
+        let request = generation
+        isLoadingMore = true
+        defer { if request == generation { isLoadingMore = false } }
+        await loadBatch(request: request, initial: false)
+    }
+
+    func loadRecent() async {
+        let requestedFilter = filterID
+        let request = UUID()
+        recentGeneration = request
+        recentItems = []
+        #if DEBUG
+        if ProviderHeaderTestFixture.isEnabled && !ProviderHeaderTestFixture.pagingEnabled { return }
+        #endif
+        let window = ProviderReleaseWindow.last30Days()
+        let requestedOffer = offerType
+        async let movies = fetch(kind: .movie, page: mediaScope == .shows ? nil : 1,
+                                 offer: requestedOffer, recent: window)
+        async let shows = fetch(kind: .show, page: mediaScope == .movies ? nil : 1,
+                                offer: requestedOffer, recent: window)
+        let (movie, show) = await (movies, shows)
+        guard !Task.isCancelled, request == recentGeneration, requestedFilter == filterID else { return }
+        let dated = (movie.page?.datedItems ?? []) + (show.page?.datedItems ?? [])
+        var seen = Set<MediaID>()
+        recentItems = Array(dated.sorted {
+            if $0.date != $1.date { return $0.date > $1.date }
+            if $0.item.title != $1.item.title { return $0.item.title < $1.item.title }
+            if $0.item.kind != $1.item.kind { return $0.item.kind.rawValue < $1.item.kind.rawValue }
+            return $0.item.id < $1.item.id
+        }.filter { seen.insert($0.item.mediaID).inserted }.prefix(16).map(\.item))
+    }
+
+    private func loadBatch(request: UUID, initial: Bool) async {
+        let requestedFilter = filterID
+        let requestedOffer = offerType
+        async let movies = fetch(kind: .movie, page: nextPage(.movie), offer: requestedOffer)
+        async let shows = fetch(kind: .show, page: nextPage(.show), offer: requestedOffer)
+        let (movie, show) = await (movies, shows)
+        guard request == generation, requestedFilter == filterID, !Task.isCancelled else { return }
+        let countBeforeMerge = items.count
+        pageState.merge(movie: movie.page, show: show.page)
+        items = pageState.items
+        let failure = movie.error ?? show.error
+        isLoading = false
+        if initial, items.isEmpty, let failure {
+            errorText = failure
+        } else {
+            loadMoreError = failure
+        }
+        // A repeated/empty page should never loop just because the footer is still visible.
+        mayAutoLoadMore = items.count > countBeforeMerge && failure == nil
+    }
+
+    private func nextPage(_ kind: MediaKind) -> Int? {
+        if kind == .movie && mediaScope == .shows { return nil }
+        if kind == .show && mediaScope == .movies { return nil }
+        return pageState.nextPage(kind)
+    }
+
+    private struct PageOutcome: Sendable {
+        var page: ProviderDiscoveryPage?
+        var error: String?
+    }
+
+    private func fetch(
+        kind: MediaKind, page: Int?, offer: ProviderOfferType, recent: ProviderReleaseWindow? = nil
+    ) async -> PageOutcome {
+        guard let page else { return PageOutcome() }
+        #if DEBUG
+        if ProviderHeaderTestFixture.pagingEnabled {
+            return PageOutcome(page: ProviderHeaderTestFixture.discoverPage(kind: kind, page: page, recent: recent))
+        }
+        #endif
+        do {
+            return PageOutcome(page: try await repository.discoverPage(
+                kind: kind, providerID: providerID, offerType: offer, regionCode: regionCode,
+                pageNumber: page, recent: recent))
+        } catch {
+            return PageOutcome(error: error.isCancelled ? nil : UserFacingError.message(for: error))
+        }
+    }
+
+    var hasMore: Bool { loadedFilter == filterID && (nextPage(.movie) != nil || nextPage(.show) != nil) }
     var filterID: String { "\(mediaScope.rawValue)-\(offerType.rawValue)" }
+    var pageID: String { "\(filterID)-\(nextPage(.movie) ?? 0)-\(nextPage(.show) ?? 0)" }
 }
 
 private enum ProviderMediaScope: String, CaseIterable, Identifiable {
@@ -297,17 +356,6 @@ private enum ProviderMediaScope: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
-}
-
-private func interleaved(_ movies: [SearchItem], _ shows: [SearchItem]) -> [SearchItem] {
-    var items: [SearchItem] = []
-    items.reserveCapacity(movies.count + shows.count)
-
-    for index in 0 ..< max(movies.count, shows.count) {
-        if movies.indices.contains(index) { items.append(movies[index]) }
-        if shows.indices.contains(index) { items.append(shows[index]) }
-    }
-    return items
 }
 
 // MARK: - Provider Results Screen
@@ -482,7 +530,9 @@ private struct ProviderResultsBody: View {
         .scrollEdgeEffectHidden(!showsToolbarTitle, for: .top)
         .task(id: model.filterID) {
             guard model.loadsRemotely else { return }
-            await model.load()
+            async let results: Void = model.load()
+            async let recent: Void = model.loadRecent()
+            _ = await (results, recent)
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -540,22 +590,21 @@ private struct ProviderResultsBody: View {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 180)
         } else if let errorText = model.errorText {
-            ContentUnavailableView("Titles Unavailable", systemImage: "wifi.exclamationmark", description: Text(errorText))
-        } else if model.items.isEmpty {
-            ContentUnavailableView("No Titles", systemImage: "play.tv", description: Text("No \(model.offerType.title.lowercased()) titles were found for this service in \(regionCode)."))
-        } else {
-            MediaPosterGrid(horizontalPadding: 0, rowSpacing: 16) { posterWidth in
-                ForEach(model.items, id: \.mediaID) { item in
-                    DiscoveryPosterTile(
-                        item: item,
-                        showTitle: true,
-                        showKindBadge: model.mediaScope == .all,
-                        posterWidth: posterWidth
-                    )
-                }
+            RetryUnavailableView(title: "Titles Unavailable", message: errorText) {
+                Task { await model.load() }
             }
-            .padding(.horizontal)
-            .padding(.bottom, 16)
+        } else {
+            recentReleases
+
+            if model.items.isEmpty {
+                ContentUnavailableView("No Titles", systemImage: "play.tv", description: Text("No \(model.offerType.title.lowercased()) titles were found for this service in \(regionCode)."))
+            } else {
+                posterGrid
+            }
+
+            if model.hasMore {
+                paginationFooter
+            }
 
             Text("Availability for \(regionCode). Provider data by JustWatch.")
                 .font(.caption)
@@ -563,6 +612,79 @@ private struct ProviderResultsBody: View {
                 .padding(.horizontal)
                 .padding(.bottom, 24)
         }
+    }
+
+    private var posterGrid: some View {
+        MediaPosterGrid(horizontalPadding: 0, rowSpacing: 16) { posterWidth in
+            ForEach(model.items, id: \.mediaID) { item in
+                DiscoveryPosterTile(
+                    item: item,
+                    showTitle: true,
+                    showKindBadge: model.mediaScope == .all,
+                    posterWidth: posterWidth
+                )
+            }
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 16)
+    }
+
+    @ViewBuilder private var recentReleases: some View {
+        if !model.recentItems.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Recent Releases")
+                    .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal)
+                Text("Movies released or series premiered in the past 30 days.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(model.recentItems, id: \.mediaID) { item in
+                            DiscoveryPosterTile(item: item, showTitle: true, showKindBadge: model.mediaScope == .all,
+                                                posterWidth: 100)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 18)
+        }
+    }
+
+    @ViewBuilder private var paginationFooter: some View {
+        if let message = model.loadMoreError {
+            RecoveryNotice(message: message) { Task { await model.loadMore() } }
+                .padding(.horizontal)
+        } else if !model.mayAutoLoadMore {
+            Button("Load More") { Task { await model.loadMore() } }
+                .padding(.bottom, 12)
+        } else {
+            ProviderPageSentinel(isLoading: model.isLoadingMore, load: model.loadMore)
+                .id(model.pageID)
+        }
+    }
+}
+
+private struct ProviderPageSentinel: View {
+    let isLoading: Bool
+    let load: () async -> Void
+    @State private var isNearBottom = false
+
+    var body: some View {
+        Color.clear
+            .frame(height: 44)
+            .overlay(alignment: .top) {
+                if isLoading { ProgressView().padding(.top, 8) }
+            }
+            .onScrollVisibilityChange(threshold: 0.3) { isNearBottom = $0 }
+            .task(id: isNearBottom) {
+                if isNearBottom { await load() }
+            }
     }
 }
 
@@ -618,6 +740,24 @@ private struct ProviderResultsHeader: View {
 enum ProviderHeaderTestFixture {
     static var isEnabled: Bool {
         ProcessInfo.processInfo.arguments.contains("UITEST_PROVIDER_HEADER")
+    }
+
+    static var pagingEnabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("UITEST_PROVIDER_PAGINATION")
+    }
+
+    static func discoverPage(kind: MediaKind, page: Int, recent: ProviderReleaseWindow?) -> ProviderDiscoveryPage {
+        if let recent {
+            let title = kind == .movie ? "Recent Fixture Movie" : "Recent Fixture Show"
+            let item = SearchItem(id: 9_001, kind: kind, title: title, posterPath: nil, year: "2026")
+            return .init(items: [item], nextPage: nil, datedItems: [.init(item: item, date: recent.end)])
+        }
+        let titles = (1...18).map {
+            SearchItem(id: page * 2_000 + $0, kind: kind,
+                       title: "\(kind == .movie ? "Movie" : "Show") Page \(page) Title \($0)",
+                       posterPath: nil, year: "2026")
+        }
+        return .init(items: titles, nextPage: page == 1 ? 2 : nil, datedItems: [])
     }
 
     static let provider = DiscoveryProvider(
@@ -722,6 +862,7 @@ private struct ProviderResultsPreview: View {
             loadsRemotely: false
         )
         model.items = ProviderPreviewFixtures.items
+        model.recentItems = Array(ProviderPreviewFixtures.items.prefix(2))
         model.isLoading = false
         self.container = container
         self.provider = provider

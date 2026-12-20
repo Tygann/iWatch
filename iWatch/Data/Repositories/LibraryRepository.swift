@@ -127,6 +127,17 @@ final class LibraryRepository {
         return items
     }
 
+    func discoverPage(
+        kind: MediaKind, providerID: Int, offerType: ProviderOfferType, regionCode: String,
+        pageNumber: Int, recent: ProviderReleaseWindow? = nil
+    ) async throws -> ProviderDiscoveryPage {
+        let result = try await tmdb.discoverPage(kind: kind, providerID: providerID, offerType: offerType,
+                                                regionCode: regionCode, pageNumber: pageNumber, recent: recent)
+        try Task.checkCancellation()
+        try cacheSearchItems(result.items)
+        return result
+    }
+
     // MARK: Details
 
     func cachedBackdropPath(for id: MediaID) async throws -> String? {

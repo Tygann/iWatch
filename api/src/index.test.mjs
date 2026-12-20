@@ -102,3 +102,43 @@ test("health reports configuration without contacting TMDB", async () => {
   assert.equal((await handler(req("/health"), {})).status, 503);
   assert.equal(calls.length, 0);
 });
+
+test("accepts bounded regional provider pages and release windows", async () => {
+  const { calls, handler } = fixture();
+  const filters = "include_adult=false&watch_region=GB&with_watch_providers=8&with_watch_monetization_types=rent";
+  for (const [kind, order, filtersToAdd] of [
+    ["movie", "popularity.desc", "page=500"],
+    ["tv", "popularity.desc", "page=2"],
+    ["movie", "primary_release_date.desc", "primary_release_date.gte=2026-02-01&primary_release_date.lte=2026-03-02"],
+    ["tv", "first_air_date.desc", "first_air_date.gte=2024-02-01&first_air_date.lte=2024-02-29"],
+  ]) {
+    const response = await handler(req(`/tmdb/3/discover/${kind}?${filters}&sort_by=${order}&${filtersToAdd}`), env);
+    assert.equal(response.status, 200);
+    assert.equal(calls.at(-1).url.searchParams.get("watch_region"), "GB");
+    assert.equal(calls.at(-1).url.searchParams.get("with_watch_providers"), "8");
+    assert.equal(calls.at(-1).url.searchParams.get("with_watch_monetization_types"), "rent");
+    for (const [key, value] of new URLSearchParams(filtersToAdd)) {
+      assert.equal(calls.at(-1).url.searchParams.get(key), value);
+    }
+  }
+});
+test("rejects unknown, unbounded or invalid provider discovery parameters", async () => {
+  const { calls, handler } = fixture();
+  const filters = "include_adult=false&watch_region=US&with_watch_providers=8&with_watch_monetization_types=buy";
+  for (const tail of [
+    "sort_by=popularity.desc&page=0",
+    "sort_by=popularity.desc&page=501",
+    "sort_by=popularity.desc&page=2&page=3",
+    "sort_by=popularity.desc&page=2&with_genres=1",
+    "sort_by=primary_release_date.desc&first_air_date.gte=2026-02-01&first_air_date.lte=2026-02-10",
+    "sort_by=primary_release_date.desc&primary_release_date.gte=2026-02-01",
+    "sort_by=primary_release_date.desc&primary_release_date.gte=2026-02-30&primary_release_date.lte=2026-03-02",
+    "sort_by=primary_release_date.desc&primary_release_date.gte=2026-03-10&primary_release_date.lte=2026-03-01",
+    "sort_by=primary_release_date.desc&primary_release_date.gte=2026-02-01&primary_release_date.lte=2026-03-03",
+    "sort_by=primary_release_date.desc&primary_release_date.gte=2026-02-01&primary_release_date.lte=2026-02-10&page=2",
+  ]) {
+    const response = await handler(req(`/tmdb/3/discover/movie?${filters}&${tail}`), env);
+    assert.equal(response.status, 400, tail);
+  }
+  assert.equal(calls.length, 0);
+});

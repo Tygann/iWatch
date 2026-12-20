@@ -421,6 +421,31 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsProviderGridLoadsNextPageAndShowsRecentReleaseRail() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_PROVIDER_PAGINATION"]
+        app.launch()
+        let nativeSearch = app.tabBars.buttons["Search"]
+        let search = nativeSearch.exists ? nativeSearch : app.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+
+        let provider = app.buttons["Fixture Service"]
+        XCTAssertTrue(provider.waitForExistence(timeout: 5))
+        provider.tap()
+        XCTAssertTrue(app.staticTexts["Recent Releases"].waitForExistence(timeout: 8))
+        let scroll = app.scrollViews["provider-results-scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Movie Page 2 Title 1")).firstMatch
+        for _ in 0..<10 {
+            if next.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertTrue(next.isHittable)
+    }
+
+    @MainActor
     func testWideCatalogMoviesAndShowsUseSharedDetailLayout() throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the automatic media presentation") }
         let device = XCUIDevice.shared

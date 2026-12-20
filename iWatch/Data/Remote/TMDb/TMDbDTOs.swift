@@ -201,6 +201,8 @@ struct TMDbMultiSearchItemDTO: Decodable {
 
 struct TMDbTrendingPageDTO: Decodable {
     let results: [TMDbTrendingItemDTO]
+    let page: Int?
+    let totalPages: Int?
 }
 
 struct TMDbTrendingItemDTO: Decodable {
