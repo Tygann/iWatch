@@ -214,13 +214,23 @@ enum FriendsTicketQR {
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
 
-        // Keep four white modules beyond every edge even when the ticket is tinted.
-        let extent = output.extent.insetBy(dx: -4, dy: -4)
-        let white = CIImage(color: .white).cropped(to: extent)
-        let padded = output.composited(over: white).cropped(to: extent)
-        let scale: CGFloat = 10
-        let scaled = padded.transformed(by: .init(scaleX: scale, y: scale))
-        return CIContext().createCGImage(scaled, from: scaled.extent)
+        // Rasterize one pixel per module first. An opaque RGB bitmap avoids
+        // fractional interpolation and leaves four real white modules on every edge.
+        guard let modules = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        let scale = 10
+        let inset = 4 * scale
+        let width = modules.width * scale + 2 * inset
+        let height = modules.height * scale + 2 * inset
+        guard let bitmap = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        bitmap.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        bitmap.interpolationQuality = .none
+        bitmap.setShouldAntialias(false)
+        bitmap.draw(modules, in: CGRect(x: inset, y: inset, width: modules.width * scale, height: modules.height * scale))
+        return bitmap.makeImage()
     }
 }
 

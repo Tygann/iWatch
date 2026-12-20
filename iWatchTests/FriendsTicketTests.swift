@@ -1,7 +1,7 @@
 import AVFoundation
+import CoreImage
 import Testing
 import UIKit
-import Vision
 @testable import iWatch
 
 @MainActor
@@ -16,7 +16,8 @@ struct FriendsTicketTests {
             let design = FriendsTicketDesign(name: "Alex Example with a Longer Name",
                                             handle: "alex.example",
                                             avatar: nil, url: url, accent: accent)
-            let export = try #require(design.render()?.cgImage)
+            let png = try #require(design.render()?.pngData())
+            let export = try #require(UIImage(data: png)?.cgImage)
             try expectQRCode(export, contains: url)
         }
     }
@@ -31,10 +32,17 @@ struct FriendsTicketTests {
         #expect(FriendsScannerAvailability(authorization: .authorized, supported: true, available: false) == .unavailable)
     }
 
+    // Simulators do not always return Vision barcode observations. Still decode
+    // the actual artwork independently, including the complete exported PNG.
     private func expectQRCode(_ image: CGImage, contains url: URL) throws {
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        #expect(request.results?.map(\.payloadStringValue) == [url.absoluteString])
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        let detector = try #require(CIDetector(
+            ofType: CIDetectorTypeQRCode,
+            context: context,
+            options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+        ))
+        let features = detector.features(in: CIImage(cgImage: image))
+        let values: [String] = features.compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+        #expect(values == [url.absoluteString])
     }
 }
