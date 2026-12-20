@@ -177,7 +177,7 @@ nonisolated struct FriendWatch: Codable, Equatable, Hashable, Identifiable, Send
             kind = .episode
             self.season = season
             self.episode = episode
-        case .show:
+        case .show, .person:
             return nil
         }
         guard tmdbID > 0 else { return nil }

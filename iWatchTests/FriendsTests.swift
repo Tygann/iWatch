@@ -66,7 +66,8 @@ struct FriendsTests {
             event(ep, latest, showID: show, season: 2, episode: 5),
             event(ep, latest, showID: nil, season: 2, episode: 5),
             event(movie, latest.addingTimeInterval(-10)),
-            event(show, latest)
+            event(show, latest),
+            event(MediaID(kind: .person, id: 3), latest)
         ])
         #expect(items.count == 3)
         let first = try #require(items.first)
