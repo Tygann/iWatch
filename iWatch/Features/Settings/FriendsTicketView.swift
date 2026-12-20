@@ -132,49 +132,48 @@ struct FriendsTicketArtwork: View {
     let design: FriendsTicketDesign
 
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 10) {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
                 Label("iWatch", systemImage: "ticket")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
-                AccountAvatar(localPhoto: design.avatar, size: 58)
+                AccountAvatar(localPhoto: design.avatar, size: 48)
                 Text(design.name)
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
+                    .font(.title3.bold())
                     .lineLimit(2)
                     .accessibilityIdentifier("friend-ticket-display-name")
                 Text("@\(design.handle)")
                     .font(.subheadline.monospaced())
                     .foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 18)
+            .layoutPriority(1)
 
-            ticketSeam
-
-            VStack(spacing: 9) {
+            VStack(spacing: 7) {
                 if let qr = FriendsTicketQR.image(for: design.url) {
                     Image(decorative: qr, scale: 1)
                         .interpolation(.none)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 148, height: 148)
+                        .frame(width: 88, height: 88)
                         .background(.white)
-                        .environment(\.colorScheme, .light)
                         .accessibilityHidden(true)
                 }
-                Text("Scan to send a friend request")
-                    .font(.footnote.weight(.medium))
+                Text("Scan to add")
+                    .font(.caption2.weight(.semibold))
                     .multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 18)
+            .frame(width: 106)
+            .frame(maxHeight: .infinity)
+            .padding(.vertical, 12)
             .background(.black.opacity(0.15))
+            .overlay(alignment: .leading) { ticketSeam }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(.white)
         .background(
             LinearGradient(colors: [design.accent.color, design.accent.color.opacity(0.91)],
@@ -185,25 +184,22 @@ struct FriendsTicketArtwork: View {
     }
 
     private var ticketSeam: some View {
-        Rectangle()
-            .fill(.clear)
-            .frame(height: 1)
-            .overlay {
-                Path { path in
-                    path.move(to: .init(x: 0, y: 0.5))
-                    path.addLine(to: .init(x: 500, y: 0.5))
-                }
-                .stroke(.white.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                .padding(.horizontal, 12)
-                .clipped()
+        GeometryReader { geometry in
+            Path { path in
+                path.move(to: .init(x: 7, y: 8))
+                path.addLine(to: .init(x: 7, y: geometry.size.height - 8))
             }
-            .overlay(alignment: .leading) {
-                Circle().fill(Color(uiColor: .systemBackground)).frame(width: 16, height: 16).offset(x: -8)
-            }
-            .overlay(alignment: .trailing) {
-                Circle().fill(Color(uiColor: .systemBackground)).frame(width: 16, height: 16).offset(x: 8)
-            }
-            .accessibilityHidden(true)
+            .stroke(.white.opacity(0.38), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+        }
+        .frame(width: 14)
+        .overlay(alignment: .top) {
+            Circle().fill(Color(uiColor: .systemBackground)).frame(width: 14, height: 14).offset(y: -7)
+        }
+        .overlay(alignment: .bottom) {
+            Circle().fill(Color(uiColor: .systemBackground)).frame(width: 14, height: 14).offset(y: 7)
+        }
+        .offset(x: -7)
+        .accessibilityHidden(true)
     }
 }
 
