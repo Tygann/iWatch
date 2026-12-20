@@ -1614,13 +1614,18 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(custom.isHittable)
         custom.tap()
 
-        let amount = app.textFields["Custom reminder amount"]
+        // LabeledContent adds “Amount” to the field’s accessibility label on iPhone.
+        let amount = app.textFields.matching(
+            NSPredicate(format: "label CONTAINS %@", "Custom reminder amount")
+        ).firstMatch
         if !app.navigationBars["Notifications"].waitForExistence(timeout: 2) {
             let back = app.navigationBars.buttons["Notifications"]
             XCTAssertTrue(back.waitForExistence(timeout: 5))
             back.tap()
         }
         XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        reveal(amount, in: app)
+        XCTAssertTrue(amount.isHittable)
         let unit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unit'")).firstMatch
         reveal(unit, in: app)
         XCTAssertTrue(unit.isHittable)
