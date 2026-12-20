@@ -9,7 +9,7 @@ struct FriendsView: View {
         Group {
             if let owner = account.userID, let service = account.friendsService {
                 FriendsListView(model: FriendsScreenModel(account: account, service: service, owner: owner),
-                                initialTarget: initialTarget, avatar: account.photo)
+                                initialTarget: initialTarget, account: account)
                     .id(owner)
             } else {
                 ContentUnavailableView("Sign in to use Friends", systemImage: "person.2")
@@ -23,10 +23,10 @@ private struct FriendsListView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State var model: FriendsScreenModel
     let initialTarget: FriendsRequestTarget?
-    let avatar: Data?
+    let account: AccountSession
 
-    @State private var handle = ""
     @State private var showAdd = false
+    @State private var showAccountSetup = false
     @State private var didPresentInvite = false
     @State private var pendingAction: FriendAction?
 
@@ -44,24 +44,12 @@ private struct FriendsListView: View {
         List {
             if model.ownCard == nil, model.didLoad, model.error == nil {
                 Section {
-                    TextField("Username", text: $handle)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("friends-claim-handle")
-                    Button("Save Username") { Task { await claimHandle() } }
-                        .disabled(FriendHandle.normalized(handle) == nil || model.isBusy)
-                } header: { Text("Choose a Username") }
-                footer: { Text("Friends can find you by this unique username. Your display name stays the same.") }
+                    Button { showAccountSetup = true } label: { Label("Set Up Username in Account", systemImage: "person.crop.circle") }
+                } header: { Text("Username Required") }
+                footer: { Text("Choose a username in Account → Edit before sending or accepting requests.") }
             }
-            if let ownCard = model.ownCard {
+            if model.ownCard != nil {
                 Section {
-                    LabeledContent("Your Username", value: "@\(ownCard.handle)")
-                    NavigationLink {
-                        FriendsTicketDestination(model: model, card: ownCard, avatar: avatar)
-                    } label: {
-                        Label("My iWatch Card", systemImage: "ticket")
-                    }
-                    .accessibilityIdentifier("friends-ticket")
                     Button("Add Friend", systemImage: "person.badge.plus") { showAdd = true }
                         .accessibilityIdentifier("friends-add")
                 }
@@ -98,6 +86,18 @@ private struct FriendsListView: View {
         .refreshable { await refresh() }
         .sheet(isPresented: $showAdd, onDismiss: { Task { await refresh() } }) {
             AddFriendView(model: model, initialTarget: didPresentInvite ? initialTarget : nil)
+        }
+        .sheet(isPresented: $showAccountSetup, onDismiss: {
+            Task { await refresh(); showPendingInvite() }
+        }) {
+            NavigationStack {
+                AccountView(account: account)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { showAccountSetup = false }
+                        }
+                    }
+            }
         }
         .alert(item: $pendingAction) { action in
             switch action {
@@ -160,6 +160,7 @@ private struct FriendsListView: View {
     private func incomingActions(_ connection: FriendConnection) -> some View {
         Button("Accept") { pendingAction = .accept(connection) }
             .buttonStyle(.borderedProminent)
+            .disabled(model.ownCard == nil)
         Button("Decline", role: .destructive) {
             Task { if await model.respond(connection, accept: false) { await refresh() } }
         }
@@ -178,11 +179,6 @@ private struct FriendsListView: View {
         await model.refresh()
     }
 
-    private func claimHandle() async {
-        await model.setHandle(handle)
-        showPendingInvite()
-    }
-
     private func showPendingInvite() {
         guard initialTarget != nil, model.ownCard != nil, !didPresentInvite else { return }
         didPresentInvite = true
@@ -190,7 +186,7 @@ private struct FriendsListView: View {
     }
 }
 
-private struct FriendsTicketDestination: View {
+struct FriendsTicketDestination: View {
     let model: FriendsScreenModel
     let card: FriendCard
     let avatar: Data?
@@ -248,35 +244,13 @@ private struct AddFriendView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Invite") {
-                    Button("Scan iWatch Card", systemImage: "qrcode.viewfinder") { showScanner = true }
-                        .accessibilityIdentifier("friends-scan-card")
-                    if let shareText {
-                        ShareLink(item: shareText) { Label("Share Invite", systemImage: "square.and.arrow.up") }
-                    } else {
-                        Button("Create Invite", systemImage: "link") {
-                            Task {
-                                guard let invite = await model.invite(), let url = invite.url else { return }
-                                shareText = "Add me on iWatch: \(url.absoluteString)\nIf the link doesn’t open iWatch, use invite code \(invite.token) in Friends."
-                            }
-                        }
-                    }
-                    TextField("Invite Link, Code, or Card Link", text: $invite)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Open Invite") {
-                        if let target = FriendsRequestTarget.link(invite) {
-                            Task { await find(target) }
-                        }
-                    }
-                    .disabled(FriendsRequestTarget.link(invite) == nil)
-                }
                 Section("Find by Username") {
                     TextField("@username", text: $handle)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("friends-lookup-handle")
-                    Button("Find") {
-                        if let handle = FriendHandle.normalized(handle) { Task { await find(.handle(handle)) } }
-                    }
+                        .submitLabel(.search)
+                        .onSubmit(searchByUsername)
+                    Button("Find Username", systemImage: "magnifyingglass") { searchByUsername() }
                     .disabled(FriendHandle.normalized(handle) == nil)
                 }
                 if let match {
@@ -289,6 +263,30 @@ private struct AddFriendView: View {
                     }
                 } else if emptyResult {
                     Text("No match. Check the username or request a new invite.").foregroundStyle(.secondary)
+                }
+                Section("Card & Invite") {
+                    Button("Scan iWatch Card", systemImage: "qrcode.viewfinder") { showScanner = true }
+                        .accessibilityIdentifier("friends-scan-card")
+                    if let shareText {
+                        ShareLink(item: shareText) { Label("Share Invite", systemImage: "square.and.arrow.up") }
+                    } else {
+                        Button("Create Invite", systemImage: "link") {
+                            Task {
+                                guard let invite = await model.invite(), let url = invite.url else { return }
+                                shareText = "Add me on iWatch: \(url.absoluteString)\nIf the link doesn’t open iWatch, use invite code \(invite.token) in Friends."
+                            }
+                        }
+                    }
+                }
+                Section("Paste Link or Code") {
+                    TextField("iWatch Link or Invite Code", text: $invite)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Preview Link") {
+                        if let target = FriendsRequestTarget.link(invite) {
+                            Task { await find(target) }
+                        }
+                    }
+                    .disabled(FriendsRequestTarget.link(invite) == nil)
                 }
                 if let error = model.error { Text(error).foregroundStyle(.secondary) }
             }
@@ -319,6 +317,11 @@ private struct AddFriendView: View {
                 Text("Once they accept, you’ll both be able to see each other’s existing and future recent watches.")
             }
         }
+    }
+
+    private func searchByUsername() {
+        guard let handle = FriendHandle.normalized(handle) else { return }
+        Task { await find(.handle(handle)) }
     }
 
     private func find(_ target: FriendsRequestTarget) async {

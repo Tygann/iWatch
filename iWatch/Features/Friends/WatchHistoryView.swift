@@ -178,10 +178,23 @@ private struct WatchHistoryArtwork: View {
         Group {
             if prominent {
                 VStack(alignment: .leading, spacing: AppSpacing.xSmall) {
-                    PosterImage(path: detail?.posterPath, width: 89)
+                    if item.kind == .episode, let still = episodeDetail?.stillPath {
+                        CachedArtworkImage(url: ImageURLBuilder.make(still, size: .posterTile),
+                                           targetSize: CGSize(width: 134, height: 96)) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            PosterImage(path: detail?.posterPath, width: 64)
+                        }
+                        .frame(width: 134, height: 96)
+                        .clipShape(.rect(cornerRadius: PosterImage.defaultCornerRadius))
+                        .accessibilityHidden(true)
+                    } else {
+                        PosterImage(path: detail?.posterPath, width: 64)
+                            .frame(width: 134, height: 96)
+                    }
                     labels
                 }
-                .frame(width: 89, alignment: .leading)
+                .frame(width: 134, alignment: .leading)
             } else {
                 HStack(spacing: AppSpacing.medium) {
                     PosterImage(path: detail?.posterPath, width: 37, cornerRadius: 7)
@@ -196,7 +209,7 @@ private struct WatchHistoryArtwork: View {
             }
         }
         .task(id: item) {
-            guard !prominent, item.kind == .episode else { return }
+            guard item.kind == .episode else { return }
             let ref = EpisodeRef(showId: item.tmdbID, season: item.season, episode: item.episode)
             if let loaded = try? await container.contentRepository.episodeDetails(for: ref), !Task.isCancelled {
                 episodeDetail = loaded
@@ -209,7 +222,7 @@ private struct WatchHistoryArtwork: View {
             Text(title).font(prominent ? .subheadline.weight(.semibold) : .headline)
                 .lineLimit(2)
             Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                .lineLimit(prominent ? 1 : 2)
+                .lineLimit(2)
         }
     }
 }
