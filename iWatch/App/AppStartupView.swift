@@ -4,11 +4,15 @@ import SwiftData
 struct AppStartupView: View {
     @Bindable var startup: AppStartupController
     @State private var pendingWidgetRoute: LibraryWidgetSnapshot.Route?
+    @State private var friendInvite: PendingFriendInvite?
 
     var body: some View {
         Group {
             if let container = startup.container {
                 ReadyAppView(container: container, pendingWidgetRoute: $pendingWidgetRoute)
+                    .sheet(item: $friendInvite) { invite in
+                        FriendInviteDestination(container: container, target: invite.target)
+                    }
             } else if let issue = startup.issue {
                 LibraryRecoveryView(issue: issue) { Task { await startup.open() } }
             } else {
@@ -17,7 +21,11 @@ struct AppStartupView: View {
             }
         }
         .onOpenURL { url in
-            if let route = LibraryWidgetSnapshot.Route(url: url) { pendingWidgetRoute = route }
+            if let target = FriendsRequestTarget.link(url) {
+                friendInvite = PendingFriendInvite(target: target)
+            } else if let route = LibraryWidgetSnapshot.Route(url: url) {
+                pendingWidgetRoute = route
+            }
         }
         .task {
             guard startup.container == nil, startup.issue == nil else { return }
@@ -26,10 +34,43 @@ struct AppStartupView: View {
     }
 }
 
+private struct PendingFriendInvite: Identifiable {
+    let target: FriendsRequestTarget
+    let id = UUID()
+}
+
+private struct FriendInviteDestination: View {
+    @Environment(\.dismiss) private var dismiss
+    let container: AppContainer
+    let target: FriendsRequestTarget
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if container.session.isReadOnlyPreview {
+                    ContentUnavailableView("Friends Unavailable in Preview", systemImage: "person.2")
+                } else if container.account.userID != nil {
+                    FriendsView(account: container.account, initialTarget: target)
+                } else {
+                    AccountView(account: container.account)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+        }
+        .environment(container)
+        .environment(container.session)
+        .environment(container.router)
+        .modelContainer(container.persistence.modelContainer)
+    }
+}
+
 private struct ReadyAppView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(EnglishDubTracking.preferenceKey) private var prefersDubs = false
     @State private var dub = EnglishDubScheduleState.shared
+    @State private var friendsPublisher = FriendsHistoryPublisher()
     @State private var widgetDestination: ReleaseNotificationResponseStore.Destination?
     let container: AppContainer
     @Binding var pendingWidgetRoute: LibraryWidgetSnapshot.Route?
@@ -39,6 +80,13 @@ private struct ReadyAppView: View {
         var scheduleRevision: Int
         var prefersDubs: Bool
         var scenePhase: ScenePhase
+    }
+
+    private struct FriendsRefresh: Equatable {
+        let owner: UUID?
+        let libraryRevision: Int
+        let sharingRevision: Int
+        let active: Bool
     }
 
     var body: some View {
@@ -72,6 +120,16 @@ private struct ReadyAppView: View {
                     repository: container.libraryRepository, revision: container.session.libraryRevision,
                     prefersDubs: prefersDubs
                 )
+            }
+            .task(id: FriendsRefresh(owner: container.account.userID,
+                                     libraryRevision: container.session.libraryRevision,
+                                     sharingRevision: container.account.friendsSharingRevision,
+                                     active: scenePhase == .active)) {
+                guard scenePhase == .active, !container.session.isReadOnlyPreview else { return }
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                await friendsPublisher.refresh(account: container.account) {
+                    try await container.libraryRepository.watchHistoryForSharing()
+                }
             }
             .task {
                 // Opening may finish after the scene's initial active transition.

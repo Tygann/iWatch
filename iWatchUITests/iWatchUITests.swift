@@ -1420,7 +1420,7 @@ final class iWatchUITests: XCTestCase {
 
             let accountBar = app.navigationBars["Account"]
             XCTAssertTrue(accountBar.waitForExistence(timeout: 5))
-            let username = app.textFields["Username"]
+            let username = app.textFields["Display Name"]
             XCTAssertFalse(username.exists)
             XCTAssertTrue(app.buttons["Sign Out"].exists)
             XCTAssertTrue(app.buttons["Delete Account"].exists)

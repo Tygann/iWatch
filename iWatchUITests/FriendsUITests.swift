@@ -1,0 +1,119 @@
+import XCTest
+
+final class FriendsUITests: XCTestCase {
+    @MainActor
+    func testPendingRequestHasNoHistoryUntilAcceptance() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.navigationBars["Recent Watch History"].exists)
+        app.buttons["Accept"].tap()
+        let confirmation = app.alerts.firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "existing and future recent watches")).firstMatch.exists)
+        confirmation.buttons["Accept"].tap()
+        let friend = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Violet Viewer")).firstMatch
+        XCTAssertTrue(friend.waitForExistence(timeout: 8))
+        friend.tap()
+        XCTAssertTrue(app.navigationBars["Recent Watch History"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Recent Watches"].waitForExistence(timeout: 8))
+        app.buttons["Friend Options"].tap()
+        app.buttons["Remove Friend"].tap()
+        let removal = app.alerts.firstMatch
+        XCTAssertTrue(removal.waitForExistence(timeout: 5))
+        removal.buttons["Remove Friend"].tap()
+        XCTAssertTrue(app.navigationBars["Friends"].waitForExistence(timeout: 8))
+        XCTAssertFalse(friend.exists)
+    }
+
+    @MainActor
+    func testInviteOpensPreviewWithoutSendingARequest() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.open(try XCTUnwrap(URL(string: "iwatch-friends://invite/da487fefb426479492021d8a13ddcabc")))
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Violet Viewer"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Send Request"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
+    func testCardLinkUsesTheSameRequestPreviewAndDoesNotAddAFriend() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.open(try XCTUnwrap(URL(string: "iwatch-friends://card/60800f5dcc454d9db879ee57ba78e032")))
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Violet Viewer"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Send Request"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
+    func testMyWatchHistoryDoesNotRequireAnAccount() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE"]
+        app.launch()
+        showAccount(app)
+        XCTAssertFalse(app.buttons["account-friends"].exists)
+        app.buttons["account-watch-history"].tap()
+        XCTAssertTrue(app.navigationBars["My Watch History"].waitForExistence(timeout: 8))
+        let history = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Recent Watches", "Nothing Watched Yet"])).firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testMyCardUsesAccountProfileAndOffersShare() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let card = app.buttons["friends-ticket"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        card.tap()
+        XCTAssertTrue(app.navigationBars["My iWatch Card"].waitForExistence(timeout: 8))
+        let renderedName = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sample Viewer")).firstMatch
+        XCTAssertTrue(renderedName.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Share Card"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testScannerPasteRoutesToPreviewWithoutCreatingFriendship() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        app.buttons["friends-scan-card"].tap()
+        let paste = app.textFields["Paste iWatch link"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 8))
+        paste.tap()
+        paste.typeText("https://tylerkeegan.com/iwatch/friends/card/60800f5dcc454d9db879ee57ba78e032")
+        let openLink = app.buttons["Open Link"]
+        if !openLink.isHittable { app.swipeUp() }
+        XCTAssertTrue(openLink.isHittable)
+        openLink.tap()
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Violet Viewer"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Send Request"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
+    private func showAccount(_ app: XCUIApplication) {
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        let account = app.buttons["settings-account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        account.tap()
+        XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 5))
+    }
+}

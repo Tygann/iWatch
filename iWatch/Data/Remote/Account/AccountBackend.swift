@@ -35,6 +35,8 @@ struct AccountBackend {
         )
     }
 
+    var friendsService: any FriendsServing { SupabaseFriendsService(client: client) }
+
     var cachedUserID: UUID? { client.auth.currentSession?.user.id }
 
     var cachedAppleID: String? {

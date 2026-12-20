@@ -620,6 +620,18 @@ final class LibraryRepository {
             .map(makeHistoryItem(from:))
     }
 
+    /// Unlike the display reader, a failed store read must not look like an empty replacement snapshot.
+    func watchHistoryForSharing() async throws -> [WatchHistoryItem] {
+        guard await resetGate.allowsLibraryWork() else { throw CancellationError() }
+        let context = persistence.makeContext()
+        let generation = LibraryGenerationPolicy.currentGeneration(in: context)
+        return try context.fetch(FetchDescriptor<WatchedEventRecord>())
+            .filter {
+                !$0.tombstoned && LibraryGenerationPolicy.belongsToCurrentGeneration($0.generationID, current: generation)
+            }
+            .map(makeHistoryItem(from:))
+    }
+
     private func makeHistoryItem(from event: WatchedEventRecord) -> WatchHistoryItem {
         WatchHistoryItem(
             id: event.recordID,
