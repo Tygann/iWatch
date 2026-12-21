@@ -58,10 +58,37 @@ final class FriendsUITests: XCTestCase {
         app.launch()
         showAccount(app)
         XCTAssertFalse(app.buttons["account-friends"].exists)
+        XCTAssertFalse(app.staticTexts["account-current-username"].exists)
         app.buttons["account-watch-history"].tap()
         XCTAssertTrue(app.navigationBars["My Watch History"].waitForExistence(timeout: 8))
         let history = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Recent Watches", "Nothing Watched Yet"])).firstMatch
         XCTAssertTrue(history.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testPersonalHistoryEpisodeInRailAndGrid() {
+        for accessibility in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments += ["UITEST_MODE", "UITEST_SEEDED_EPISODE_DETAILS"]
+            if accessibility { app.launchArguments.append("UITEST_ACCESSIBILITY_TEXT") }
+            app.launch()
+            showAccount(app)
+            let history = app.buttons["account-watch-history"]
+            if !history.isHittable { app.swipeUp() }
+            history.tap()
+            XCTAssertTrue(app.staticTexts["Recent Watches"].waitForExistence(timeout: 8))
+            for location in ["recent", "dated"] {
+                let episode = app.descendants(matching: .any).matching(NSPredicate(
+                    format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                    "history-" + location, "Season 1, Episode 1", "Pilot"
+                )).firstMatch
+                if !episode.waitForExistence(timeout: 5) { app.swipeUp() }
+                XCTAssertTrue(episode.waitForExistence(timeout: 8))
+                XCTAssertGreaterThanOrEqual(episode.frame.minX, app.frame.minX)
+                XCTAssertLessThanOrEqual(episode.frame.maxX, app.frame.maxX)
+            }
+            app.terminate()
+        }
     }
 
     @MainActor
@@ -78,6 +105,26 @@ final class FriendsUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "Sample Viewer")).firstMatch
         XCTAssertTrue(renderedName.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Share Card"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testAccountShowsSavedFriendsUsername() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        let handle = app.staticTexts["account-current-username"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 8))
+        XCTAssertEqual(handle.label, "@sample_viewer")
+        app.navigationBars["Account"].buttons["Edit"].tap()
+        let field = app.textFields["account-friends-username"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        if !field.isHittable { app.swipeUp() }
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        field.typeText("2")
+        app.navigationBars["Edit Account"].buttons["Save"].tap()
+        XCTAssertTrue(handle.waitForExistence(timeout: 8))
+        XCTAssertEqual(handle.label, "@sample_viewer2")
     }
 
     @MainActor

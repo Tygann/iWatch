@@ -68,6 +68,56 @@ private struct WatchHistoryView: View {
     }
 
     var body: some View {
+        Group {
+            if person == nil, case .loaded = status, !entries.isEmpty {
+                personalHistory
+            } else {
+                historyList
+            }
+        }
+        .navigationTitle(title)
+        .task(id: RefreshKey(revision: loadKey, active: scenePhase == .active)) {
+            if scenePhase == .active { await reload() }
+            else if person != nil {
+                entries = []
+                status = .loading
+            }
+        }
+        .refreshable { await reload() }
+    }
+
+    private var personalHistory: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20) {
+                MediaCollectionRow(title: "Recent Watches") {
+                    // Measure all six captions together so scrolling never clips a taller title.
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(entries.prefix(6)) { item in
+                            WatchHistoryArtwork(item: item, prominent: true, personalWidth: 168)
+                                .accessibilityIdentifier("history-recent")
+                        }
+                    }
+                }
+                ForEach(datedEntries) { group in
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(group.day, format: .dateTime.weekday(.wide).month(.abbreviated).day().year())
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.horizontal, 12)
+                        MediaPosterGrid { width in
+                            ForEach(group.entries) { item in
+                                WatchHistoryArtwork(item: item, prominent: false, personalWidth: width)
+                                    .accessibilityIdentifier("history-dated")
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.bottom)
+        }
+    }
+
+    private var historyList: some View {
         List {
             if let person {
                 Section {
@@ -117,15 +167,6 @@ private struct WatchHistoryView: View {
                 }
             }
         }
-        .navigationTitle(title)
-        .task(id: RefreshKey(revision: loadKey, active: scenePhase == .active)) {
-            if scenePhase == .active { await reload() }
-            else if person != nil {
-                entries = []
-                status = .loading
-            }
-        }
-        .refreshable { await reload() }
     }
 
     private struct RefreshKey: Equatable {
@@ -156,6 +197,8 @@ private struct WatchHistoryArtwork: View {
     @Environment(AppContainer.self) private var container
     let item: FriendWatch
     let prominent: Bool
+    var personalWidth: CGFloat? = nil
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var detail: MediaDetails?
     @State private var episodeDetail: EpisodeDetails?
 
@@ -176,7 +219,28 @@ private struct WatchHistoryArtwork: View {
 
     var body: some View {
         Group {
-            if prominent {
+            if let width = personalWidth {
+                VStack(alignment: .leading, spacing: AppSpacing.xSmall) {
+                    personalArtwork(width: width)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                    if item.kind == .episode {
+                        Text("S\(item.season) · E\(item.episode)")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityLabel("Season \(item.season), Episode \(item.episode)")
+                        if let name = episodeDetail?.name, !name.isEmpty {
+                            Text(name).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(textSize.isAccessibilitySize ? nil : 3)
+                        }
+                    } else {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: width, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if prominent {
                 VStack(alignment: .leading, spacing: AppSpacing.xSmall) {
                     if item.kind == .episode, let still = episodeDetail?.stillPath {
                         CachedArtworkImage(url: ImageURLBuilder.make(still, size: .posterTile),
@@ -214,6 +278,24 @@ private struct WatchHistoryArtwork: View {
             if let loaded = try? await container.contentRepository.episodeDetails(for: ref), !Task.isCancelled {
                 episodeDetail = loaded
             }
+        }
+    }
+
+    @ViewBuilder
+    private func personalArtwork(width: CGFloat) -> some View {
+        let height = prominent ? width * 9 / 16 : width / PosterImage.aspectRatio
+        if prominent, item.kind == .episode, let still = episodeDetail?.stillPath {
+            CachedArtworkImage(url: ImageURLBuilder.make(still, size: .posterTile),
+                               targetSize: CGSize(width: width, height: height)) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                PosterImage(path: detail?.posterPath, width: height * PosterImage.aspectRatio)
+            }
+            .frame(width: width, height: height)
+            .clipShape(.rect(cornerRadius: PosterImage.defaultCornerRadius))
+        } else {
+            PosterImage(path: detail?.posterPath, width: prominent ? height * PosterImage.aspectRatio : width)
+                .frame(width: width, height: height)
         }
     }
 

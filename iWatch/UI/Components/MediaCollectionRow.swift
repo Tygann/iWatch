@@ -3,7 +3,7 @@ import SwiftUI
 struct MediaCollectionRow<Destination: View, Content: View>: View {
     let title: String
     let alignment: VerticalAlignment
-    let destination: () -> Destination
+    let destination: (() -> Destination)?
     let content: () -> Content
 
     init(
@@ -18,19 +18,33 @@ struct MediaCollectionRow<Destination: View, Content: View>: View {
         self.content = content
     }
 
+    init(title: String, alignment: VerticalAlignment = .top,
+         @ViewBuilder content: @escaping () -> Content) where Destination == EmptyView {
+        self.title = title
+        self.alignment = alignment
+        self.destination = nil
+        self.content = content
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            NavigationLink {
-                destination()
-            } label: {
-                Text(title)
-                    .font(.title3.weight(.bold))
-                Image(systemName: "chevron.right")
-                    .font(.callout.weight(.bold))
-                    .foregroundStyle(.secondary)
+            Group {
+                if let destination {
+                    NavigationLink {
+                        destination()
+                    } label: {
+                        Text(title).font(.title3.weight(.bold))
+                        Image(systemName: "chevron.right")
+                            .font(.callout.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(title).font(.title3.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                }
             }
             .padding(.leading)
-            .buttonStyle(.plain)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: alignment, spacing: 12) {

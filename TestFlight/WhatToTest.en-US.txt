@@ -1,16 +1,2 @@
-• Add the small or medium Continue Watching widget from the Home Screen. Tap a show to open its exact next episode.
-• Add the Coming Up widget to see release dates for your shows, including English dub dates when that preference is on.
-• Settings → Preferences: Track English Dubs is visible without a preview build. Turn it on to use English dub dates when available.
-• Search → Services: unfolded windows fit more provider tiles; folded spacing is unchanged.
-• Folded Duo: pull down on a movie, show, or episode banner to check proportional zoom and artwork that reaches behind the side toolbar.
-• On unfolded Duo, open a later episode from Continue Watching. The left pane now picks up the show’s poster colors even when the poster is offscreen.
-• Wide Episode Detail: open the pinned season picker, switch to a short season, and check that the picker stays pinned and the episode on the right does not change. Long show titles may use two lines in either pinned state.
-• Unfolded Duo in portrait: open an episode and check that the full top of its still is visible, with square bottom corners and a soft fade. Open the episode menu and check that it says Share.
-• Folded Duo and unfolded landscape: episode banners keep the top of the still visible without losing the edge-to-edge artwork or pull-to-stretch.
-• Add or resize the Continue Watching and Coming Up Home Screen widgets. Small widgets feature full-bleed artwork; medium widgets show up to three separately tappable shows. Check that Today is easy to spot.
-• Settings → Notifications: try 1 Hour Before and Custom (36 minutes or 3 days). Date-only releases still use 9 a.m. local.
-• Search → Services now shows the full regional list after featured services. Open a service, scroll to load more titles, and check the Recent Releases row against the active filters.
-• Movie Detail: try a franchise collection, a trailer, and More Like This. TV Detail shows season and episode counts when available.
-• Episode Detail keeps multiple roles on the same credit card and labels expected English-dub dates without hiding the original date. A person’s Filmography can filter acting, directing, and writing credits.
-• In Account, open My Watch History. With the Friends test backend configured, try a username or invite, accept a request, and remove a friend to check that shared history is no longer accessible.
-• In Friends, personalize and share My iWatch Card, then use Scan iWatch Card or paste its link to preview the same request. Reset the QR and verify the old Card can no longer open a request.
+• Account → My Watch History now shows recent watches in a horizontal row and a grid for each day. Check episode numbers and titles at larger text sizes.
+• Account now shows your Friends username below your name. In Edit Account, check that both fields line up and that a saved username appears on Account.

@@ -61,9 +61,19 @@ struct AccountView: View {
                         .disabled(isLoadingPhoto)
                     }
                     if !isEditing {
-                        Text(account.title)
-                            .font(.title.bold())
-                            .fontDesign(.rounded)
+                        VStack(spacing: AppSpacing.xSmall) {
+                            Text(account.title)
+                                .font(.title.bold())
+                                .fontDesign(.rounded)
+                            if let model = friendsModel, model.isCurrent, !session.isReadOnlyPreview,
+                               let handle = model.ownCard?.handle, !handle.isEmpty {
+                                Text(verbatim: "@\(handle)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .accessibilityIdentifier("account-current-username")
+                            }
+                        }
                     }
                     if account.userID == nil {
                         Text("You can use iWatch without an account.")
@@ -293,21 +303,27 @@ struct AccountView: View {
         .frame(height: 50)
     }
 
+    private func profileField<Field: View>(_ title: LocalizedStringKey,
+                                           @ViewBuilder field: () -> Field) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppSpacing.small))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AppSpacing.medium))
+        return layout {
+            Text(title)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            field()
+                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+        }
+    }
+
     @ViewBuilder
     private var editSections: some View {
         Section {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppSpacing.small))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AppSpacing.medium))
-
-            layout {
-                Text("Display Name")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
+            profileField("Display Name") {
                 TextField("Display Name", text: $displayName)
                     .textContentType(.nickname)
-                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                     .focused($isNameFocused)
                     .submitLabel(.done)
                     .onSubmit { isNameFocused = false }
@@ -320,20 +336,21 @@ struct AccountView: View {
         if let model = friendsModel {
             Section {
                 if model.didLoad {
-                    TextField("@username", text: $username)
-                        .accessibilityLabel("Username")
-                        .accessibilityIdentifier("account-friends-username")
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .disabled(model.isBusy)
+                    profileField("Friends Username") {
+                        TextField("@username", text: $username)
+                            .accessibilityLabel("Username")
+                            .accessibilityIdentifier("account-friends-username")
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(model.isBusy)
+                    }
                 } else if !model.isBusy {
                     Button("Retry Username") { Task { await refreshUsername(model) } }
                 } else {
                     ProgressView("Loading Username…")
                 }
                 if let error = model.error { Text(error).foregroundStyle(.secondary) }
-            } header: { Text("Friends Username") }
-            footer: { Text("Use 3–24 letters, numbers or underscores, starting with a letter or number. Friends can find you by this username.") }
+            } footer: { Text("Use 3–24 letters, numbers or underscores, starting with a letter or number. Friends can find you by this username.") }
         }
     }
 
