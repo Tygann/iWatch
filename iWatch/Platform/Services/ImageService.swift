@@ -42,7 +42,14 @@ nonisolated final class ArtworkMemoryCache: @unchecked Sendable {
 // MARK: - Artwork Loader
 
 actor ArtworkLoader {
-    static let shared = ArtworkLoader()
+    static let shared: ArtworkLoader = {
+        #if DEBUG
+        if MarketingCapture.enabled {
+            return ArtworkLoader(diskCapacity: 0, protocolClasses: [MarketingCaptureURLProtocol.self])
+        }
+        #endif
+        return ArtworkLoader()
+    }()
 
     private let decodedImages: ArtworkMemoryCache
     private let urlCache: URLCache

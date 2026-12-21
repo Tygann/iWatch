@@ -223,9 +223,19 @@ final class AppContainer {
     }
 
     static func uiTest() -> AppContainer {
-        let config = AppConfig.load()
         let cacheService = CacheService.default
+        #if DEBUG
+        let isMarketing = MarketingCapture.enabled
+        let config = isMarketing
+            ? AppConfig(traktClientId: "", traktClientSecret: "", traktRedirectURI: "")
+            : AppConfig.load()
+        let apiClient = isMarketing
+            ? APIClient(session: MarketingCapture.offlineSession())
+            : APIClient.makeDefault(cacheService: cacheService)
+        #else
+        let config = AppConfig.load()
         let apiClient = APIClient.makeDefault(cacheService: cacheService)
+        #endif
 
         let imageService = ImageService()
         let persistence = try! Persistence(
@@ -287,7 +297,24 @@ final class AppContainer {
         account = AccountSession()
         #endif
 
+        #if DEBUG
+        if isMarketing {
+            MarketingCapture.seed(persistence)
+            for id in 81_001...81_006 {
+                let ref = MediaID(kind: .movie, id: id)
+                metadataFreshness.markFetched(ref.stableKey)
+                metadataFreshness.markFetched("regional-release-v1:" + ref.stableKey)
+            }
+            for id in 81_100...81_101 {
+                metadataFreshness.markFetched(MediaID(kind: .show, id: id).stableKey)
+                metadataFreshness.markFetched("season:\(id):1")
+            }
+        } else {
+            seedPreviewCatalog(into: persistence)
+        }
+        #else
         seedPreviewCatalog(into: persistence)
+        #endif
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("UITEST_SHOW_COLLECTION") {
             let context = persistence.makeContext()
