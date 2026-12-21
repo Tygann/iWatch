@@ -46,13 +46,12 @@ struct TrailerListSelection: Identifiable {
 struct TrailerListView: View {
     let trailers: [YouTubeTrailerPlayback]
     @Environment(\.dismiss) private var dismiss
-    @State private var playing: YouTubeTrailerPlayback?
 
     var body: some View {
         NavigationStack {
             List(trailers) { trailer in
-                Button {
-                    playing = trailer
+                NavigationLink {
+                    YouTubeTrailerPlayer(trailer: trailer)
                 } label: {
                     Label(trailer.id == trailers.first?.id ? "Main Trailer" :
                             (trailer.title.isEmpty ? "Trailer" : trailer.title), systemImage: "play.circle")
@@ -66,9 +65,6 @@ struct TrailerListView: View {
                     Button("Done") { dismiss() }
                 }
             }
-        }
-        .fullScreenCover(item: $playing) { trailer in
-            YouTubeTrailerPlayer(trailer: trailer)
         }
     }
 }
@@ -84,35 +80,34 @@ struct YouTubeTrailerPlayer: View {
 
 
     var body: some View {
-        NavigationStack {
-            GeometryReader { geometry in
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    if loadFailed {
-                        ContentUnavailableView {
-                            Label("Trailer Unavailable", systemImage: "play.rectangle")
-                        } description: {
-                            Text("This trailer couldn’t load in iWatch.")
-                        } actions: {
-                            Link("Watch on YouTube", destination: trailer.watchURL)
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("trailer-player-fallback")
-                        }
-                    } else {
-                        YouTubeTrailerWebView(request: trailer.embedRequest) { loadFailed = true }
-                            .frame(height: min(geometry.size.height, max(200, geometry.size.width * 9 / 16)))
+        GeometryReader { geometry in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if loadFailed {
+                    ContentUnavailableView {
+                        Label("Trailer Unavailable", systemImage: "play.rectangle")
+                    } description: {
+                        Text("This trailer couldn’t load in iWatch.")
+                    } actions: {
+                        Link("Watch on YouTube", destination: trailer.watchURL)
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("trailer-player-fallback")
                     }
-                }
-            }
-            .navigationTitle(trailer.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(role: .close) { dismiss() }
-                        .accessibilityIdentifier("trailer-player-close")
+                } else {
+                    YouTubeTrailerWebView(request: trailer.embedRequest) { loadFailed = true }
+                        .frame(height: min(geometry.size.height, max(200, geometry.size.width * 9 / 16)))
                 }
             }
         }
+        .navigationTitle(trailer.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(role: .close) { dismiss() }
+                    .accessibilityIdentifier("trailer-player-close")
+            }
+        }
+        .navigationBarBackButtonHidden()
         .preferredColorScheme(.dark)
     }
 }

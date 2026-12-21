@@ -593,11 +593,13 @@ struct MediaDetailView: View {
                 await supplementary
             }
         }
-        .sheet(item: $trailerList) { selection in
+        .fullScreenCover(item: $trailerList) { selection in
             TrailerListView(trailers: selection.trailers)
         }
         .fullScreenCover(item: $presentedTrailer) { trailer in
-            YouTubeTrailerPlayer(trailer: trailer)
+            NavigationStack {
+                YouTubeTrailerPlayer(trailer: trailer)
+            }
         }
         .alert("Catalog details copied", isPresented: $copiedCatalogDetails) {
             Button("OK", role: .cancel) {}
