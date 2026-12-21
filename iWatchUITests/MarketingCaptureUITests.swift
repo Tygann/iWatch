@@ -7,14 +7,19 @@ final class MarketingCaptureUITests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_MARKETING_CAPTURE"] == "1")
         continueAfterFailure = false
 
+        let landscapeProbe = ProcessInfo.processInfo.environment["IWATCH_LANDSCAPE_PROBE"] == "1"
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MARKETING_CAPTURE", "UITEST_START_ON_SHOWS",
-                                "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US", "-appTheme", "dark"]
+                                "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US", "-appTheme", landscapeProbe ? "2" : "dark"]
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["Continue Watching"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Low Tide"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["UI Test Movie"].exists)
+        if landscapeProbe {
+            try captureSyntheticLandscapeProbe()
+            return
+        }
         try capture("dashboard")
 
         let moviesTab = app.tabBars.buttons["Movies"].firstMatch
@@ -31,6 +36,39 @@ final class MarketingCaptureUITests: XCTestCase {
         XCTAssertTrue(marker.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Distant Signal"].exists)
         try capture("movie-detail")
+    }
+
+    @MainActor
+    private func captureSyntheticLandscapeProbe() throws {
+        XCTAssertNil(XCUIDevice.shared.hinge, "The probe is iPad only")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertEqual(XCUIDevice.shared.orientation, .landscapeLeft)
+        let app = XCUIApplication()
+        XCTAssertTrue(app.staticTexts["Low Tide"].isHittable, "Only the expected fictional scene may be captured")
+        let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
+        let request = home.appendingPathComponent("iwatch-apple-landscape-probe.request")
+        let nonce = UUID().uuidString
+        let image = home.appendingPathComponent("iwatch-landscape-\(nonce).png")
+        defer {
+            try? FileManager.default.removeItem(at: request)
+            try? FileManager.default.removeItem(at: image)
+        }
+        try Data(nonce.utf8).write(to: request, options: .atomic)
+        let deadline = Date().addingTimeInterval(20)
+        while !FileManager.default.fileExists(atPath: image.path), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let png = try Data(contentsOf: image)
+        let header = Array(png.prefix(24))
+        guard header.count == 24 else { return XCTFail("Missing native PNG header") }
+        XCTAssertEqual(Array(header[0..<16]), [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82])
+        func dimension(at i: Int) -> Int { header[i..<(i + 4)].reduce(0) { ($0 << 8) | Int($1) } }
+        XCTAssertEqual(dimension(at: 16), 2752)
+        XCTAssertEqual(dimension(at: 20), 2064)
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = "iwatch-marketing-synthetic-ipad-landscape"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor
