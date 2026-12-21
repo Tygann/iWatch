@@ -31,6 +31,48 @@ struct YouTubeTrailerPlayback: Identifiable {
     }
 }
 
+extension MediaSupplementaryDetails {
+    var playableTrailers: [YouTubeTrailerPlayback] {
+        guard let trailer else { return [] }
+        return ([trailer] + moreTrailers).compactMap { YouTubeTrailerPlayback(video: $0) }
+    }
+}
+
+struct TrailerListSelection: Identifiable {
+    let id = UUID()
+    let trailers: [YouTubeTrailerPlayback]
+}
+
+struct TrailerListView: View {
+    let trailers: [YouTubeTrailerPlayback]
+    @Environment(\.dismiss) private var dismiss
+    @State private var playing: YouTubeTrailerPlayback?
+
+    var body: some View {
+        NavigationStack {
+            List(trailers) { trailer in
+                Button {
+                    playing = trailer
+                } label: {
+                    Label(trailer.id == trailers.first?.id ? "Main Trailer" :
+                            (trailer.title.isEmpty ? "Trailer" : trailer.title), systemImage: "play.circle")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .navigationTitle("Trailers")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .fullScreenCover(item: $playing) { trailer in
+            YouTubeTrailerPlayer(trailer: trailer)
+        }
+    }
+}
+
 struct YouTubeTrailerPlayer: View {
     let trailer: YouTubeTrailerPlayback
     @Environment(\.dismiss) private var dismiss
@@ -92,6 +134,9 @@ private struct YouTubeTrailerWebView: UIViewRepresentable {
         view.backgroundColor = .black
         view.scrollView.isScrollEnabled = false
         view.accessibilityIdentifier = "trailer-player-web-view"
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE") { return view }
+        #endif
         view.load(request)
         return view
     }

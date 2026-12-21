@@ -17,7 +17,23 @@ final class MediaDetailScreenModel {
 
     let ref: MediaID
     let movieCatalogSelection: MovieCatalogSelection?
-    var movieCatalogOutcome: MovieCatalogLookupOutcome?
+    private(set) var movieCatalogOutcome: MovieCatalogLookupOutcome?
+
+    var movieCatalogReport: String? {
+        guard let outcome = movieCatalogOutcome else { return nil }
+        let info = Bundle.main.infoDictionary
+        return MovieCatalogDiagnostic.report(
+            ref: ref, origin: movieCatalogSelection?.origin ?? .other, outcome: outcome,
+            version: (info?["CFBundleShortVersionString"] as? String) ?? "unknown",
+            build: (info?["CFBundleVersion"] as? String) ?? "unknown"
+        )
+    }
+
+    func recordCatalogOutcome(_ outcome: MovieCatalogLookupOutcome) {
+        guard ref.kind == .movie else { return }
+        movieCatalogOutcome = outcome
+        session.latestMovieCatalogReport = movieCatalogReport
+    }
 
     private let loadCoreDetails: @MainActor (MediaID, Bool) async throws -> MediaDetails
     private let contentRepository: ContentRepository
@@ -170,7 +186,7 @@ final class MediaDetailScreenModel {
             try Task.checkCancellation()
             guard detailsTask == token else { return }
             loadState = .loaded(details)
-            if ref.kind == .movie { movieCatalogOutcome = .success(runtime: details.movieRuntimeMinutes) }
+            recordCatalogOutcome(.success(runtime: details.movieRuntimeMinutes))
             await refreshLibraryState()
             guard detailsTask == token else { return }
 
@@ -206,7 +222,7 @@ final class MediaDetailScreenModel {
                 if loadState == .loading { loadState = previous }
                 return
             }
-            if ref.kind == .movie { movieCatalogOutcome = MovieCatalogLookupOutcome(error: error) }
+            recordCatalogOutcome(MovieCatalogLookupOutcome(error: error))
             present(error, context: .details)
         }
     }
@@ -494,6 +510,7 @@ struct MediaDetailView: View {
 
     @State private var model: MediaDetailScreenModel?
     @State private var copiedCatalogDetails = false
+    @State private var trailerList: TrailerListSelection?
     @State private var presentedTrailer: YouTubeTrailerPlayback?
 
     private var shareURL: URL {
@@ -576,6 +593,9 @@ struct MediaDetailView: View {
                 await supplementary
             }
         }
+        .sheet(item: $trailerList) { selection in
+            TrailerListView(trailers: selection.trailers)
+        }
         .fullScreenCover(item: $presentedTrailer) { trailer in
             YouTubeTrailerPlayer(trailer: trailer)
         }
@@ -605,30 +625,17 @@ struct MediaDetailView: View {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
 
-            if ref.kind == .movie, model?.movieCatalogOutcome != nil {
-                Button(action: copyCatalogDetails) {
-                    Label("Copy Catalog Details", systemImage: "doc.on.doc")
-                }
-            }
-            Divider()
-            Button {
-                if let trailer = model?.supplementaryDetails?.trailer {
-                    presentedTrailer = YouTubeTrailerPlayback(video: trailer)
-                }
-            } label: {
-                Label("Watch Trailer", systemImage: "play.rectangle")
-            }
-            .disabled(model?.supplementaryDetails?.trailer.flatMap { YouTubeTrailerPlayback(video: $0) } == nil)
-
-            if let moreTrailers = model?.supplementaryDetails?.moreTrailers, !moreTrailers.isEmpty {
-                Menu {
-                    ForEach(moreTrailers, id: \.key) { trailer in
-                        Button(trailer.name.isEmpty ? "Trailer" : trailer.name) {
-                            presentedTrailer = YouTubeTrailerPlayback(video: trailer)
-                        }
+            let trailers = model?.supplementaryDetails?.playableTrailers ?? []
+            if let main = trailers.first {
+                Divider()
+                if trailers.count == 1 {
+                    Button("Watch Trailer", systemImage: "play.rectangle") {
+                        presentedTrailer = main
                     }
-                } label: {
-                    Label("More Trailers", systemImage: "film")
+                } else {
+                    Button("Trailers", systemImage: "film") {
+                        trailerList = TrailerListSelection(trailers: trailers)
+                    }
                 }
             }
         } label: {
@@ -642,17 +649,8 @@ struct MediaDetailView: View {
     }
 
     private func copyCatalogDetails() {
-        guard let outcome = model?.movieCatalogOutcome else { return }
-        let info = Bundle.main.infoDictionary
-        let report = MovieCatalogDiagnostic.report(
-            ref: ref, origin: movieCatalogSelection?.origin ?? .other, outcome: outcome,
-            version: (info?["CFBundleShortVersionString"] as? String) ?? "unknown",
-            build: (info?["CFBundleVersion"] as? String) ?? "unknown"
-        )
-        UIPasteboard.general.setItems(
-            [["public.utf8-plain-text": report]],
-            options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(300)]
-        )
+        guard let report = model?.movieCatalogReport else { return }
+        MovieCatalogDiagnostic.copyToClipboard(report)
         copiedCatalogDetails = true
     }
 

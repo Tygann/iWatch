@@ -905,8 +905,22 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testLaunchTabsSavedMovieKeepsSummaryWhenExactCatalogIDIsMissing() {
+        verifySavedMovieSupport(accessibility: false)
+    }
+
+    @MainActor
+    func testLaunchTabsSavedMovieSupportAccessibility() {
+        verifySavedMovieSupport(accessibility: true)
+    }
+
+    @MainActor
+    private func verifySavedMovieSupport(accessibility: Bool) {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_SAVED_MOVIE_CATALOG_404"]
+        if accessibility {
+            app.launchArguments += ["UITEST_ACCESSIBILITY_TEXT", "-UIPreferredContentSizeCategoryName",
+                                    "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"]
+        }
         app.launch()
         let savedTile = app.buttons["UI Test Movie"]
         XCTAssertTrue(savedTile.waitForExistence(timeout: 8))
@@ -916,8 +930,10 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["UI Test Movie"].exists)
         XCTAssertTrue(app.staticTexts["The catalog couldn’t find this saved movie ID. Your saved entry hasn’t changed."].exists)
+        reveal(app.buttons["Retry Catalog Lookup"], in: app)
         app.buttons["Retry Catalog Lookup"].tap()
         XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        reveal(app.buttons["Copy Catalog Details"], in: app)
         app.buttons["Copy Catalog Details"].tap()
         let copied = app.alerts["Catalog details copied"]
         XCTAssertTrue(copied.waitForExistence(timeout: 5))
@@ -933,6 +949,21 @@ final class iWatchUITests: XCTestCase {
         }
         XCTAssertTrue(savedTile.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "UI Test Movie").count, 1)
+        app.buttons["Settings"].tap()
+        let about = app.buttons["settings-about"]
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        reveal(about, in: app)
+        about.tap()
+        XCTAssertTrue(app.navigationBars["About"].waitForExistence(timeout: 5))
+        let support = app.buttons["about-support"]
+        reveal(support, in: app)
+        support.tap()
+        XCTAssertTrue(app.navigationBars["Contact Support"].waitForExistence(timeout: 5))
+        let copy = app.buttons["Copy Catalog Details"]
+        reveal(copy, in: app)
+        copy.tap()
+        XCTAssertTrue(copied.waitForExistence(timeout: 5))
+        copied.buttons["OK"].tap()
     }
 
     @MainActor
@@ -1037,9 +1068,19 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
-    func testMediaDetailOffersOfficialTrailerAlternativesInExistingMenu() {
+    func testMediaDetailTrailersStandard() { verifyTrailers(accessibility: false) }
+
+    @MainActor
+    func testMediaDetailTrailersAccessibility() { verifyTrailers(accessibility: true) }
+
+    @MainActor
+    private func verifyTrailers(accessibility: Bool) {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MULTIPLE_TRAILERS"]
+        if accessibility {
+            app.launchArguments += ["UITEST_ACCESSIBILITY_TEXT", "-UIPreferredContentSizeCategoryName",
+                                    "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"]
+        }
         app.launch()
 
         let movie = app.buttons["UI Test Movie"]
@@ -1049,12 +1090,60 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 8))
         more.tap()
 
-        XCTAssertTrue(app.buttons["Watch Trailer"].waitForExistence(timeout: 5))
-        let moreTrailers = app.buttons["More Trailers"]
-        XCTAssertTrue(moreTrailers.waitForExistence(timeout: 5))
-        moreTrailers.tap()
-        XCTAssertTrue(app.buttons["Fixture Alternate Trailer"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Fixture Official Trailer"].exists, "Watch Trailer handles the default")
+        let trailers = app.buttons["Trailers"]
+        XCTAssertTrue(trailers.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Watch Trailer"].exists)
+        XCTAssertFalse(app.buttons["More Trailers"].exists)
+        XCTAssertFalse(app.buttons["Copy Catalog Details"].exists)
+        trailers.tap()
+        let main = app.buttons["Main Trailer"]
+        let alternate = app.buttons["Fixture Alternate Trailer"]
+        XCTAssertTrue(main.waitForExistence(timeout: 5))
+        XCTAssertTrue(alternate.waitForExistence(timeout: 5))
+        XCTAssertLessThan(main.frame.minY, alternate.frame.minY)
+        for row in [main, alternate] {
+            row.tap()
+            let close = app.buttons["trailer-player-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            close.tap()
+            XCTAssertTrue(main.waitForExistence(timeout: 5))
+        }
+        app.buttons["Done"].tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testMediaDetailOmitsTrailerActionsWithoutPlayableVideos() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MORE_LIKE_THIS"]
+        app.launch()
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+        let more = app.buttons["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
+        XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Watch Trailer"].exists)
+        XCTAssertFalse(app.buttons["Trailers"].exists)
+    }
+
+    @MainActor
+    func testMediaDetailSingleTrailerPlaysImmediately() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_SINGLE_TRAILER"]
+        app.launch()
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+        let more = app.buttons["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
+        let watch = app.buttons["Watch Trailer"]
+        XCTAssertTrue(watch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Trailers"].exists)
+        watch.tap()
+        XCTAssertTrue(app.buttons["trailer-player-close"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -1323,6 +1412,7 @@ final class iWatchUITests: XCTestCase {
         capture(app, "About support - " + contentSize)
         support.tap()
         XCTAssertTrue(app.navigationBars["Contact Support"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Copy Catalog Details"].exists)
         let share = app.buttons["Share Diagnostic Report"]
         reveal(share, in: app)
         capture(app, "Support report - " + contentSize)

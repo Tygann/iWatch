@@ -310,6 +310,12 @@ final class LibraryRepository {
         if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id.kind == .movie, id.tmdbID == 101 {
             return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
         }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_SINGLE_TRAILER"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [
+                .init(id: "single", name: "Fixture Trailer", key: "M7lc1UVf-VE", site: "YouTube",
+                      type: "Trailer", official: false)
+            ])
+        }
         if ProcessInfo.processInfo.arguments.contains("UITEST_MULTIPLE_TRAILERS"), id.kind == .movie, id.tmdbID == 101 {
             return .init(credits: [], watchAvailability: nil, certification: nil, videos: [
                 .init(id: "primary", name: "Fixture Official Trailer", key: "M7lc1UVf-VE", site: "YouTube",
