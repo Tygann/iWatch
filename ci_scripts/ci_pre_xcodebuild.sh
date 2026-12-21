@@ -3,8 +3,7 @@ set -euo pipefail
 # Explicit manual pilot only; never act for production/default workflows.
 [[ "${CI_XCODEBUILD_ACTION:-}" == test-without-building ]] || exit 0
 [[ "${IWATCH_LANDSCAPE_PROBE:-}" == 1 ]] || exit 0
-: "${IWATCH_LANDSCAPE_PROBE_WORKFLOW_ID:?the isolated probe workflow ID is required}"
-[[ "${CI_WORKFLOW_ID:-}" == "$IWATCH_LANDSCAPE_PROBE_WORKFLOW_ID" ]] || exit 0
+[[ "${CI_WORKFLOW:-}" == "iPad Capture Probe" ]] || exit 0
 : "${CI_TEST_DESTINATION_UDID:?Xcode Cloud did not nominate a test device}"
 case "${CI_TEST_DESTINATION_DEVICE_TYPE:-}" in
   'iPad Pro 13-inch (M5)'|'iPad Pro 13-inch (M5) (12GB)'|'iPad Pro 13-inch (M5) (16GB)') ;;
