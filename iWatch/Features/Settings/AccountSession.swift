@@ -14,6 +14,38 @@ final class AccountSession {
     private(set) var isBusy = false
     private(set) var profileFailed = false
     var message: String?
+    private(set) var friendsSharingRevision = 0
+    private(set) var friendsHistoryUpdateFailed = false
+
+    func recordFriendsConsent(for owner: UUID) {
+        guard userID == owner else { return }
+        UserDefaults.standard.set(true, forKey: Self.consentKey(owner))
+        refreshFriendsSharing()
+    }
+
+    func refreshFriendsSharing() { friendsSharingRevision += 1 }
+
+    func mayPublishFriendsHistory(for owner: UUID, defaults: UserDefaults = .standard) -> Bool {
+        userID == owner && defaults.bool(forKey: Self.consentKey(owner))
+    }
+
+    func setFriendsHistoryUpdateFailed(_ failed: Bool, owner: UUID) {
+        guard userID == owner else { return }
+        friendsHistoryUpdateFailed = failed
+    }
+
+    static func consentKey(_ owner: UUID) -> String { "FriendsHistoryConsent.\(owner.uuidString)" }
+    static func publishedKey(_ owner: UUID) -> String { "FriendsHistoryPublished.\(owner.uuidString)" }
+
+
+    var friendsService: (any FriendsServing)? {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS"), let userID {
+            return FriendsTestService.shared(for: userID)
+        }
+        #endif
+        return backend?.friendsService
+    }
 
     var isAvailable: Bool { backend != nil }
     var title: String { displayName ?? (userID == nil ? "Guest" : "Account") }
@@ -39,6 +71,7 @@ final class AccountSession {
         let cachedID = backend.cachedUserID
         if userID != cachedID {
             displayName = nil
+            friendsHistoryUpdateFailed = false
             userID = cachedID
             photo = cachedID.flatMap { photoStore.photo(for: $0) }
         }
@@ -119,6 +152,8 @@ final class AccountSession {
                 return
             }
             try await backend.deleteAccount(authorizationCode: code)
+            UserDefaults.standard.removeObject(forKey: Self.consentKey(userID))
+            UserDefaults.standard.removeObject(forKey: Self.publishedKey(userID))
             try? photoStore.setPhoto(nil, for: userID)
             try? await backend.signOut()
             clear()
@@ -158,6 +193,7 @@ final class AccountSession {
     private func clear() {
         userID = nil
         photo = nil
+        friendsHistoryUpdateFailed = false
         displayName = nil
         profileFailed = false
     }

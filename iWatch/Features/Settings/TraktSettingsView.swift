@@ -15,6 +15,13 @@ struct TraktSettingsSection: View {
                 if hasPendingChanges {
                     TraktPendingChangesSection()
                 }
+                if let interruption = session.syncDiagnostics.interruption, health.needsAttention {
+                    DisclosureGroup("Sync Error Details") {
+                        Text(interruption.summary)
+                            .font(.subheadline)
+                            .textSelection(.enabled)
+                    }
+                }
                 TraktSyncActionButton()
                 if !hasPendingChanges && health.needsAttention {
                     Link("Trakt Service Status", destination: URL(string: "https://status.trakt.tv")!)

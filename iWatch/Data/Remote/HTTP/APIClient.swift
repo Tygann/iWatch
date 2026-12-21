@@ -61,6 +61,15 @@ final class APIClient {
         decode: T.Type,
         decoder: JSONDecoder? = nil
     ) async throws -> T {
+        let result = try await sendWithResponse(request, decode: decode, decoder: decoder)
+        return result.value
+    }
+
+    nonisolated func sendWithResponse<T: Decodable>(
+        _ request: URLRequest,
+        decode: T.Type,
+        decoder: JSONDecoder? = nil
+    ) async throws -> (value: T, response: HTTPURLResponse) {
         let (data, resp) = try await dataLoader.data(for: request, session: session)
         guard let http = resp as? HTTPURLResponse else { throw AppError.network("No response") }
         guard (200..<300).contains(http.statusCode) else {
@@ -91,14 +100,26 @@ final class APIClient {
             }
             dec = d
         }
-        return try dec.decode(T.self, from: data)
+        return (try dec.decode(T.self, from: data), http)
     }
 }
 
-private extension APIClient {
-    nonisolated static func retryAfter(from response: HTTPURLResponse) -> TimeInterval? {
-        guard let value = response.value(forHTTPHeaderField: "Retry-After") else { return nil }
-        return TimeInterval(value)
+extension APIClient {
+    nonisolated static func retryAfter(from response: HTTPURLResponse, now: Date = .now) -> TimeInterval? {
+        guard let value = response.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        if value.utf8.allSatisfy({ (48...57).contains($0) }),
+           let seconds = TimeInterval(value), seconds.isFinite {
+            return seconds
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        guard let date = formatter.date(from: value) else { return nil }
+        // Prefer the response clock for an absolute header to tolerate local clock skew.
+        let responseDate = response.value(forHTTPHeaderField: "Date").flatMap { formatter.date(from: $0) }
+        return max(0, date.timeIntervalSince(responseDate ?? now))
     }
 }
 

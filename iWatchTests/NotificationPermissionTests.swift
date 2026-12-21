@@ -26,6 +26,31 @@ struct NotificationPermissionTests {
         #expect(coordinator.authorizationStatus == .authorized)
     }
 
+    @Test
+    func pendingListOnlyShowsManagedReleaseAlertsInFireDateOrder() {
+        let calendar = Calendar.current
+        let early = Date(timeIntervalSinceNow: 3_600)
+        let later = Date(timeIntervalSinceNow: 7_200)
+        func request(_ id: String, _ title: String, _ date: Date, movie: Bool = false) -> UNNotificationRequest {
+            let content = UNMutableNotificationContent()
+            content.title = title
+            if movie { content.userInfo["kind"] = MediaKind.movie.rawValue }
+            let components = calendar.dateComponents(
+                [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date
+            )
+            return UNNotificationRequest(identifier: id, content: content,
+                trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false))
+        }
+        let list = ReleaseNotificationCoordinator.releaseReminders(from: [
+            request("release.movie", "Example Film is out today", later, movie: true),
+            request("unrelated", "Another notification", early),
+            request("release.episode", "Example Show", early)
+        ])
+        #expect(list.map(\.title) == ["Example Show", "Example Film"])
+        #expect(list.map(\.id) == ["release.episode", "release.movie"])
+        #expect(list.first.map { abs($0.fireDate.timeIntervalSince(early)) < 1 } == true)
+    }
+
     @Test(arguments: [false, true])
     func migrationPreservesEffectiveReminderChoices(legacyEnabled: Bool) throws {
         let suite = "NotificationPermissionTests." + UUID().uuidString

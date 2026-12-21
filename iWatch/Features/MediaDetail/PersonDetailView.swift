@@ -69,6 +69,7 @@ struct PersonDetailView: View {
                 ProgressView()
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -255,29 +256,68 @@ private struct PersonDetailBody: View {
 private struct PersonCreditPosterTile: View {
     let credit: PersonDetails.Credit
     var width: CGFloat = 110
+    @Namespace private var navigation
+    @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
+    @Environment(\.openArtworkDetail) private var openArtworkDetail
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+    @State private var posterFrame: CGRect = .zero
 
     var body: some View {
-        NavigationLink {
-            MediaDetailView(ref: credit.media.mediaID)
-        } label: {
-            VStack(spacing: 6) {
-                PosterImage(path: credit.media.posterPath, width: width)
-
-                Text(credit.media.title)
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-
-                Text(credit.role ?? credit.departments.first ?? "")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
+        Group {
+            if let openArtworkDetail {
+                Button {
+                    let useZoom = artworkZoomEnabled && credit.media.posterPath != nil
+                    openArtworkDetail(ArtworkDetailRoute(
+                        destination: .media(credit.media.mediaID), flight: useZoom ? nil : posterFlight,
+                        zoomSource: useZoom ? ArtworkZoomSource(id: AnyHashable(credit.media.mediaID), namespace: navigation) : nil
+                    ))
+                } label: {
+                    label
+                }
+            } else {
+                NavigationLink {
+                    MediaDetailView(ref: credit.media.mediaID, fadesInFromPoster: true)
+                } label: {
+                    label
+                }
             }
-            .frame(width: width, alignment: .top)
-            .multilineTextAlignment(.center)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(creditAccessibilityLabel)
+    }
+
+    private var label: some View {
+        VStack(spacing: 6) {
+            if artworkZoomEnabled, credit.media.posterPath != nil {
+                PosterImage(path: credit.media.posterPath, width: width)
+                    .matchedTransitionSource(id: credit.media.mediaID, in: navigation)
+            } else {
+                PosterImage(path: credit.media.posterPath, width: width)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        posterFrame = $0
+                    }
+            }
+
+            Text(credit.media.title)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true)
+
+            Text(credit.role ?? credit.departments.first ?? "")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2, reservesSpace: true)
+        }
+        .frame(width: width, alignment: .top)
+        .multilineTextAlignment(.center)
+    }
+
+    private var posterFlight: MoviePosterFlight? {
+        guard !reduceMotion, !posterFrame.isEmpty, let path = credit.media.posterPath,
+              let artwork = PosterImage.cachedTileArtwork(path: path, width: width, scale: displayScale)
+        else { return nil }
+        return MoviePosterFlight(path: path, artwork: artwork, source: posterFrame)
     }
 
     private var creditAccessibilityLabel: String {
@@ -301,13 +341,21 @@ private struct PersonFilmographyView: View {
     let person: PersonDetails
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var filter: Filter = .all
+    @State private var role: PersonDetails.RoleFilter = .all
+
+    private var availableRoles: [PersonDetails.RoleFilter] {
+        PersonDetails.RoleFilter.allCases.filter { role in
+            role == .all || person.credits.contains { $0.matches(role) }
+        }
+    }
 
     private var filteredCredits: [PersonDetails.Credit] {
         person.credits.filter { credit in
+            guard credit.matches(role) else { return false }
             switch filter {
-            case .all: true
-            case .movies: credit.media.kind == .movie
-            case .television: credit.media.kind == .show
+            case .all: return true
+            case .movies: return credit.media.kind == .movie
+            case .television: return credit.media.kind == .show
             }
         }
     }
@@ -336,10 +384,8 @@ private struct PersonFilmographyView: View {
                         if dynamicTypeSize.isAccessibilitySize {
                             LazyVStack(spacing: 12) {
                                 ForEach(group.credits) { credit in
-                                    NavigationLink {
-                                        MediaDetailView(ref: credit.media.mediaID)
-                                    } label: {
-                                        PersonFilmographyRow(credit: credit)
+                                    ArtworkMediaDetailLink(ref: credit.media.mediaID) {
+                                        PersonFilmographyRow(credit: credit, subtitle: credit.subtitle(for: role))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -351,7 +397,7 @@ private struct PersonFilmographyView: View {
                                         item: credit.media,
                                         showTitle: true,
                                         showKindBadge: filter == .all,
-                                        subtitle: credit.role ?? credit.departments.first,
+                                        subtitle: credit.subtitle(for: role),
                                         showYearBadge: false,
                                         posterWidth: posterWidth
                                     )
@@ -367,14 +413,31 @@ private struct PersonFilmographyView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 24)
         }
+        .artworkDetailNavigation()
         .navigationTitle("Filmography")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if availableRoles.count > 1 {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Role", selection: $role) {
+                            ForEach(availableRoles) { option in
+                                Text(option.rawValue).tag(option)
+                            }
+                        }
+                    } label: {
+                        Label("Filter by Role", systemImage: "line.3.horizontal.decrease")
+                    }
+                    .accessibilityValue(role.rawValue)
+                }
+            }
+        }
         .overlay {
             if filteredCredits.isEmpty {
                 ContentUnavailableView(
                     "No Credits",
                     systemImage: "film.stack",
-                    description: Text("No \(filter.rawValue.lowercased()) credits are available for \(person.name).")
+                    description: Text("No credits match the selected filters for \(person.name).")
                 )
             }
         }
@@ -385,6 +448,7 @@ private struct PersonFilmographyView: View {
 
 private struct PersonFilmographyRow: View {
     let credit: PersonDetails.Credit
+    let subtitle: String?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -394,8 +458,8 @@ private struct PersonFilmographyRow: View {
                 Text(credit.media.title)
                     .font(.body.weight(.semibold))
 
-                if let role = credit.role ?? credit.departments.first {
-                    Text(role)
+                if let subtitle {
+                    Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

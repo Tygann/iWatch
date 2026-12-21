@@ -48,6 +48,16 @@ final class SearchScreenModel {
 
     func bootstrap() async {
         guard trending.isEmpty && providers.isEmpty else { return }
+        #if DEBUG
+        if ProviderHeaderTestFixture.isEnabled {
+            ProviderHeaderTestFixture.seedLogo()
+            providers = [ProviderHeaderTestFixture.provider]
+            if ProcessInfo.processInfo.arguments.contains("UITEST_DISCOVERY_CROSSFADE") {
+                trending = [SearchItem(id: 101, kind: .movie, title: "Trending Fixture", posterPath: nil, year: "2024")]
+            }
+            return
+        }
+        #endif
         async let loadedTrending = try? repository.mixedTrending()
         async let loadedProviders = try? repository.watchProviders(regionCode: regionCode)
         let (trending, providers) = await (loadedTrending, loadedProviders)
@@ -117,6 +127,7 @@ struct SearchView: View {
                     ProgressView()
                 }
             }
+            .artworkDetailNavigation()
         }
         .searchable(
             text: Binding(
@@ -186,8 +197,12 @@ private struct SearchViewBody: View {
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                AccountSettingsToolbarButton()
+            if #available(iOS 27.1, *) {
+                AxisAwareAccountToolbar()
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    AccountSettingsToolbarButton()
+                }
             }
         }
     }
@@ -234,11 +249,7 @@ private struct SearchViewBody: View {
 
     @ViewBuilder private var providerSection: some View {
         if !model.providers.isEmpty {
-            let providersByID = Dictionary(uniqueKeysWithValues: model.providers.map { ($0.id, $0) })
-            let featuredProviders = featuredStreamingProviderIDs.compactMap { providersByID[$0] }
-            let previewProviders = featuredProviders.isEmpty
-                ? Array(model.providers.prefix(10))
-                : featuredProviders
+            let previewProviders = DiscoveryProvider.featuredFirst(model.providers, featuredIDs: featuredStreamingProviderIDs)
 
             VStack(alignment: .leading, spacing: 4) {
                 NavigationLink {
@@ -259,15 +270,9 @@ private struct SearchViewBody: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
                         ForEach(previewProviders) { provider in
-                            NavigationLink {
-                                ProviderResultsView(
-                                    provider: provider,
-                                    regionCode: model.regionCode
-                                )
-                            } label: {
-                                CompactProviderLogo(provider: provider)
-                            }
-                            .buttonStyle(.plain)
+                            ProviderArtworkLink(
+                                provider: provider, regionCode: model.regionCode, size: 64, showsCaption: false
+                            )
                         }
                     }
                     .padding(.horizontal)
@@ -332,19 +337,6 @@ private struct SearchViewBody: View {
 
 // MARK: - Discovery Components
 
-private struct CompactProviderLogo: View {
-    let provider: DiscoveryProvider
-
-    var body: some View {
-        ServiceProviderTile(
-            name: provider.name,
-            logoPath: provider.logoPath,
-            size: 64,
-            caption: nil
-        )
-    }
-}
-
 private struct ScopedDiscoveryGrid: View {
     let title: String
     let items: [SearchItem]
@@ -373,6 +365,7 @@ private struct ScopedDiscoveryGrid: View {
             }
             .padding(.top, 4)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -394,11 +387,13 @@ struct SearchCollectionView: View {
                         showTitle: true,
                         posterWidth: posterWidth
                     )
+                    .environment(\.movieCatalogEntryOrigin, .browse)
                     .frame(width: posterWidth)
                 }
             }
             .padding(.top, 12)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }

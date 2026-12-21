@@ -31,10 +31,12 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     }
 
     func authorizeSync(accountKey: String?) async throws -> TraktSyncSession? {
-        guard let accountKey else { throw CancellationError() }
+        guard let accountKey else { throw TraktSyncAccountCheck.notLinked }
         let verified = try await verifiedSession()
-        guard verified.account.syncKey == accountKey else { throw CancellationError() }
-        return verified.session
+        guard verified.account.matchesSyncKey(accountKey) else { throw TraktSyncAccountCheck.differentAccount }
+        // Keep the library's existing key so queued edits stay with their original owner.
+        return TraktSyncSession(accountKey: accountKey, generation: verified.session.generation,
+                                accessToken: verified.session.accessToken)
     }
 
     func validateSyncAuthorization() async throws {
@@ -303,27 +305,61 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     }
 
     func addToWatchlist(_ items: [MediaID]) async throws {
-        try await refreshTokenIfNeeded()
-
-        let movies = items.filter { $0.kind == .movie }.map { TraktMoviePayload(ids: traktIDs(for: $0)) }
-        let shows = items.filter { $0.kind == .show }.map { TraktShowPayload(ids: traktIDs(for: $0)) }
-        let body = TraktSyncEnvelope(movies: movies.isEmpty ? nil : movies,
-                                     shows: shows.isEmpty ? nil : shows,
-                                     episodes: nil)
-        let req = try await request(path: "sync/watchlist", method: "POST", body: try encoder.encode(body))
-        _ = try await sendAuthorized(req, decode: TraktEmptyResponse.self)
+        try await writeWatchlist(items, removing: false)
     }
 
     func removeFromWatchlist(_ items: [MediaID]) async throws {
+        try await writeWatchlist(items, removing: true)
+    }
+
+    private func writeWatchlist(_ items: [MediaID], removing: Bool) async throws {
+        guard items.allSatisfy({ $0.kind == .movie || $0.kind == .show }) else {
+            throw TraktWatchlistWriteError.invalidItem
+        }
+        guard !items.isEmpty else { return }
         try await refreshTokenIfNeeded()
 
-        let movies = items.filter { $0.kind == .movie }.map { TraktMoviePayload(ids: traktIDs(for: $0)) }
-        let shows = items.filter { $0.kind == .show }.map { TraktShowPayload(ids: traktIDs(for: $0)) }
-        let body = TraktSyncEnvelope(movies: movies.isEmpty ? nil : movies,
-                                     shows: shows.isEmpty ? nil : shows,
-                                     episodes: nil)
-        let req = try await request(path: "sync/watchlist/remove", method: "POST", body: try encoder.encode(body))
-        _ = try await sendAuthorized(req, decode: TraktEmptyResponse.self)
+        // The queue sends one operation at a time. Keep any other caller's results
+        // attributable to individual items rather than trusting aggregate counts.
+        for item in items {
+            let ids = traktIDs(for: item)
+            let body = TraktSyncEnvelope(
+                movies: item.kind == .movie ? [TraktMoviePayload(ids: ids)] : nil,
+                shows: item.kind == .show ? [TraktShowPayload(ids: ids)] : nil,
+                episodes: nil
+            )
+            let path = removing ? "sync/watchlist/remove" : "sync/watchlist"
+            let request = try await request(path: path, method: "POST", body: try encoder.encode(body))
+            let result: TraktWatchlistWriteResponse
+            do {
+                result = try await sendAuthorized(request, decode: TraktWatchlistWriteResponse.self)
+            } catch is DecodingError {
+                throw TraktWatchlistWriteError.unconfirmed
+            }
+            let notFound = result.notFound
+            let rejected = item.kind == .movie ? notFound?.movies : notFound?.shows
+            if rejected?.contains(where: { rejected in
+                (ids.tmdb != nil && rejected.ids.tmdb == ids.tmdb) ||
+                (ids.trakt != nil && rejected.ids.trakt == ids.trakt)
+            }) == true {
+                throw TraktWatchlistWriteError.itemNotFound
+            }
+
+            let otherRejected = item.kind == .movie ? notFound?.shows : notFound?.movies
+            let hasUnattributedRejection = !(rejected ?? []).isEmpty || !(otherRejected ?? []).isEmpty
+                || !(notFound?.seasons ?? []).isEmpty || !(notFound?.episodes ?? []).isEmpty
+            let accepted: Bool
+            if removing {
+                accepted = result.deleted?.count(for: item.kind) == 1
+            } else {
+                let added = result.added?.count(for: item.kind) ?? 0
+                let existing = result.existing?.count(for: item.kind) ?? 0
+                accepted = (added == 1 && existing == 0) || (added == 0 && existing == 1)
+            }
+            guard accepted && !hasUnattributedRejection else {
+                throw TraktWatchlistWriteError.unconfirmed
+            }
+        }
     }
 
     func addToHistory(_ payload: SyncOperationPayload) async throws {
@@ -375,14 +411,29 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
 
         while true {
             let request = try await requestForPage(page)
-            let pageItems = try await sendAuthorized(
-                request,
-                decode: [Item].self
-            )
+            let (pageItems, response) = try await sendAuthorizedWithResponse(request, decode: [Item].self)
+            let reportedPage = response.value(forHTTPHeaderField: "X-Pagination-Page")
+            let reportedPageCount = response.value(forHTTPHeaderField: "X-Pagination-Page-Count")
+            if let reportedPage, Int(reportedPage) != page {
+                throw AppError.network("Trakt returned an unexpected page. No partial snapshot was used.")
+            }
+            let morePages: Bool
+            if let reportedPageCount {
+                guard let pageCount = Int(reportedPageCount),
+                      pageCount >= page || (page == 1 && pageCount == 0 && pageItems.isEmpty) else {
+                    throw AppError.network("Trakt returned inconsistent pagination. No partial snapshot was used.")
+                }
+                morePages = page < pageCount
+                guard !morePages || !pageItems.isEmpty else {
+                    throw AppError.network("Trakt returned an empty intermediate page. No partial snapshot was used.")
+                }
+            } else {
+                // Compatibility fallback for responses without pagination metadata.
+                morePages = pageItems.count >= Self.syncPageSize
+            }
             items.append(contentsOf: pageItems)
             await progress?(items.count)
-
-            guard pageItems.count == Self.syncPageSize else { return items }
+            guard morePages else { return items }
             page += 1
         }
     }
@@ -411,9 +462,16 @@ final class TraktService: TraktSyncing, EpisodeAirtimeProviding {
     }
 
     private func sendAuthorized<T: Decodable>(_ request: URLRequest, decode: T.Type) async throws -> T {
+        let result = try await sendAuthorizedWithResponse(request, decode: decode)
+        return result.value
+    }
+
+    private func sendAuthorizedWithResponse<T: Decodable>(
+        _ request: URLRequest, decode: T.Type
+    ) async throws -> (value: T, response: HTTPURLResponse) {
         do {
             try await validateSyncAuthorization()
-            let result = try await api.send(request, decode: decode, decoder: .trakt)
+            let result = try await api.sendWithResponse(request, decode: decode, decoder: .trakt)
             try await validateSyncAuthorization()
             return result
         } catch let error as AppError {

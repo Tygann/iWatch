@@ -215,6 +215,7 @@ actor LibrarySnapshotReader {
             let event = latestEventByID[tmdbID]
             guard let mediaID = row?.mediaID ?? event?.mediaID else { return nil }
             let media = mediaByKey["\(movieKind):\(tmdbID)"]
+            let evidence = MovieCatalogReleaseEvidence(stored: media?.statusRaw)
             return LibraryMovieItem(
                 mediaID: mediaID,
                 title: media?.title ?? "Unknown",
@@ -223,7 +224,10 @@ actor LibrarySnapshotReader {
                 listedAt: row.flatMap { $0.listedAt ?? $0.localUpdatedAt },
                 isInWatchlist: row != nil,
                 playCount: playCountByID[tmdbID, default: 0],
-                lastWatchedAt: event?.watchedAt
+                lastWatchedAt: event?.watchedAt,
+                releaseStatus: MovieReleaseStatus(catalogStatus: evidence.providerStatus),
+                releaseDayVerified: MovieCatalogReleaseEvidence.hasUsableDay(date: media?.releaseDate, stored: media?.statusRaw),
+                releaseCalendar: evidence.releaseCalendar
             )
         }
     }

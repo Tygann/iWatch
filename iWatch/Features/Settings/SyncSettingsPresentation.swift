@@ -92,6 +92,7 @@ struct SettingsStatusRow<Accessory: View>: View {
     let detail: String
     let symbol: String
     var needsAttention = false
+    var badgeTint: Color? = nil
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -121,10 +122,14 @@ struct SettingsStatusRow<Accessory: View>: View {
                 Label {
                     statusCopy
                 } icon: {
-                    Image(systemName: symbol)
-                        .foregroundStyle(needsAttention ? Color.orange : Color.accentColor)
-                        .frame(width: 28)
-                        .accessibilityHidden(true)
+                    if let badgeTint {
+                        SettingsRowIcon(systemImage: symbol, tint: needsAttention ? .orange : badgeTint)
+                    } else {
+                        Image(systemName: symbol)
+                            .foregroundStyle(needsAttention ? Color.orange : Color.accentColor)
+                            .frame(width: 28)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
         }

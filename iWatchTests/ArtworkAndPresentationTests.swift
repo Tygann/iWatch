@@ -7,6 +7,463 @@ import UIKit
 
 @Suite(.serialized)
 struct ArtworkAndPresentationTests {
+    @Test
+    func movieCollectionsFilterInvalidMoviesAndUseFactualDateLabels() throws {
+        let data = Data("""
+        {"id":726871,"name":"Dune Collection","parts":[
+          {"id":8,"title":"Future","release_date":"2099-10-20","media_type":"movie"},
+          {"id":5,"title":"Current","release_date":"2021-10-20"},
+          {"id":3,"title":"  First  ","release_date":"1984-12-14"},
+          {"id":3,"title":"Duplicate","release_date":null},
+          {"id":4,"title":"Unknown","release_date":"2025-02-31"},
+          {"id":1,"title":"Unrelated","media_type":"tv"},
+          {"id":2,"title":"Adult","adult":true},
+          {"id":0,"title":"Invalid ID"},
+          {"id":9,"title":" "}
+        ]}
+        """.utf8)
+        let dto = try JSONDecoder.tmdb.decode(TMDbMovieCollectionDTO.self, from: data)
+        let result = TMDbMappers.movieCollection(dto)
+        let movies = result.otherMovies(excluding: 5)
+        #expect(result.name == "Dune Collection")
+        #expect(result.actionableFilmCount(for: 5) == 4)
+        #expect(result.actionableFilmCount(for: 99) == nil)
+        #expect(MovieCollection(name: "Only self", parts: result.parts.filter { $0.id == 5 })
+            .actionableFilmCount(for: 5) == nil)
+        #expect(movies.map(\.id) == [3, 8, 4])
+        #expect(movies.map { $0.releaseLabel(today: "2026-12-19") } == ["1984", "Upcoming · 2099", "TBA"])
+        #expect(movies.first?.title == "First")
+    }
+
+    @Test
+    func movieRecommendationsKeepRelevantArtworkOrderAndHideWeakRows() throws {
+        let fixture = """
+        {"results":[
+          {"id":1,"title":"Current","poster_path":"/current.jpg"},
+          {"id":8,"title":"First","poster_path":"/first.jpg"},
+          {"id":9,"title":"No art","poster_path":"  "},
+          {"id":10,"title":"Hidden adult","poster_path":"/adult.jpg","adult":true},
+          {"id":8,"title":"Duplicate","poster_path":"/duplicate.jpg"},
+          {"id":4,"title":"Second","poster_path":"/second.jpg"},
+          {"id":6,"title":"Invalid type","poster_path":"/show.jpg","media_type":"tv"},
+          {"id":3,"title":"Third","poster_path":"/third.jpg"}
+        ]}
+        """
+        let dto = try JSONDecoder.tmdb.decode(TMDbMovieRecommendationsDTO.self, from: Data(fixture.utf8))
+        #expect(TMDbMappers.movieRecommendations(dto, excluding: 1).map(\.id) == [8, 4, 3])
+        #expect(TMDbMappers.movieRecommendations(.init(results: Array(dto.results.dropLast())), excluding: 1).isEmpty)
+        let long = TMDbMovieRecommendationsDTO(results: (10 ... 40).map {
+            .init(id: $0, title: "Movie \($0)", posterPath: "/fixture.jpg",
+                  releaseDate: nil, mediaType: nil, adult: false)
+        })
+        #expect(TMDbMappers.movieRecommendations(long, excluding: 11).map(\.id)
+            == [10] + Array(12 ... 22))
+    }
+
+    @Test
+    func supplementaryMetadataKeepsCanonicalSeriesCountsAndMovieCollectionSeparate() throws {
+        let dto = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data("""
+        {"number_of_seasons":3,"number_of_episodes":24,"belongs_to_collection":{"id":726871}}
+        """.utf8))
+        let show = TMDbMappers.supplementary(dto, kind: .show, regionCode: "US")
+        let movie = TMDbMappers.supplementary(dto, kind: .movie, regionCode: "US")
+        #expect(show.seriesCounts?.seasons == 3)
+        #expect(show.seriesCounts?.caption == "24 Episodes")
+        #expect(show.collectionID == nil)
+        #expect(movie.seriesCounts == nil)
+        #expect(movie.collectionID == 726871)
+
+        let missing = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data("""
+        {"number_of_seasons":0,"number_of_episodes":100,"seasons":[{"season_number":0}]}
+        """.utf8))
+        #expect(TMDbMappers.supplementary(missing, kind: .show, regionCode: "US").seriesCounts == nil)
+        #expect(MediaSupplementaryDetails.SeriesCounts(seasons: 1, episodes: nil) == nil)
+        #expect(MediaSupplementaryDetails.SeriesCounts(seasons: 1, episodes: 1)?.caption == "1 Episode")
+    }
+
+    @Test
+    func episodePickerHandsOffAtTheGlassEdges() {
+        func phase(_ offset: CGFloat, intro: CGFloat = 180) -> EpisodePickerPinning {
+            EpisodePickerPinning.resolve(
+                offset: offset, introEnd: intro, postersEnd: 410, showHeight: 60, seasonHeight: 44
+            )
+        }
+
+        #expect(phase(400, intro: 0) == .expanded)
+        #expect(phase(-12) == .expanded)
+        #expect(phase(119) == .expanded)
+        #expect(phase(120) == .show)
+        #expect(phase(305) == .show)
+        #expect(phase(306) == .showAndSeason)
+        #expect(EpisodePickerPinning.episodeStartAnchor(viewportHeight: 520, chromeHeight: 104) == 0.2)
+        #expect(EpisodePickerPinning.episodeStartAnchor(viewportHeight: 0, chromeHeight: 104) == 0)
+    }
+
+    @Test
+    func compactDetailRailArtworkExpandsToBothPhysicalEdges() {
+        let viewport = CGSize(width: 320, height: 220)
+        let trailingRail = DetailHorizontalInsets(leading: 4, trailing: 58)
+        #expect(trailingRail.artworkFrame(viewport: viewport, isRightToLeft: false)
+                == CGRect(x: -4, y: 0, width: 382, height: 220))
+        #expect(trailingRail.artworkFrame(viewport: viewport, isRightToLeft: true)
+                == CGRect(x: -58, y: 0, width: 382, height: 220))
+
+        let trailingFrame = trailingRail.artworkFrame(viewport: viewport, isRightToLeft: false)
+        // Center the zoom between the physical edges, not within the asymmetric viewport.
+        #expect(trailingFrame.midX == 187)
+
+        let leadingRail = DetailHorizontalInsets(leading: 58, trailing: 4)
+        #expect(leadingRail.artworkFrame(viewport: viewport, isRightToLeft: false)
+                == CGRect(x: -58, y: 0, width: 382, height: 220))
+    }
+
+    @Test
+    @MainActor
+    func wideDetailUsesAdaptiveFortyFivePercent() throws {
+        let wide = try #require(DetailPanelWidths(availableWidth: 1032))
+        #expect(wide.header == 464 && wide.details == 568)
+
+        let smaller = try #require(DetailPanelWidths(availableWidth: 800))
+        let minimum = try #require(DetailPanelWidths(availableWidth: 720))
+        #expect(smaller.header == 360 && smaller.details == 440)
+        #expect(minimum.header == 336 && minimum.details == 384)
+        #expect(DetailPanelWidths(availableWidth: 719) == nil)
+    }
+
+    @Test
+    @MainActor
+    func wideEpisodeCarouselUsesTheRailWithoutAddingItsTrailingInsetTwice() {
+        let rail = DetailRailLayout.wideEpisode(trailingRailInset: 72, contentInset: 20)
+        #expect(rail.peekWidth(detailInset: 20) == 92)
+        #expect(rail.leadingGutter == 20)
+        #expect(rail.trailingGutter == 0)
+
+        let noRail = DetailRailLayout.wideEpisode(trailingRailInset: 0, contentInset: 20)
+        #expect(noRail.peekWidth(detailInset: 20) == 0)
+        #expect(noRail.leadingGutter == 20)
+        #expect(noRail.trailingGutter == 20)
+    }
+
+    @Test
+    @MainActor
+    func episodePortraitBannerKeepsSixteenByNineStillAndAnchorsTallerArtworkAtTheTop() {
+        #expect(EpisodeTopToolbarBannerLayout(windowWidth: 375).height == 220)
+        let portrait = EpisodeTopToolbarBannerLayout(windowWidth: 640)
+        #expect(portrait.height == 360)
+        let target = CGSize(width: 640, height: portrait.height)
+        let widescreen = CGSize(width: 1_280, height: 720)
+        let tallerArtwork = CGSize(width: 1_280, height: 960)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: widescreen, targetSize: target, progress: 1
+        ) == 0)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 0
+        ) == 0)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 0.5
+        ) == 30)
+        #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+            imageSize: tallerArtwork, targetSize: target, progress: 1
+        ) == 60)
+    }
+
+    @Test
+    @MainActor
+    func episodeBannerFlightRetainsTopEdgeInShortFullBleedFrames() {
+        let folded = DetailHorizontalInsets(leading: 19, trailing: 69).artworkFrame(
+            viewport: CGSize(width: 378, height: 220), isRightToLeft: false
+        )
+        let wide = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
+        let still = CGSize(width: 640, height: 360)
+        let placements: [(frame: CGRect, expectedOffset: CGFloat)] = [
+            (folded, 21.0625), (wide.artworkFrame, 11.625),
+            (wide.stretchingArtwork(by: 16), 3.625), (wide.stretchingArtwork(by: 40), 0)
+        ]
+        for (frame, expectedOffset) in placements {
+            let actualOffset = EpisodeTopToolbarBannerLayout.topCropOffset(
+                imageSize: still, targetSize: frame.size, progress: 1
+            )
+            #expect(abs(actualOffset - expectedOffset) < CGFloat(0.000001))
+            #expect(EpisodeTopToolbarBannerLayout.topCropOffset(
+                imageSize: still, targetSize: frame.size, progress: 0
+            ) == 0)
+        }
+    }
+
+    @Test
+    @MainActor
+    func wideEpisodeBannerPaintsTheSafeAreasWithoutMovingTheDetailContent() {
+        let standard = WideEpisodeBannerLayout(paneWidth: 480, topInset: 0, trailingRailInset: 0)
+        let duo = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
+        #expect(standard.paneSize == CGSize(width: 480, height: 270))
+        #expect(duo.paneSize == standard.paneSize)
+        #expect(duo.artworkFrame == CGRect(x: 0, y: -24, width: 564, height: 294))
+        #expect(duo.artworkFrame.maxY == duo.paneSize.height)
+        #expect(standard.artworkFrame == CGRect(origin: .zero, size: standard.paneSize))
+    }
+
+    @Test
+    @MainActor
+    func wideEpisodeBannerStretchesOnlyOnPullAndKeepsItsHorizontalEdges() {
+        let layout = WideEpisodeBannerLayout(paneWidth: 480, topInset: 24, trailingRailInset: 84)
+        #expect(WideEpisodeBannerLayout.pullDistance(scrollOffset: -24, topInset: 24) == 0)
+        #expect(WideEpisodeBannerLayout.pullDistance(scrollOffset: 60, topInset: 24) == 0)
+        let pull = WideEpisodeBannerLayout.pullDistance(scrollOffset: -64, topInset: 24)
+        #expect(pull == 40)
+        let artwork = layout.stretchingArtwork(by: pull)
+        #expect(artwork.minY == layout.artworkFrame.minY - pull)
+        #expect(artwork.minX == layout.artworkFrame.minX)
+        #expect(artwork.maxX == layout.artworkFrame.maxX)
+        #expect(artwork.maxY == layout.artworkFrame.maxY)
+    }
+
+    @Test
+    func catalogReportIncludesOnlyTheTappedMovieAndSafeLookupOutcome() {
+        let saved = MediaID(kind: .movie, id: 42, traktID: 17)
+        let errorResult = MovieCatalogLookupOutcome(
+            error: AppError.httpStatus(code: 404, message: "private-response-token")
+        )
+        let savedReport = MovieCatalogDiagnostic.report(
+            ref: saved, origin: .savedLibrary, outcome: errorResult, version: "1.1.1", build: "149"
+        )
+        #expect(errorResult == .notFound)
+        #expect(savedReport.contains("TMDB movie ID: 42"))
+        #expect(savedReport.contains("Trakt movie ID: 17"))
+        #expect(savedReport.contains("HTTP 404"))
+        #expect(!savedReport.contains("private-response-token"))
+        let browseReport = MovieCatalogDiagnostic.report(
+            ref: MediaID(kind: .movie, id: 99), origin: .browse, outcome: .success(runtime: 1),
+            version: "1.1.1", build: "149"
+        )
+        #expect(browseReport.contains("TMDB movie ID: 99"))
+        #expect(browseReport.contains("runtime 1 min"))
+        #expect(!browseReport.contains("Trakt movie ID:"))
+        #expect(MovieCatalogLookupOutcome(error: URLError(.notConnectedToInternet)) == .offline)
+        #expect(MovieCatalogLookupOutcome(error: AppError.decoding(URLError(.badServerResponse))) == .decoding)
+    }
+
+    @Test
+    func watchlistReleaseClassifiesCatalogDatesAndStructuredStatuses() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 23)))
+        let today = calendar.startOfDay(for: now)
+        let future = try #require(calendar.date(byAdding: .day, value: 3, to: today))
+        let farther = try #require(calendar.date(byAdding: .day, value: 19, to: today))
+        let past = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        func timing(_ date: Date?, _ status: MovieReleaseStatus? = nil) -> MovieReleaseTiming {
+            MovieReleaseTiming(date: date, status: status, now: now, calendar: calendar)
+        }
+        #expect(timing(today) == .datedUpcoming(today))
+        #expect(timing(today).label(now: now, calendar: calendar) == "Today")
+        #expect(timing(future).label(now: now, calendar: calendar) == "In 3 days")
+        #expect(timing(past) == .released)
+        #expect(timing(nil, .released) == .released)
+        #expect(timing(nil, .unreleased) == .undatedUpcoming)
+        #expect(timing(past, .unreleased) == .undatedUpcoming)
+        #expect(timing(nil) == .unknown)
+        #expect(timing(future, .cancelled) == .unknown)
+        #expect(MovieReleaseStatus(catalogStatus: " Post Production ") == .unreleased)
+        #expect(MovieReleaseStatus(catalogStatus: "Rumored") == nil)
+
+        func item(_ id: Int, _ date: Date?, _ status: MovieReleaseStatus? = nil) -> LibraryMovieItem {
+            LibraryMovieItem(mediaID: MediaID(kind: .movie, id: id), title: "Fixture \(id)",
+                posterPath: nil, releaseDate: date, listedAt: nil, isInWatchlist: true,
+                playCount: 0, lastWatchedAt: nil, releaseStatus: status, releaseDayVerified: date != nil)
+        }
+        var unavailable = item(7, future)
+        unavailable.catalogUnavailable = true
+        let groups = MovieWatchlistReleaseGroups(
+            items: [item(1, farther), item(2, nil, .unreleased), item(3, nil), item(4, past), item(5, future), item(6, past), unavailable],
+            now: now, calendar: calendar
+        )
+        #expect(groups.comingUp.map(\.id) == [5, 1, 2])
+        #expect(groups.toWatch.map(\.id) == [4, 6])
+        #expect(groups.unknown.map(\.id) == [3])
+        #expect(Set((groups.comingUp + groups.toWatch + groups.unknown).map(\.id)).count == 6)
+    }
+
+    @Test
+    func publicMovieDatesPreferTheCurrentRegionWithoutTreatingPremieresAsPublic() throws {
+        let data = Data(#"""
+        {"id":900,"title":"Synthetic regional release","genres":[],"release_date":"2027-12-15",
+         "release_dates":{"results":[
+            {"iso_3166_1":"US","release_dates":[
+                {"type":1,"release_date":"2027-12-10T00:00:00.000Z","certification":"PG"},
+                {"type":2,"release_date":"2027-12-13T00:00:00Z","note":"Example Film Festival"},
+                {"type":3,"release_date":"2027-12-14T00:00:00Z","note":"Red-carpet event"},
+                {"type":3,"release_date":"2027-12-18T00:00:00.000Z"},
+                {"type":4,"release_date":"2028-01-22T00:00:00Z"}]},
+            {"iso_3166_1":"GB","release_dates":[{"type":2,"release_date":"2027-12-17T00:00:00Z"},
+                {"type":3,"release_date":"2027-12-19T00:00:00Z"}]},
+            {"iso_3166_1":"CA","release_dates":[{"type":1,"release_date":"2027-12-11T00:00:00Z"}]},
+            {"iso_3166_1":"NZ","release_dates":[{"type":4,"release_date":"2028-02-31T00:00:00Z"},
+                {"type":4,"release_date":"2028-03-01T00:00:00Z"}]}
+         ]}}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let movie = TMDbMappers.movie(try decoder.decode(TMDbMovieDetailsDTO.self, from: data))
+        let dates = try #require(movie.releaseCalendar)
+        #expect(dates.publicDaysByRegion == ["US": "2027-12-18", "GB": "2027-12-17", "NZ": "2028-03-01"])
+        #expect(dates.catalogDay == "2027-12-15")
+        for zone in ["America/Los_Angeles", "Pacific/Kiritimati"] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try #require(TimeZone(identifier: zone))
+            let us = try #require(dates.releaseDate(regionCode: "us", timeZone: calendar.timeZone))
+            let uk = try #require(dates.releaseDate(regionCode: "GB", timeZone: calendar.timeZone))
+            let ca = try #require(dates.releaseDate(regionCode: "CA", timeZone: calendar.timeZone))
+            #expect(calendar.component(.day, from: us) == 18)
+            #expect(calendar.component(.day, from: uk) == 17)
+            #expect(calendar.component(.day, from: ca) == 15)
+        }
+        let encoded = MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: nil, releaseCalendar: dates).stored
+        #expect(MovieCatalogReleaseEvidence(stored: encoded).releaseCalendar == dates)
+        let old = #"movie-release-v1:{"hasVerifiedDay":true,"providerStatus":"Released"}"#
+        #expect(MovieCatalogReleaseEvidence(stored: old).hasVerifiedDay)
+        #expect(MovieCatalogReleaseEvidence(stored: old).releaseCalendar == nil)
+        #expect(MovieCatalogCalendar.dayPrefix("2027") == nil)
+    }
+
+    @Test
+    func movieSnapshotAndDetailsResolveRegionalDayFromTheSameStoredCalendar() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let schedule = MovieCatalogCalendar(catalogDay: "2035-12-15",
+                                           publicDaysByRegion: [MovieCatalogCalendar.currentRegion: "2035-12-18"])
+        let common = MediaCommon(id: 901, traktID: nil, title: "Regional fixture", overview: nil, tagline: nil,
+                                 posterPath: nil, backdropPath: nil, rating: nil, ratingCount: nil,
+                                 genres: [], releaseDate: nil)
+        let details = MediaDetails.movie(MovieDetails(common: common, runtimeMinutes: nil, releaseCalendar: schedule))
+        let item = LibraryMovieItem(mediaID: MediaID(kind: .movie, id: 901), title: "Regional fixture",
+                                    posterPath: nil, releaseDate: nil, listedAt: nil, isInWatchlist: true,
+                                    playCount: 0, lastWatchedAt: nil, releaseCalendar: schedule)
+        let resolved = try #require(details.releaseDate)
+        #expect(item.verifiedReleaseDate == resolved)
+        #expect(calendar.component(.day, from: resolved) == 18)
+        let now = try #require(calendar.date(from: DateComponents(year: 2035, month: 12, day: 16)))
+        #expect(MovieWatchlistReleaseGroups(items: [item], now: now, calendar: calendar).comingUp.map(\.id) == [901])
+        let imported = try #require(calendar.date(from: DateComponents(year: 2035)))
+        let yearOnly = MediaCommon(id: 902, traktID: nil, title: "Year only", overview: nil, tagline: nil,
+                                   posterPath: nil, backdropPath: nil, rating: nil, ratingCount: nil,
+                                   genres: [], releaseDate: imported)
+        #expect(!MediaDetails.movie(MovieDetails(common: yearOnly, runtimeMinutes: nil,
+                                                  releaseDayVerified: false)).displaysReleaseDay)
+    }
+
+    @Test
+    func movieDetailsReadsCatalogStatusWithoutUsingArtworkOrDatesAsEvidence() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let payload = Data(#"{"id":9103,"title":"Fixture","genres":[],"status":"In Production","release_date":""}"#.utf8)
+        let details = TMDbMappers.movie(try decoder.decode(TMDbMovieDetailsDTO.self, from: payload))
+        #expect(details.common.releaseDate == nil)
+        #expect(details.common.posterPath == nil)
+        #expect(MovieReleaseStatus(catalogStatus: details.statusRaw) == .unreleased)
+    }
+
+    @Test
+    func verifiedNewYearsDaySurvivesYearOnlySyncAndLegacyDatesAreUnconfirmed() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+        let jan1 = try #require(calendar.date(from: DateComponents(year: 2027, month: 1, day: 1)))
+        let importDate = MovieCatalogReleaseEvidence.preservingDay(nil, fromTraktYear: 2027, calendar: calendar)
+        #expect(importDate == jan1)
+        let evidence = MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Planned")
+        #expect(MovieCatalogReleaseEvidence(stored: evidence.stored) == evidence)
+        #expect(!MovieCatalogReleaseEvidence(stored: nil).hasVerifiedDay)
+        #expect(MovieCatalogReleaseEvidence(stored: "Planned").providerStatus == "Planned")
+        #expect(MovieCatalogReleaseEvidence.preservingDay(jan1, fromTraktYear: 2028, calendar: calendar) == jan1)
+        let laterYear = MovieCatalogReleaseEvidence.preservingDay(nil, fromTraktYear: 2028, calendar: calendar)
+        let merged = MovieCatalogReleaseEvidence.preferredMetadata(first: (laterYear, nil), second: (jan1, evidence.stored))
+        #expect(merged.date == jan1)
+        #expect(MovieCatalogReleaseEvidence(stored: merged.status).hasVerifiedDay)
+        let legacy = LibraryMovieItem(mediaID: MediaID(kind: .movie, id: 1), title: "Year Only",
+                                     posterPath: nil, releaseDate: importDate, listedAt: nil, isInWatchlist: true,
+                                     playCount: 0, lastWatchedAt: nil)
+        #expect(legacy.releaseDate == jan1)
+        #expect(legacy.verifiedReleaseDate == nil)
+        #expect(MovieReleaseTiming(date: jan1, status: .unreleased, now: jan1, calendar: calendar).label(now: jan1, calendar: calendar) == "Today")
+    }
+
+    @Test
+    func movieReleaseLookupBlocksRevisionsTriggeredByItsOwnMetadataUpdates() {
+        var throttle = MovieReleaseLookupThrottle()
+        let start = Date(timeIntervalSinceReferenceDate: 42_000)
+        #expect(MovieReleaseLookupThrottle.maximumBatchSize == 6)
+        let reservedEmptyBatch = throttle.reserveBatch(candidateCount: 0, at: start)
+        #expect(!reservedEmptyBatch)
+        let reservedInitialBatch = throttle.reserveBatch(candidateCount: 6, at: start)
+        #expect(reservedInitialBatch)
+        for callbackSecond in [0, 1, 10, 60, 599] {
+            let reservedCallbackBatch = throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(Double(callbackSecond)))
+            #expect(!reservedCallbackBatch)
+        }
+        let reservedAfterCooldown = throttle.reserveBatch(candidateCount: 1, at: start.addingTimeInterval(600))
+        #expect(reservedAfterCooldown)
+        let reservedDuringSecondCooldown = throttle.reserveBatch(candidateCount: 6, at: start.addingTimeInterval(601))
+        #expect(!reservedDuringSecondCooldown)
+    }
+
+    @MainActor
+    @Test
+    func savedCatalogMovieNeedsTwoCanonicalMissingResponsesAndRecoversOnSameID() {
+        let movie = MediaID(kind: .movie, id: 42)
+        let valid = AppError.httpStatus(code: 404, message: #"{"error":"not_found"}"#)
+        #expect(SavedMovieCatalogAvailability.isCanonicalMissing(valid, for: movie))
+        #expect(!SavedMovieCatalogAvailability.isCanonicalMissing(valid, for: MediaID(kind: .show, id: 42)))
+        for error in [AppError.httpStatus(code: 404, message: "<html>not found</html>"),
+                      AppError.httpStatus(code: 403, message: #"{"error":"not_found"}"#),
+                      AppError.httpStatus(code: 429, message: nil),
+                      AppError.decoding(URLError(.badServerResponse)),
+                      AppError.network("timeout")] {
+            #expect(!SavedMovieCatalogAvailability.isCanonicalMissing(error, for: movie))
+        }
+
+        let store = SavedMovieCatalogAvailability(defaults: nil)
+        let start = Date(timeIntervalSinceReferenceDate: 5000)
+        #expect(!store.observeMissing(42, at: start))
+        #expect(!store.isUnavailable(42))
+        #expect(!store.observeMissing(42, at: start.addingTimeInterval(10)))
+        #expect(!store.isUnavailable(42))
+        #expect(store.observeMissing(42, at: start.addingTimeInterval(901)))
+        #expect(store.isUnavailable(42))
+        #expect(!store.observeSuccess(11, at: start.addingTimeInterval(902)))
+        #expect(store.isUnavailable(42))
+        #expect(store.observeSuccess(42, at: start.addingTimeInterval(902)))
+        #expect(!store.isUnavailable(42))
+        #expect(!store.observeMissing(42, at: start.addingTimeInterval(1000)))
+    }
+
+    @MainActor
+    @Test
+    func scheduledCatalogRechecksUseOnlyKnownSavedIDsAndRespectBatchAndPerIDBackoff() {
+        let store = SavedMovieCatalogAvailability(defaults: nil)
+        let start = Date(timeIntervalSinceReferenceDate: 5000)
+        for id in 1...6 { store.observeMissing(id, at: start.addingTimeInterval(Double(id))) }
+        let due = start.addingTimeInterval(1900)
+        let reserved = store.reserveRechecks(savedIDs: [1, 2, 3, 4, 50], at: due)
+        #expect(reserved == [1, 2, 3])
+        #expect(store.reserveRechecks(savedIDs: [1, 2, 3, 4], at: due.addingTimeInterval(60)).isEmpty)
+        #expect(store.observeMissing(1, at: due.addingTimeInterval(10)))
+        #expect(store.isUnavailable(1))
+        #expect(!store.reserveRechecks(savedIDs: [1, 4, 50], at: due.addingTimeInterval(1850)).contains(1))
+        #expect(store.reserveRechecks(savedIDs: [1], at: due.addingTimeInterval(86420)) == [1])
+    }
+
+    @Test
+    func transitionLabRespectsSystemAvailabilityAndAvoidsDoubleArtwork() {
+        #expect(ArtworkNavigationStyle.zoom.resolved(reduceMotion: false, hasSource: true, crossFadeSupported: true) == .zoom)
+        #expect(ArtworkNavigationStyle.zoom.resolved(reduceMotion: false, hasSource: false, crossFadeSupported: true) == .automatic)
+        #expect(ArtworkNavigationStyle.crossFade.resolved(reduceMotion: false, hasSource: true, crossFadeSupported: false) == .automatic)
+        #expect(ArtworkNavigationStyle.crossFade.resolved(reduceMotion: false, hasSource: false, crossFadeSupported: true) == .crossFade)
+        for style in ArtworkNavigationStyle.allCases {
+            #expect(style.resolved(reduceMotion: true, hasSource: true, crossFadeSupported: true) == .automatic)
+            #expect(!style.allowsArtworkSlide(reduceMotion: true))
+            #expect(style.allowsArtworkSlide(reduceMotion: false) == (style == .automatic))
+        }
+    }
+
     // MARK: Artwork Loading
 
     @Test
@@ -235,7 +692,7 @@ struct ArtworkAndPresentationTests {
             ]
           },
           "videos": { "results": [
-            { "id": "trailer", "name": "Official Trailer", "key": "abc123", "site": "YouTube", "type": "Trailer", "official": true }
+            { "id": "trailer", "name": "Official Trailer", "key": "M7lc1UVf-VE", "site": "YouTube", "type": "Trailer", "official": true }
           ] },
           "watch/providers": { "results": {
             "US": {
@@ -266,7 +723,7 @@ struct ArtworkAndPresentationTests {
         #expect(details.watchAvailability?.stream.map(\.name) == ["Netflix"])
         #expect(details.watchAvailability?.rent.map(\.name) == ["Apple TV"])
         #expect(details.certification == "PG-13")
-        #expect(details.trailer?.destinationURL?.absoluteString == "https://www.youtube.com/watch?v=abc123")
+        #expect(details.trailer?.destinationURL?.absoluteString == "https://www.youtube.com/watch?v=M7lc1UVf-VE")
     }
 
     @Test
@@ -314,7 +771,8 @@ struct ArtworkAndPresentationTests {
             { "media_type": "person", "id": 3, "name": "Ignored", "popularity": 20 }
           ], "crew": [
             { "media_type": "movie", "id": 1, "title": "Lower Movie", "release_date": "2022-04-01", "popularity": 2, "job": "Producer", "department": "Production" },
-            { "media_type": "movie", "id": 4, "title": "Directed Movie", "release_date": "2025-01-01", "popularity": 5, "job": "Director", "department": "Directing" }
+            { "media_type": "movie", "id": 4, "title": "Directed Movie", "release_date": "2025-01-01", "popularity": 5, "job": "Director", "department": "Directing" },
+            { "media_type": "movie", "id": 4, "title": "Directed Movie", "job": "Screenplay", "department": "Writing" }
           ] },
           "external_ids": {
             "imdb_id": "nm123",
@@ -334,6 +792,13 @@ struct ArtworkAndPresentationTests {
         #expect(details.knownFor.map(\.media.kind) == [.show, .movie, .movie])
         #expect(details.credits.map(\.media.year) == ["2025", "2024", "2022"])
         #expect(details.credits.last?.role == "Lead • Producer")
+        let directed = try #require(details.credits.first)
+        #expect(directed.id.id == 4)
+        #expect(directed.subtitle(for: .all) == "Director • Screenplay")
+        #expect(directed.subtitle(for: .directing) == "Director")
+        #expect(directed.subtitle(for: .writing) == "Screenplay")
+        #expect(!directed.matches(.acting))
+        #expect(details.credits.filter { $0.matches(.acting) }.map(\.media.title) == ["Popular Show", "Lower Movie"])
         #expect(details.credits.last?.departments == ["Acting", "Production"])
         #expect(details.credits.last?.media.posterPath == "/lower.jpg")
         #expect(details.knownForDepartment == "Acting")
@@ -342,6 +807,25 @@ struct ArtworkAndPresentationTests {
         #expect(details.homepage?.absoluteString == "https://example.com")
         #expect(details.externalIDs.imdb == "nm123")
         #expect(details.externalIDs.instagram == "example")
+    }
+
+    @Test
+    func episodeCreditCardsKeepFirstOrderAndDistinctRoles() {
+        typealias Credit = EpisodeDetails.Extras.Credit
+        let actor = Credit(id: 7, name: "Actor", role: "Lead", job: nil, profilePath: nil, order: 1)
+        let guest = Credit(id: 8, name: "Guest", role: "Visitor", job: nil, profilePath: nil, order: nil)
+        let director = Credit(id: 7, name: "Actor", role: nil, job: "Director", profilePath: "/portrait.jpg", order: nil)
+        let writer = Credit(id: 7, name: "Actor", role: nil, job: "Writer", profilePath: nil, order: nil)
+        let otherCrew = Credit(id: 9, name: "Crew", role: nil, job: "Producer", profilePath: nil, order: nil)
+        let cards = EpisodeDetails.Extras.creditCards(
+            orderedCredits: [actor, guest, director, writer, writer],
+            additionalCrew: [director, otherCrew]
+        )
+
+        #expect(cards.map(\.id) == [7, 8])
+        #expect(cards.first?.subtitle == "Lead · Director · Writer")
+        #expect(cards.first?.profilePath == "/portrait.jpg")
+        #expect(cards.last?.subtitle == "Visitor")
     }
 
     // MARK: Artwork Configuration
