@@ -45,3 +45,10 @@ targets any simulator other than the one specified. Export the five named PNG
 attachments and verify against the full iPad matrix contract. A dedicated
 Xcode Cloud workflow must separately verify approved private fixture staging
 and exact scheme selection before dispatch; it must not use an archive action.
+
+Generate the lock from the already authorized, frozen offline directory with
+`python3 scripts/marketing/private_matrix_inputs.py PRIVATE_SOURCE > PRIVATE_LOCK`.
+Keep the lock and source private. In the disposable checkout use
+`python3 scripts/marketing/private_matrix_inputs.py PRIVATE_SOURCE --manifest PRIVATE_LOCK --stage-to iWatch/MarketingCaptureMatrixArt`.
+This stages a previously reviewed exact fixture, not a live lookup or a way
+to grant a runner access. Never force-add the ignored target directory.
