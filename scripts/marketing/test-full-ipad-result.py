@@ -1,7 +1,7 @@
 import unittest
 
 from capture_matrix import SCENES
-from full_ipad_result import CASE, select, select_profile
+from full_ipad_result import CASE, select, select_profile, mac_duo_model
 
 
 class ResultSelection(unittest.TestCase):
@@ -36,6 +36,21 @@ class ResultSelection(unittest.TestCase):
         self.device["modelName"] = "iPhone 18 Pro Max"
         with self.assertRaises(ValueError):
             select_profile(self.summary, self.manifest, "iphone")
+
+    def test_generic_duo_result_requires_matching_local_simulator_hardware_evidence(self):
+        self.device["modelName"] = "iPhone"
+        self.manifest[0]["testIdentifier"] = "MarketingCaptureUITests/testCaptureFullDuoFoldedSet()"
+        runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
+        row = {"udid": "expected", "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"}
+        inventory = {"devices": {runtime: [row]}}
+        with self.assertRaises(ValueError):
+            select_profile(self.summary, self.manifest, "duo-outer")
+        model = mac_duo_model(self.summary, inventory)
+        self.assertEqual(model, "iPhone Duo")
+        self.assertEqual(len(select_profile(self.summary, self.manifest, "duo-outer", model)[0]), 5)
+        row["deviceTypeIdentifier"] = "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"
+        with self.assertRaises(ValueError):
+            mac_duo_model(self.summary, inventory)
 
     def test_duo_folded_result_cannot_be_relabelled_unfolded(self):
         self.device["modelName"] = "iPhone Duo"

@@ -25,7 +25,18 @@ def select(summary, manifest):
     files, device = select_profile(summary, manifest, "ipad")
     return {Path(key).stem: name for key, name in files.items()}, device
 
-def select_profile(summary, manifest, profile):
+def mac_duo_model(summary, inventory):
+    configurations = summary.get("devicesAndConfigurations", [])
+    require(len(configurations) == 1, "Expected one local Duo simulator")
+    uuid = configurations[0]["device"].get("deviceId")
+    candidates = inventory.get("devices", {}).get("com.apple.CoreSimulator.SimRuntime.iOS-27-3", [])
+    matches = [device for device in candidates if uuid and device.get("udid") == uuid]
+    require(len(matches) == 1 and matches[0].get("deviceTypeIdentifier") ==
+            "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+            "Generic local XCResult label is not backed by the exact Duo simulator UUID")
+    return "iPhone Duo"
+
+def select_profile(summary, manifest, profile, mac_verified_model=None):
     require(profile in PROFILE_RESULTS, "Unknown capture result profile")
     case, model, _ = PROFILE_RESULTS[profile]
     expected = expected_paths(profile)
@@ -35,8 +46,11 @@ def select_profile(summary, manifest, profile):
     configurations = summary.get("devicesAndConfigurations", [])
     require(len(configurations) == 1, "Require exactly one known destination")
     device = configurations[0]["device"]
+    reported = device.get("modelName")
+    if reported == "iPhone" and profile.startswith("duo-") and mac_verified_model == model:
+        reported = mac_verified_model
     require(bool(device.get("deviceId")) and
-            (device.get("modelName"), device.get("architecture"), device.get("platform"),
+            (reported, device.get("architecture"), device.get("platform"),
              device.get("osVersion"), device.get("osBuildNumber"))
             == (model, "arm64", "iOS Simulator", "27.3", "24C64"),
             "Expected the exact capture model and runtime")
@@ -78,11 +92,17 @@ def export(result, output, sha, origin, profile="ipad"):
     def xc(*args):
         return subprocess.check_output(["xcrun", "xcresulttool", *args], text=True)
     summary = json.loads(xc("get", "test-results", "summary", "--path", str(result), "--format", "json"))
+    mac_verified_model = None
+    configurations = summary.get("devicesAndConfigurations", [])
+    if (kind == "mac-native" and profile.startswith("duo-") and len(configurations) == 1
+            and configurations[0]["device"].get("modelName") == "iPhone"):
+        inventory = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "--json"], text=True))
+        mac_verified_model = mac_duo_model(summary, inventory)
     with tempfile.TemporaryDirectory(prefix="iwatch-ipad-export-", dir=output.parent) as work:
         temporary = Path(work)
         attachments = temporary / "attachments"
         xc("export", "attachments", "--path", str(result), "--output-path", str(attachments))
-        files, device = select_profile(summary, json.loads((attachments / "manifest.json").read_text()), profile)
+        files, device = select_profile(summary, json.loads((attachments / "manifest.json").read_text()), profile, mac_verified_model)
         staging = temporary / "result"
         staging.mkdir(mode=0o700)
         digests = {}
@@ -97,7 +117,8 @@ def export(result, output, sha, origin, profile="ipad"):
         manifest = {"schemaVersion":1,"app":"iWatch","source":{**origin,"testIdentifier":case},
                     "mode":f"public-catalog-full-{profile}","fixture":"approved-offline-catalog-severance",
                     "build":{"baseSHA":sha,"device":model,"orientation":orientation,"posture":posture,
-                             "profile":provenance_profile,"osVersion":"27.3","osBuild":device["osBuildNumber"]},
+                             "profile":provenance_profile,"osVersion":"27.3","osBuild":device["osBuildNumber"],
+                             "deviceEvidence":"local-simulator-inventory-uuid" if mac_verified_model else "xcresult-model"},
                     "width":width,"height":height,"sceneIDs":list(SCENES),"files":digests}
         (staging / "capture.json").write_text(json.dumps(manifest, indent=2)+"\n")
         staging.rename(output)

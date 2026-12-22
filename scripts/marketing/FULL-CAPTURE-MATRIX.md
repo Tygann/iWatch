@@ -82,3 +82,8 @@ The local entry point accepts only a clean worktree and a dedicated simulator
 named with the `ARC iWatch Matrix` prefix, verifies the lock and exact simulator
 before launching, and keeps the build, XCResult, logs and exports outside Git.
 The caller can shut down their disposable simulator after the run.
+
+Some local Duo XCResults report the generic model name “iPhone.” For a local
+origin the importer resolves the exact result UUID against CoreSimulator and
+requires the iPhone Duo hardware identifier on iOS 27.3. It does not infer the
+hardware from an attachment size or accept generic Apple-hosted labels.
