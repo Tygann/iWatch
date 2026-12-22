@@ -124,3 +124,24 @@ UUID, runtime, build and commit (no secrets). The importer compares this
 evidence to the result and verified origin, including for generic Duo result
 labels. Retain results privately; never place native output on GitHub or
 publish it from this workflow.
+
+### If manual start cannot list an indexed branch
+Prefer manual start and confirm the selected source commit in App Store
+Connect. If the workflow editor can see the matrix branch but the manual
+start chooser cannot, set a temporary Branch Changes condition on the exact
+`arc/iwatch-native-matrix` branch (no wildcard, PR condition, or defaults).
+Verify the four private Test-only workflows and their scoped, unexpired
+fixture URLs first; then one reviewed docs-only fast-forward on that branch
+can start the four independent tests. This works with the existing exact
+branch guard. Read back each build's source SHA, profile and destination
+before accepting the evidence, then remove the temporary automatic
+conditions. Do not repoint the historical single-scene branch or change
+release workflows. If a saved branch rule already triggered a build, do
+not dispatch a duplicate.
+
+Alternatively use the official App Store Connect API with an already
+authorized session: list the repository's Git references, require the
+non-deleted canonical `refs/heads/arc/iwatch-native-matrix`, then use its
+opaque `scmGitReferences` ID as `sourceBranchOrTag` when creating the build
+run for the exact private workflow. Never fall back to an implicit default
+branch if lookup fails.
