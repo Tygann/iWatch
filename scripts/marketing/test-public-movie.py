@@ -8,10 +8,10 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"ci_scripts"))
 from public_movie_inputs import ASSETS, check_bytes, fit
 
 class PublicCapture(unittest.TestCase):
-    def test_cloud_visible_scheme_selects_exact_opted_in_case(self):
+    def test_preserved_single_scene_scheme_selects_exact_opted_in_case(self):
         project = Path(__file__).resolve().parents[2] / "iWatch.xcodeproj"
         scheme = ET.parse(project / "xcshareddata" / "xcschemes" /
-                          "iWatch-MarketingCapture.xcscheme").getroot()
+                          "iWatch-PublicMovieCapture.xcscheme").getroot()
         self.assertEqual([case.get("identifier") for case in
                           scheme.findall("./TestAction/Testables/TestableReference/SelectedTests/Test")],
                          ["MarketingCaptureUITests/testCapturePublicMovieScene()"])
