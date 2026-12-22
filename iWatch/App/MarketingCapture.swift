@@ -9,6 +9,10 @@ nonisolated enum MarketingCapture {
         return arguments.contains("UITEST_MODE") && arguments.contains("UITEST_MARKETING_CAPTURE")
     }
 
+    static var publicMovieScene: Bool {
+        enabled && ProcessInfo.processInfo.arguments.contains("UITEST_MARKETING_PUBLIC_MOVIE")
+    }
+
     static func offlineSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MarketingCaptureURLProtocol.self]
@@ -24,6 +28,13 @@ nonisolated final class MarketingCaptureURLProtocol: URLProtocol, @unchecked Sen
         "a-quiet-orbit", "glass-coast", "north-of-evening", "paper-sky", "after-the-rain",
         "after-the-rain-wide", "the-long-way-home", "the-long-way-home-wide"]
 
+    // Cache lookups are local. The allowlisted public JPEG bytes are only staged
+    // in the ephemeral test workspace, never checked into a branch or fetched on device.
+    private static let publicMovieArt = [
+        "gajva2L0rPYkEWjzgFlBXCAVBE5.jpg": "public-capture-br2049-poster",
+        "gNdLJU9TxrpGx4dkZidjys3fyy0.jpg": "public-capture-br2049-backdrop",
+    ]
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -34,6 +45,19 @@ nonisolated final class MarketingCaptureURLProtocol: URLProtocol, @unchecked Sen
             return
         }
         let name = url.deletingPathExtension().lastPathComponent
+        if MarketingCapture.publicMovieScene,
+           url.host == "image.tmdb.org",
+           let localName = Self.publicMovieArt[url.lastPathComponent],
+           let localFile = Bundle.main.url(forResource: localName, withExtension: "jpg", subdirectory: "MarketingCaptureArt")
+               ?? Bundle.main.url(forResource: localName, withExtension: "jpg"),
+           let bytes = try? Data(contentsOf: localFile),
+           let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                         headerFields: ["Content-Type": "image/jpeg"]) {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: bytes)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let data: Data? = if url.host == "image.tmdb.org", Self.paths.contains(name),
                            let file = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "MarketingCaptureArt")
                                ?? Bundle.main.url(forResource: name, withExtension: "png") {
@@ -57,6 +81,23 @@ extension MarketingCapture {
     static func seed(_ persistence: Persistence) {
         let context = persistence.makeContext()
         let now = Date()
+        if publicMovieScene {
+            // Public catalog item 335984. The Watchlist state belongs solely to
+            // the disposable in-memory scenario, not an iWatch account.
+            let id = 335984
+            let release = DateFormatters.tmdbYMD.date(from: "2017-10-04")
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: "Blade Runner 2049",
+                overview: "A blade runner’s investigation leads him to a former officer who has been missing for decades.",
+                posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
+                genres: ["Science Fiction", "Drama"],
+                releaseDate: release, runtimeMinutes: 164,
+                statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Released",
+                    releaseCalendar: .init(catalogDay: "2017-10-04", publicDaysByRegion: [:])).stored))
+            context.insert(WatchlistRecord(mediaID: .init(kind: .movie, id: id), isInWatchlist: true,
+                                           listedAt: now, localUpdatedAt: now, dirty: false))
+            try! context.save()
+            return
+        }
         let calendar = Calendar.current
         let released = calendar.date(from: DateComponents(year: 2025, month: 10, day: 14))!
         let films: [(String, String)] = [

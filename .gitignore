@@ -11,3 +11,8 @@ build/
 
 # Local Codex diagnostics
 .codex-log/
+
+# Never commit temporary artifacts downloaded by the test-only public movie capture.
+/iWatch/MarketingCaptureArt/public-capture-*.jpg
+
+__pycache__/
