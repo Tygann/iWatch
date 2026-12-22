@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -68,7 +69,7 @@ def validate_lease(v,env,p,now=None):
             and type(v["schemaVersion"]) is int and v["schemaVersion"]==1,"Invalid lease envelope")
     i=v["identity"]
     fields={"schemaVersion","app","requestId","runId","actionId","workflowId","productId","sourceCommit","role","appearance","buildNumber"}
-    require(isinstance(i,dict) and set(i) in (fields,fields|{"fixtureSha256"}) and
+    require(isinstance(i,dict) and set(i)-{"fixtureSha256","macOSBuild"}==fields and
             type(i["schemaVersion"]) is int and i["schemaVersion"]==1 and i["app"]=="iwatch","Invalid lease identity")
     for k in ("requestId","runId","actionId","workflowId","productId"):
         require(isinstance(i[k],str) and UUID.fullmatch(i[k]),"Invalid lease UUID")
@@ -80,6 +81,9 @@ def validate_lease(v,env,p,now=None):
     if "fixtureSha256" in i:
         require(isinstance(i["fixtureSha256"],str) and HEX.fullmatch(i["fixtureSha256"]) and i["fixtureSha256"]==env.get("IWATCH_FIXTURE_SHA256"),
                 "Lease fixture mismatch")
+    if "macOSBuild" in i:
+        require(i["macOSBuild"]=="26C62" and p=="ipad" and i["workflowId"].lower()=="3faac9ff-07fb-42c7-a96e-f71f10c27034"
+                and i["productId"].lower()=="591b1bb7-a9ba-4254-b950-065d4d7bb10c","Invalid one-device host-build proof lease")
     path=f"/{BUCKET}/studio/captures/{i['requestId'].lower()}/apple-native/{i['runId'].lower()}.zip"
     require(v["objectPath"]==path and v["headers"]==HEADERS,"Invalid lease object scope")
     u=urlsplit(v["uploadUrl"])
@@ -138,6 +142,14 @@ def receipt(i,data):
     canonical=json.dumps(r,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
     return "STUDIO_NATIVE_RECEIPT_V1 "+base64.urlsafe_b64encode(canonical).decode().rstrip("=")
 
+def verify_host_build(i):
+    # Native proof only: check actual Apple host before the export, not just the
+    # simulator runtime or the requested lease value. The authenticated receipt
+    # carries that same run-bound field only after success.
+    if "macOSBuild" not in i:return
+    build=subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True,timeout=10).strip()
+    require(i["macOSBuild"]=="26C62" and build==i["macOSBuild"],"Apple proof host build mismatch")
+
 def run(env):
     p=profile(env)
     if p is None:return
@@ -146,6 +158,7 @@ def run(env):
     v=get_lease(run_id)
     if v is None:return
     i=validate_lease(v,env,p)
+    verify_host_build(i)
     path=Path(env.get("CI_RESULT_BUNDLE_PATH",""))
     require(path.is_absolute() and path.is_dir() and path.suffix==".xcresult" and not path.is_symlink(),"Missing native Apple result bundle")
     origin={"kind":"xcode-cloud-native","result":"passed","runID":i["runId"],
