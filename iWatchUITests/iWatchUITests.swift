@@ -870,8 +870,10 @@ final class iWatchUITests: XCTestCase {
         let header = app.staticTexts["provider-header-name"]
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Filters"].exists)
-        // Start the gesture in the header, not inside the provider poster grid.
-        verifyArtworkReturn(in: app, destination: header, source: provider, backLabel: "Search", edgeHeight: 0.25)
+        // Anchor the edge drag to the visible header, clear of the scrolling poster rows.
+        let viewport = app.frame
+        let headerY = (header.frame.midY - viewport.minY) / viewport.height
+        verifyArtworkReturn(in: app, destination: header, source: provider, backLabel: "Search", edgeHeight: headerY)
     }
 
     @MainActor
@@ -884,8 +886,10 @@ final class iWatchUITests: XCTestCase {
         edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(destination.waitForExistence(timeout: 5))
 
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: edgeHeight))
-        edge.press(forDuration: 0.05, thenDragTo: end)
+        // Wait for the cancelled pop to settle before committing a full swipe.
+        XCTAssertTrue(destination.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: edgeHeight))
+        edge.press(forDuration: 0.04, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.05)
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(destination.waitForNonExistence(timeout: 5))
 
