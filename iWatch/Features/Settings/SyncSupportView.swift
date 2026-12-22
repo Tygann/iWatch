@@ -1,9 +1,22 @@
 import SwiftUI
+import UIKit
+
+extension MovieCatalogDiagnostic {
+    @MainActor
+    static func copyToClipboard(_ report: String) {
+        UIPasteboard.general.setItems(
+            [["public.utf8-plain-text": report]],
+            options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(300)]
+        )
+    }
+}
 
 struct SyncSupportView: View {
     static let contactURL = URL(string: "https://tylerkeegan.com/iwatch/support/")!
 
     @Environment(AppSession.self) private var session
+
+    @State private var copiedCatalogDetails = false
 
     private var report: String {
         SyncSupportReport.make(
@@ -30,6 +43,21 @@ struct SyncSupportView: View {
             } footer: {
                 Text("Includes app version, sync status, transfer dates, queue counts, and the stage where sync stopped. Excludes account details, library titles, and raw service errors. Nothing is sent automatically.")
             }
+            if let catalogReport = session.latestMovieCatalogReport {
+                Section {
+                    Button("Copy Catalog Details", systemImage: "doc.on.doc") {
+                        MovieCatalogDiagnostic.copyToClipboard(catalogReport)
+                        copiedCatalogDetails = true
+                    }
+                } header: {
+                    Text("Movie Catalog")
+                } footer: {
+                    Text("Copies the movie IDs and result of your latest movie lookup to this device for five minutes. Nothing is sent automatically.")
+                }
+            }
+        }
+        .alert("Catalog details copied", isPresented: $copiedCatalogDetails) {
+            Button("OK", role: .cancel) {}
         }
         .navigationTitle("Contact Support")
         .navigationBarTitleDisplayMode(.inline)

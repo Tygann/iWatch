@@ -40,22 +40,22 @@ struct YouTubeTrailerPlaybackTests {
         let details = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
             videos: [unofficial, invalid, official, duplicate, teaser, vimeo, alternative])
         #expect(details.trailer?.key == official.key)
-        #expect(details.moreTrailers.map(\.key) == [alternative.key])
+        #expect(details.playableTrailers.map(\.id) == [official.key, alternative.key])
 
         let single = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
             videos: [official, duplicate, unofficial])
         #expect(single.trailer?.key == official.key)
-        #expect(single.moreTrailers.isEmpty)
+        #expect(single.playableTrailers.map(\.id) == [official.key])
 
         let fallback = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
             videos: [invalid, vimeo, teaser, unofficial])
         #expect(fallback.trailer?.key == unofficial.key)
-        #expect(fallback.moreTrailers.isEmpty)
+        #expect(fallback.playableTrailers.map(\.id) == [unofficial.key])
 
         let unavailable = MediaSupplementaryDetails(credits: [], watchAvailability: nil, certification: nil,
             videos: [invalid, vimeo, teaser])
         #expect(unavailable.trailer == nil)
-        #expect(unavailable.moreTrailers.isEmpty)
+        #expect(unavailable.playableTrailers.map(\.id) == [])
     }
 
     private func video(site: String = "YouTube", key: String = "M7lc1UVf-VE",

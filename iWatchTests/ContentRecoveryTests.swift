@@ -5,6 +5,38 @@ import Testing
 @Suite @MainActor
 struct ContentRecoveryTests {
     @Test
+    func latestMovieReportTracksCompletedLookupsIndependentlyOfEachScreen() async throws {
+        let container = AppContainer.preview()
+        let session = container.session
+        #expect(session.latestMovieCatalogReport == nil)
+        let first = MediaDetailScreenModel(ref: MediaID(kind: .movie, id: 101, traktID: 1001),
+            contentRepository: container.contentRepository, libraryRepository: container.libraryRepository,
+            session: session)
+        await first.load()
+        let success = try #require(session.latestMovieCatalogReport)
+        #expect(success.contains("TMDB movie ID: 101"))
+        #expect(success.contains("Trakt movie ID: 1001"))
+        #expect(success.contains("Lookup: OK"))
+
+        let second = MediaDetailScreenModel(ref: MediaID(kind: .movie, id: 102),
+            contentRepository: container.contentRepository, libraryRepository: container.libraryRepository,
+            session: session)
+        second.recordCatalogOutcome(.notFound)
+        let failure = try #require(session.latestMovieCatalogReport)
+        #expect(failure.contains("TMDB movie ID: 102"))
+        #expect(failure.contains("Lookup: HTTP 404"))
+        #expect(!failure.contains("Trakt movie ID"))
+        let show = MediaDetailScreenModel(ref: MediaID(kind: .show, id: 202),
+            contentRepository: container.contentRepository, libraryRepository: container.libraryRepository,
+            session: session)
+        await show.load()
+        #expect(session.latestMovieCatalogReport == failure)
+        first.recordCatalogOutcome(.offline)
+        #expect(session.latestMovieCatalogReport?.contains("Network unavailable") == true)
+        #expect(second.movieCatalogReport == failure)
+    }
+
+    @Test
     func failuresDoNotExposeProviderBodies() {
         let error = AppError.httpStatus(code: 503, message: "private-token-and-response")
         #expect(!UserFacingError.message(for: error).contains("private"))
