@@ -52,3 +52,10 @@ Keep the lock and source private. In the disposable checkout use
 `python3 scripts/marketing/private_matrix_inputs.py PRIVATE_SOURCE --manifest PRIVATE_LOCK --stage-to iWatch/MarketingCaptureMatrixArt`.
 This stages a previously reviewed exact fixture, not a live lookup or a way
 to grant a runner access. Never force-add the ignored target directory.
+
+For the iPad workflow, use
+`python3 scripts/marketing/full_ipad_result.py PRIVATE.xcresult NEW_PRIVATE_OUTPUT --base-sha VERIFIED_SHA --origin PRIVATE_ORIGIN.json`.
+The importer checks the exact successful case, destination/runtime, attachment
+ownership, all five scenes, geometry and the schema-v1 hash ledger. It accepts
+a caller-verified `mac-native` or `xcode-cloud-native` origin, but does not verify
+Apple account/build metadata on its own.
