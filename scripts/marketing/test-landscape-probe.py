@@ -7,6 +7,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"ci_scripts"))
 from iwatch_landscape_probe import EXPECTED,MAGIC,MODEL,RUNTIME,verify_device,verify_png
 
 class ProbeTests(unittest.TestCase):
+    def test_ui_guard_uses_supported_ipad_idiom(self):
+        source = (Path(__file__).resolve().parents[2] / "iWatchUITests" /
+                  "MarketingCaptureUITests.swift").read_text()
+        self.assertIn("UIDevice.current.userInterfaceIdiom, .pad", source)
+        self.assertNotIn("XCUIDevice.shared.hinge", source)
+
     def test_native_landscape_only(self):
         verify_png(MAGIC+struct.pack(">II",*EXPECTED))
         with self.assertRaises(ValueError): verify_png(MAGIC+struct.pack(">II",2064,2752))

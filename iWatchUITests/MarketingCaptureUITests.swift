@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class MarketingCaptureUITests: XCTestCase {
@@ -59,7 +60,7 @@ final class MarketingCaptureUITests: XCTestCase {
 
     @MainActor
     private func captureExactLandscape(_ assetName: String) throws {
-        XCTAssertNil(XCUIDevice.shared.hinge, "The probe is iPad only")
+        XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .pad, "The probe is iPad only")
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertEqual(XCUIDevice.shared.orientation, .landscapeLeft)
         if assetName == "iwatch-marketing-synthetic-ipad-landscape" {
