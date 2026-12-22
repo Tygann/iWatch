@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class MarketingCaptureUITests: XCTestCase {
@@ -17,7 +18,7 @@ final class MarketingCaptureUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Low Tide"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["UI Test Movie"].exists)
         if landscapeProbe {
-            try captureSyntheticLandscapeProbe()
+            try captureExactLandscape("iwatch-marketing-synthetic-ipad-landscape")
             return
         }
         try capture("dashboard")
@@ -39,12 +40,33 @@ final class MarketingCaptureUITests: XCTestCase {
     }
 
     @MainActor
-    private func captureSyntheticLandscapeProbe() throws {
-        XCTAssertNil(XCUIDevice.shared.hinge, "The probe is iPad only")
+    func testCapturePublicMovieScene() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_PUBLIC_MOVIE_CAPTURE"] == "1")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MARKETING_CAPTURE", "UITEST_MARKETING_PUBLIC_MOVIE",
+                                "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US", "-appTheme", "2"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        defer { app.terminate() }
+        let movie = app.buttons["Blade Runner 2049"].firstMatch
+        XCTAssertTrue(movie.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Distant Signal"].exists, "The real-title fixture must not fall back to fictional content")
+        movie.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watchlist"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Blade Runner 2049"].firstMatch.exists)
+        try captureExactLandscape("iwatch-marketing-dark-movie-details-public")
+    }
+
+    @MainActor
+    private func captureExactLandscape(_ assetName: String) throws {
+        XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .pad, "The probe is iPad only")
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertEqual(XCUIDevice.shared.orientation, .landscapeLeft)
-        let app = XCUIApplication()
-        XCTAssertTrue(app.staticTexts["Low Tide"].isHittable, "Only the expected fictional scene may be captured")
+        if assetName == "iwatch-marketing-synthetic-ipad-landscape" {
+            XCTAssertTrue(XCUIApplication().staticTexts["Low Tide"].isHittable, "Only the expected fictional scene may be captured")
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
         let request = home.appendingPathComponent("iwatch-apple-landscape-probe.request")
         let nonce = UUID().uuidString
@@ -66,7 +88,7 @@ final class MarketingCaptureUITests: XCTestCase {
         XCTAssertEqual(dimension(at: 16), 2752)
         XCTAssertEqual(dimension(at: 20), 2064)
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-        attachment.name = "iwatch-marketing-synthetic-ipad-landscape"
+        attachment.name = assetName
         attachment.lifetime = .keepAlways
         add(attachment)
     }
