@@ -20,7 +20,14 @@ def fixture_path(app, sha):
     return f"/{BUCKET}/approved/{app}/{sha}.{EXTENSIONS[app]}"
 
 def signed_request(app, sha, key, secret, now=None):
-    path = fixture_path(app, sha)
+    return _signed_read(fixture_path(app, sha),key,secret,now)
+
+def signed_lease_request(run_id,key,secret,now=None):
+    if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",run_id or ""):
+        raise ValueError("Expected an exact Apple build ID")
+    return _signed_read(f"/{BUCKET}/studio/leases/{run_id.lower()}.json",key,secret,now)
+
+def _signed_read(path,key,secret,now=None):
     if not re.fullmatch("[A-Za-z0-9]{32}", key or "") or not re.fullmatch("[A-Za-z0-9]{64}", secret or ""):
         raise ValueError("Expected the scoped marketing R2 credentials")
     when = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)

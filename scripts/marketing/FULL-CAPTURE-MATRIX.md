@@ -158,3 +158,41 @@ compressed size, and fixture manifest before staging; no URL needs renewal.
 The old signed URL input remains available only as an explicit short-lived
 fallback. Portfolio owns the writer tools. Keep credentials and fixtures out
 of Git, simulator config, and test artifacts.
+
+### Optional private Studio post-test upload
+
+The existing native XCResult export remains the default. The app-owned exporter
+and dependencies now live in `ci_scripts` (the former script paths are compatibility
+entrypoints). This supports the test-only Xcode Cloud post-build host, which may
+not have a complete repository checkout. See Apple's
+[custom scripts](https://developer.apple.com/documentation/xcode/writing-custom-build-scripts)
+and [environment variables](https://developer.apple.com/documentation/xcode/environment-variable-reference).
+
+Enable `IWATCH_STUDIO_POST_TEST=1` only on the exact manually triggered private
+marketing workflow after Portfolio's lease transport and authenticated action
+log extraction have been configured and verified. Do not set it for production,
+archive, distribution, or other workflows. The post script requires a successful
+`test-without-building`, the dedicated branch, scheme, workflow/profile,
+destination and runtime. It reads only the build-specific lease in the existing
+private bucket using the already configured scoped read-only credentials; a
+missing lease (404) leaves the standard Apple artifact workflow unchanged.
+The lease must match the actual build, product, workflow, commit, profile,
+appearance and optional pinned fixture digest.
+
+The source exporter uses `CI_RESULT_BUNDLE_PATH` and verifies the original
+successful XCTest's device attestation, exact capture inventory and geometry.
+Only the native PNG files and `capture.json` are compressed into a bounded
+archive. The upload uses the exact short-lived create-only URL and signed
+headers supplied in the private lease. No permanent writer credential is
+provided to the app. The only receipt printed is a canonical
+`STUDIO_NATIVE_RECEIPT_V1` digest/identity marker after a successful upload.
+Portfolio independently verifies the exact completed Apple TEST action and
+authenticated log receipt before importing its archive. No URL, credential, or
+capture contents are printed. No new archive/distribution action is added.
+
+This route requires a live test-only proof before routine use: confirm post-test
+environment and result bundle availability, exact Apple action log/member
+format, actual R2 conditional-create behavior and native output verification.
+The old private XCResult workflow remains available if the optional proof fails.
+
+The first standalone native transfer proof accepts `IWATCH_STUDIO_POST_TEST=ipad-proof` only for the existing exact iWatch iPad Matrix workflow (ID `3faac9ff-07fb-42c7-a96e-f71f10c27034`), dark iPad profile, and matching product. Keep the general `1` matrix opt-in unset until this transfer is independently verified. The old captured Apple results are not altered.

@@ -1,0 +1,99 @@
+import base64, hashlib, io, json, os, tempfile, unittest, zipfile
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"ci_scripts"))
+import iwatch_studio_post_test as hook
+from marketing_r2 import HOST, signed_lease_request
+NOW=datetime(2026,12,22,12,0,tzinfo=timezone.utc)
+UUIDS=["12345678-1234-4234-9234-"+str(i)*12 for i in range(1,6)]
+SHA="a"*40
+FIXTURE="b"*64
+ENV={"CI_XCODE_CLOUD":"TRUE","CI_XCODEBUILD_ACTION":"test-without-building","CI_XCODEBUILD_EXIT_CODE":"0",
+     "CI_START_CONDITION":"manual","CI_BRANCH":"arc/iwatch-native-matrix","CI_XCODE_SCHEME":"iWatch-MarketingCapture","CI_WORKFLOW":"Marketing Matrix iPhone (Private)",
+     "IWATCH_MATRIX_PROFILE":"iphone","IWATCH_STUDIO_POST_TEST":"1","CI_BUILD_ID":UUIDS[1],"CI_WORKFLOW_ID":UUIDS[3],
+     "CI_PRODUCT_ID":UUIDS[4],"CI_BUILD_NUMBER":"180","CI_COMMIT":SHA,"IWATCH_FIXTURE_SHA256":FIXTURE,
+     "CI_TEST_DESTINATION_RUNTIME":"iOS 27.3","CI_TEST_DESTINATION_DEVICE_TYPE":"iPhone 18 Pro","CI_TEST_DESTINATION_UDID":UUIDS[0]}
+def lease():
+    ident={"schemaVersion":1,"app":"iwatch","requestId":UUIDS[0],"runId":UUIDS[1],"actionId":UUIDS[2],"workflowId":UUIDS[3],"productId":UUIDS[4],
+            "sourceCommit":SHA,"role":"iphone","appearance":"both","buildNumber":180,"fixtureSha256":FIXTURE}
+    path=f"/marketing-fixtures/studio/captures/{UUIDS[0]}/apple-native/{UUIDS[1]}.zip"
+    params={"X-Amz-Algorithm":"AWS4-HMAC-SHA256","X-Amz-Content-Sha256":"UNSIGNED-PAYLOAD","X-Amz-Credential":"a"*32+"/20261222/auto/s3/aws4_request",
+            "X-Amz-Date":"20261222T120000Z","X-Amz-Expires":"7200","X-Amz-SignedHeaders":"content-type;host;if-none-match","X-Amz-Signature":"c"*64}
+    return {"schemaVersion":1,"identity":ident,"objectPath":path,"uploadUrl":f"https://{HOST}{path}?"+urlencode(params),
+            "headers":{"Content-Type":"application/zip","If-None-Match":"*"},"expiresAt":(NOW+timedelta(hours=2)).isoformat()}
+class PostTest(unittest.TestCase):
+    def test_gate_for_exact_successful_test_only_opt_in(self):
+        self.assertEqual(hook.profile(ENV),"iphone")
+        for k,v in {"IWATCH_STUDIO_POST_TEST":"","CI_XCODEBUILD_ACTION":"archive","CI_XCODEBUILD_EXIT_CODE":"65","CI_BRANCH":"main","CI_XCODE_CLOUD":"FALSE","CI_WORKFLOW":"other","CI_START_CONDITION":"push"}.items():
+            self.assertIsNone(hook.profile({**ENV,k:v}))
+        with self.assertRaises(ValueError):hook.profile({**ENV,"CI_TEST_DESTINATION_RUNTIME":"iOS 27.2"})
+    def test_ipad_proof_is_role_and_workflow_id_specific(self):
+        e={**ENV,'IWATCH_STUDIO_POST_TEST':'ipad-proof','IWATCH_MATRIX_PROFILE':'ipad','CI_WORKFLOW':'Marketing Matrix iPad (Private)','CI_WORKFLOW_ID':'3faac9ff-07fb-42c7-a96e-f71f10c27034','CI_PRODUCT_ID':'591B1BB7-A9BA-4254-B950-065D4D7BB10C','CI_TEST_DESTINATION_DEVICE_TYPE':'iPad Pro 13-inch (M5)'}
+        self.assertEqual(hook.profile(e),'ipad')
+        self.assertIsNone(hook.profile({**ENV,'IWATCH_STUDIO_POST_TEST':'ipad-proof'}))
+        self.assertIsNone(hook.profile({**e,'CI_WORKFLOW_ID':UUIDS[3]}))
+        self.assertIsNone(hook.profile({**e,'CI_PRODUCT_ID':UUIDS[4]}))
+        self.assertIsNone(hook.profile({**e,'CI_WORKFLOW':'Marketing Matrix iPhone (Private)'}))
+    def test_exact_lease_and_url(self):
+        v=lease();self.assertEqual(hook.validate_lease(v,ENV,"iphone",NOW),v["identity"])
+        for k in ["runId","workflowId","productId","sourceCommit","role","appearance","buildNumber","fixtureSha256"]:
+            v=lease();v["identity"][k]="wrong"
+            with self.assertRaises(ValueError):hook.validate_lease(v,ENV,"iphone",NOW)
+        for key,value in [("uploadUrl","https://evil.invalid/x"),("objectPath","/wrong"),("headers",{"Content-Type":"application/zip"}),("expiresAt",NOW.isoformat())]:
+            v=lease();v[key]=value
+            with self.assertRaises(ValueError):hook.validate_lease(v,ENV,"iphone",NOW)
+        v=lease();v["uploadUrl"]=v["uploadUrl"].replace("if-none-match","other")
+        with self.assertRaises(ValueError):hook.validate_lease(v,ENV,"iphone",NOW)
+    def test_receipt_is_canonical_and_only_after_upload(self):
+        v=lease();b=b"native";token=hook.receipt(v["identity"],b).split()[1]
+        raw=base64.urlsafe_b64decode(token+"="*((-len(token))%4))
+        d=json.loads(raw);self.assertEqual(d["archiveSha256"],hashlib.sha256(b).hexdigest());self.assertEqual(d["archiveBytes"],len(b))
+        self.assertEqual(raw,json.dumps(d,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode())
+        with patch("iwatch_studio_post_test.build_opener") as opener:
+            opener.return_value.open.return_value=io.BytesIO(b"")
+            hook.put_archive(v,b)
+            r=opener.return_value.open.call_args.args[0]
+            self.assertEqual(r.get_method(),"PUT");self.assertEqual(r.get_header("If-none-match"),"*")
+        with patch("iwatch_studio_post_test.build_opener") as opener:
+            opener.return_value.open.side_effect=HTTPError(v["uploadUrl"],412,"conflict",None,None)
+            with self.assertRaisesRegex(ValueError,"upload failed") as e:hook.put_archive(v,b)
+            self.assertNotIn("X-Amz",str(e.exception))
+    def test_no_lease_no_export(self):
+        with patch("iwatch_studio_post_test.get_lease",return_value=None),patch("iwatch_studio_post_test.export") as export:
+            hook.run(ENV);export.assert_not_called()
+    def test_export_archive_and_receipt_only_after_success(self):
+        from iwatch_capture_matrix import expected_paths
+        from contextlib import redirect_stdout
+        from unittest.mock import Mock
+        v=lease()
+        with tempfile.TemporaryDirectory() as scratch:
+            result=Path(scratch)/"test.xcresult";result.mkdir()
+            env={**ENV,"CI_RESULT_BUNDLE_PATH":str(result)}
+            def fake_export(path,output,sha,origin,p):
+                self.assertEqual(path,result);self.assertEqual(sha,SHA);self.assertEqual(origin["runID"],UUIDS[1])
+                self.assertEqual(p,"iphone");output.mkdir();files={}
+                for name in expected_paths(p):
+                    f=output/name;f.parent.mkdir(exist_ok=True);f.write_bytes(name.encode())
+                    files[name]={"bytes":len(name),"sha256":hashlib.sha256(name.encode()).hexdigest()}
+                (output/"capture.json").write_text(json.dumps({"files":files}))
+            sent=[]
+            def save(v,data):
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    self.assertEqual(set(z.namelist()),{"capture.json",*expected_paths("iphone")})
+                sent.append(data)
+            with patch("iwatch_studio_post_test.get_lease",return_value=v),patch("iwatch_studio_post_test.validate_lease",return_value=v["identity"]),patch("iwatch_studio_post_test.export",side_effect=fake_export),patch("iwatch_studio_post_test.put_archive",side_effect=save),redirect_stdout(io.StringIO()) as log:
+                hook.run(env)
+                self.assertEqual(log.getvalue().strip(),hook.receipt(v["identity"],sent[0]))
+            with patch("iwatch_studio_post_test.get_lease",return_value=v),patch("iwatch_studio_post_test.validate_lease",return_value=v["identity"]),patch("iwatch_studio_post_test.export",side_effect=fake_export),patch("iwatch_studio_post_test.put_archive",side_effect=ValueError("failure")),redirect_stdout(io.StringIO()) as log:
+                with self.assertRaises(ValueError):hook.run(env)
+                self.assertEqual(log.getvalue(),"")
+    def test_lease_get_uses_exact_uuid_not_arbitrary_path(self):
+        r=signed_lease_request(UUIDS[1],"a"*32,"b"*64,NOW)
+        self.assertEqual(r.full_url,f"https://{HOST}/marketing-fixtures/studio/leases/{UUIDS[1]}.json")
+        self.assertEqual(r.get_method(),"GET")
+        with self.assertRaises(ValueError):signed_lease_request("../x","a"*32,"b"*64,NOW)
+if __name__=="__main__":unittest.main()
