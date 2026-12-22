@@ -58,7 +58,11 @@ esac
 umask 077
 mkdir "$output"
 output="$(cd "$output" && pwd)"
-xcrun simctl bootstatus "$udid" -b
+xcrun simctl bootstatus "$udid" -b > "$output/boot.log" 2>&1
+if grep -q 'Data Migration Failed' "$output/boot.log"; then
+    echo "The dedicated simulator failed data migration (see boot.log)" >&2
+    exit 65
+fi
 xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState discharging --batteryLevel 100
 args=(-project "$repo/iWatch.xcodeproj" -scheme "$scheme"
     -configuration Debug -destination "platform=iOS Simulator,id=$udid"
