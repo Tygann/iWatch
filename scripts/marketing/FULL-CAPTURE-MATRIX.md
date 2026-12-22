@@ -145,3 +145,16 @@ non-deleted canonical `refs/heads/arc/iwatch-native-matrix`, then use its
 opaque `scmGitReferences` ID as `sourceBranchOrTag` when creating the build
 run for the exact private workflow. Never fall back to an implicit default
 branch if lookup fails.
+
+### Permanent private fixture access
+
+The dedicated Apple test workflows can use the private R2 bucket
+`marketing-fixtures`, with a non-expiring object-read-only account key.
+Set `MARKETING_R2_ACCESS_KEY_ID` and `MARKETING_R2_SECRET_ACCESS_KEY` as
+redacted variables **in these test-only workflows**, not as product-wide
+or release variables. `IWATCH_FIXTURE_SHA256` selects the exact immutable
+`approved/iwatch/<sha256>.tgz` object. The fetch validates the exact digest,
+compressed size, and fixture manifest before staging; no URL needs renewal.
+The old signed URL input remains available only as an explicit short-lived
+fallback. Portfolio owns the writer tools. Keep credentials and fixtures out
+of Git, simulator config, and test artifacts.

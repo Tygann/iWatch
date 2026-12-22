@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "marketing"))
+from marketing_r2 import get_fixture
 from private_matrix_inputs import MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, checked_name, stage
 
 MAX_COMPRESSED = 48_000_000
@@ -90,11 +91,14 @@ def main():
     sha = os.environ.get("IWATCH_FIXTURE_SHA256", "")
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise ValueError("Expected a pinned private fixture archive digest")
-    authorize_get(url)
     dest = Path(__file__).resolve().parents[1] / "iWatch" / "MarketingCaptureMatrixArt"
-    opener = build_opener(NoRedirect)
-    with opener.open(Request(url, method="GET"), timeout=45) as response:
-        stage_download(response, sha, dest)
+    if url:  # Retain the old explicit, short-lived test path.
+        authorize_get(url)
+        opener = build_opener(NoRedirect)
+        with opener.open(Request(url, method="GET"), timeout=45) as response:
+            stage_download(response, sha, dest)
+    else:
+        stage_download(io.BytesIO(get_fixture("iwatch",sha,MAX_COMPRESSED)),sha,dest)
     print("Staged the exact checksum-verified private iWatch fixture.")
 
 
@@ -103,4 +107,4 @@ if __name__ == "__main__":
         main()
     except Exception:
         # HTTP failures may embed the signed URL; do not print the exception.
-        sys.exit("Private iWatch fixture staging failed; check the scoped URL, digest, expiry, and archive format.")
+        sys.exit("Private iWatch fixture staging failed; check scoped fixture access, digest, and archive format.")

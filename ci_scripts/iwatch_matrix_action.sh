@@ -31,7 +31,7 @@ case "${CI_XCODEBUILD_ACTION:-}" in
             { echo 'Missing exact Apple test destination UUID' >&2; exit 65; }
         if [[ -n "$watcher" ]]; then
             probe_log="$(mktemp -t iwatch-matrix-native)"
-            /usr/bin/nohup /usr/bin/python3 "$here/iwatch_landscape_probe.py" "$id" "$watcher" </dev/null >"$probe_log" 2>&1 &
+            /usr/bin/nohup /usr/bin/env -u MARKETING_R2_ACCESS_KEY_ID -u MARKETING_R2_SECRET_ACCESS_KEY -u IWATCH_FIXTURE_URL /usr/bin/python3 "$here/iwatch_landscape_probe.py" "$id" "$watcher" </dev/null >"$probe_log" 2>&1 &
         fi
         ;;
     *) echo 'The private matrix allows test actions only' >&2; exit 65 ;;
