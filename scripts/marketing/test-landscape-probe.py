@@ -3,10 +3,54 @@ import sys
 import unittest
 import struct
 import subprocess
+import tempfile
+from unittest.mock import patch
+import uuid
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"ci_scripts"))
-from iwatch_landscape_probe import EXPECTED,MAGIC,MODEL,RUNTIME,verify_device,verify_png
+import iwatch_landscape_probe as probe
+from iwatch_landscape_probe import EXPECTED,MAGIC,MODEL,RUNTIME,verify_device,verify_png,validated_request_count
 
 class ProbeTests(unittest.TestCase):
+    def test_matrix_request_is_separate_from_the_single_shot_protocol(self):
+        self.assertEqual(validated_request_count(None), ("iwatch-apple-landscape-probe.request", 1))
+        self.assertEqual(validated_request_count("--five-scenes"), ("iwatch-apple-ipad-matrix.request", 5))
+        with self.assertRaises(ValueError):
+            validated_request_count("--unbounded")
+
+    def test_watcher_checks_and_services_exactly_five_native_requests(self):
+        udid = str(uuid.uuid4()).upper()
+        nonces = [str(uuid.uuid4()).upper() for _ in range(5)]
+        expected_png = MAGIC + struct.pack(">II", *EXPECTED)
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = Path(tmp) / udid
+            (runner / "tmp").mkdir(parents=True)
+            request = runner / "tmp" / "iwatch-apple-ipad-matrix.request"
+            request.write_text(nonces[0])
+            delivered = []
+            replace = probe.os.replace
+
+            def simctl(*args):
+                if args[0] == "list":
+                    return ('{"devices":{"%s":[{"udid":"%s","deviceTypeIdentifier":"%s"}]}}'
+                            % (RUNTIME, udid, MODEL)).encode()
+                if args[0] == "get_app_container":
+                    return str(runner).encode()
+                self.assertIn("--display=1", args)
+                self.assertEqual(args[1], udid)
+                Path(args[-1]).write_bytes(expected_png)
+                return b""
+
+            def deliver(source, output):
+                replace(source, output)
+                delivered.append(output)
+                if len(delivered) < len(nonces):
+                    request.write_text(nonces[len(delivered)])
+
+            with patch.object(probe, "simctl", side_effect=simctl), patch.object(probe.os, "replace", side_effect=deliver):
+                probe.run(udid, "--five-scenes")
+            self.assertEqual([item.name for item in delivered], [f"iwatch-landscape-{nonce}.png" for nonce in nonces])
+            self.assertTrue(all(item.read_bytes() == expected_png for item in delivered))
+
     def test_ui_guard_uses_supported_ipad_idiom(self):
         source = (Path(__file__).resolve().parents[2] / "iWatchUITests" /
                   "MarketingCaptureUITests.swift").read_text()

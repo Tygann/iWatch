@@ -31,11 +31,20 @@ def verify_png(data):
 def simctl(*args):
     return subprocess.check_output(["xcrun","simctl",*args],timeout=8,stderr=subprocess.DEVNULL)
 
-def run(udid):
+def validated_request_count(option):
+    if option is None:
+        return REQUEST, 1
+    if option == "--five-scenes":
+        return "iwatch-apple-ipad-matrix.request", 5
+    raise ValueError("Unknown exact iPad capture mode")
+
+def run(udid, option=None):
+    request_name, target_count = validated_request_count(option)
+    completed = set()
     if not re.fullmatch(r"[A-Fa-f0-9-]{36}", udid):
         raise ValueError("No exact test destination UUID")
     verify_device(json.loads(simctl("list","devices","--json")),udid)
-    deadline=time.monotonic()+180
+    deadline=time.monotonic()+(600 if target_count == 5 else 180)
     request = None
     while time.monotonic()<deadline:
         if request is None or not request.parent.is_dir():
@@ -47,11 +56,15 @@ def run(udid):
                 continue
             if udid.lower() not in [x.lower() for x in container.parts]:
                 raise ValueError("Unexpected capture runner container")
-            request=container/"tmp"/REQUEST
-        if not request.is_file():
+            request=container/"tmp"/request_name
+        try:
+            nonce=request.read_text().strip()
+        except FileNotFoundError:
             time.sleep(.2)
             continue
-        nonce=request.read_text().strip()
+        if nonce in completed:
+            time.sleep(.2)
+            continue
         if not re.fullmatch(r"[A-F0-9-]{36}",nonce):
             raise ValueError("Invalid probe request")
         # simctl's screenshot output mode is a path on this Xcode, including "-".
@@ -66,8 +79,10 @@ def run(udid):
         with os.fdopen(fd,"wb") as f: f.write(data)
         os.replace(temp,target)
         print("Verified iPad Pro 13-inch (M5) iOS 27.3 landscape 2752×2064 native display 1")
-        return
-    raise TimeoutError("No synthetic screenshot request reached this test host")
+        completed.add(nonce)
+        if len(completed) == target_count:
+            return
+    raise TimeoutError(f"Captured {len(completed)} of {target_count} native iPad screenshots")
 
 if __name__=="__main__":
-    run(sys.argv[1])
+    run(*sys.argv[1:])

@@ -16,3 +16,6 @@ build/
 /iWatch/MarketingCaptureArt/public-capture-*.jpg
 
 __pycache__/
+
+# Private offline matrix, staged only in an isolated debug worktree.
+/iWatch/MarketingCaptureMatrixArt/

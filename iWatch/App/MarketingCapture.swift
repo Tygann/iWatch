@@ -13,6 +13,16 @@ nonisolated enum MarketingCapture {
         enabled && ProcessInfo.processInfo.arguments.contains("UITEST_MARKETING_PUBLIC_MOVIE")
     }
 
+    static var fullMatrix: Bool {
+        enabled && ProcessInfo.processInfo.arguments.contains("UITEST_MARKETING_FULL_MATRIX")
+    }
+
+    static func matrixResource(_ name: String) -> URL? {
+        let directory = "MarketingCaptureMatrixArt"
+        return Bundle.main.url(forResource: name, withExtension: nil, subdirectory: directory)
+            ?? Bundle.main.url(forResource: name, withExtension: nil)
+    }
+
     static func offlineSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MarketingCaptureURLProtocol.self]
@@ -42,6 +52,10 @@ nonisolated final class MarketingCaptureURLProtocol: URLProtocol, @unchecked Sen
     override func startLoading() {
         guard let url = request.url else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        if MarketingCapture.fullMatrix {
+            serveMatrixFixture(url)
             return
         }
         let name = url.deletingPathExtension().lastPathComponent
@@ -74,6 +88,30 @@ nonisolated final class MarketingCaptureURLProtocol: URLProtocol, @unchecked Sen
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
+    private func serveMatrixFixture(_ url: URL) {
+        let fileName: String
+        let mime: String
+        if url.host == "image.tmdb.org" {
+            fileName = url.lastPathComponent
+            mime = url.pathExtension == "png" ? "image/png" : "image/jpeg"
+        } else if url.host == "iwatch-api.tylerkeegan.com", url.path.hasPrefix("/tmdb/3/") {
+            fileName = "marketapi-" + String(url.path.dropFirst(8)).replacingOccurrences(of: "/", with: "-") + ".json"
+            mime = "application/json"
+        } else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        guard let file = MarketingCapture.matrixResource(fileName), file.lastPathComponent == fileName,
+              let data = try? Data(contentsOf: file),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                  headerFields: ["Content-Type": mime]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
 }
 
 @MainActor
@@ -81,6 +119,10 @@ extension MarketingCapture {
     static func seed(_ persistence: Persistence) {
         let context = persistence.makeContext()
         let now = Date()
+        if fullMatrix {
+            seedMatrix(persistence)
+            return
+        }
         if publicMovieScene {
             // Public catalog item 335984. The Watchlist state belongs solely to
             // the disposable in-memory scenario, not an iWatch account.
@@ -149,6 +191,72 @@ extension MarketingCapture {
                 if episode == 1 {
                     context.insert(WatchedEventRecord(kind: .episode, tmdbID: id,
                         showTMDbID: show, seasonNumber: 1, episodeNumber: episode, watchedAt: previous))
+                }
+            }
+        }
+        try! context.save()
+    }
+
+    private static func seedMatrix(_ persistence: Persistence) {
+        let context = persistence.makeContext()
+        let now = Date()
+        let severance = ProcessInfo.processInfo.arguments.contains("UITEST_MARKETING_SEVERANCE")
+        guard let url = matrixResource(severance ? "marketseed-severance.json" : "marketseed.json") else {
+            preconditionFailure("Missing private iWatch marketing matrix fixture")
+        }
+        let seed = try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        func date(_ raw: Any?) -> Date? {
+            guard let raw = raw as? String else { return nil }
+            return DateFormatters.tmdbYMD.date(from: raw)
+        }
+        for (i, item) in (seed["movies"] as! [[String: Any]]).enumerated() {
+            let id = item["id"] as! Int
+            let day = item["release_date"] as? String
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: item["title"] as! String,
+                overview: item["overview"] as? String, tagline: item["tagline"] as? String,
+                posterPath: item["poster_path"] as? String, backdropPath: item["backdrop_path"] as? String,
+                rating: item["vote_average"] as? Double, ratingCount: item["vote_count"] as? Int,
+                genres: (item["genres"] as? [[String: String]] ?? []).compactMap { $0["name"] },
+                releaseDate: date(day), runtimeMinutes: item["runtime"] as? Int,
+                statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: day?.isEmpty == false,
+                    providerStatus: item["status"] as? String,
+                    releaseCalendar: .init(catalogDay: day, publicDaysByRegion: [:])).stored))
+            let added = now.addingTimeInterval(-Double(i + 1) * 86_400)
+            context.insert(WatchlistRecord(mediaID: .init(kind: .movie, id: id), isInWatchlist: true,
+                                           listedAt: added, localUpdatedAt: added, dirty: false))
+        }
+        let seasonsByShow = seed["episodes"] as! [String: [[String: Any]]]
+        for (i, item) in (seed["shows"] as! [[String: Any]]).enumerated() {
+            let id = item["id"] as! Int
+            let season = id == 196322 ? 2 : 1
+            let seasons = (item["seasons"] as? [[String: Any]] ?? [])
+                .filter { seasonData in
+                    let n = seasonData["season_number"] as? Int
+                    return severance ? (n == 1 || n == 2) : n == season
+                }
+                .map { StoredShowSeason(id: $0["id"] as! Int, traktID: nil, seasonNumber: $0["season_number"] as! Int,
+                    name: $0["name"] as? String ?? "Season \(season)", episodeCount: $0["episode_count"] as? Int,
+                    posterPath: $0["poster_path"] as? String) }
+            let episodes = seasonsByShow[String(id)] ?? []
+            context.insert(MediaRecord(kind: .show, tmdbID: id, title: item["name"] as! String,
+                overview: item["overview"] as? String, posterPath: item["poster_path"] as? String,
+                backdropPath: item["backdrop_path"] as? String,
+                releaseDate: date(item["first_air_date"]), totalEpisodes: item["number_of_episodes"] as? Int,
+                nextAirDate: date((item["next_episode_to_air"] as? [String: Any])?["air_date"]),
+                statusRaw: item["status"] as? String, seasonsData: try! JSONEncoder().encode(seasons)))
+            let added = now.addingTimeInterval(-Double(i + 1) * 86_400)
+            context.insert(WatchlistRecord(mediaID: .init(kind: .show, id: id), isInWatchlist: true,
+                                           listedAt: added, localUpdatedAt: added, dirty: false))
+            for episode in episodes {
+                let epID = episode["id"] as! Int
+                let number = episode["episode_number"] as! Int
+                let season = severance ? (episode["season_number"] as! Int) : season
+                context.insert(EpisodeRecord(showTMDbID: id, tmdbID: epID, seasonNumber: season, episodeNumber: number,
+                    name: episode["name"] as! String, airDate: date(episode["air_date"]),
+                    stillPath: episode["still_path"] as? String, overview: episode["overview"] as? String))
+                if severance ? (season == 1 || (season == 2 && number <= 2)) : number <= (id == 196322 ? 6 : 1) {
+                    context.insert(WatchedEventRecord(kind: .episode, tmdbID: epID, showTMDbID: id,
+                        seasonNumber: season, episodeNumber: number, watchedAt: added))
                 }
             }
         }

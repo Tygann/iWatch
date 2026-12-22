@@ -59,7 +59,107 @@ final class MarketingCaptureUITests: XCTestCase {
     }
 
     @MainActor
-    private func captureExactLandscape(_ assetName: String) throws {
+    func testCaptureFullIPadSet() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_FULL_IPAD_CAPTURE"] == "1")
+        continueAfterFailure = false
+        XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .pad)
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_MARKETING_CAPTURE", "UITEST_MARKETING_FULL_MATRIX",
+                                "UITEST_START_ON_SHOWS", "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US",
+                                "-appTheme", "2"]
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch()
+        defer { app.terminate() }
+        let darkMatter = app.buttons["Dark Matter, Season 2 Episode 7, Continue Watching"]
+        XCTAssertTrue(darkMatter.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Continue Watching"].exists)
+        XCTAssertFalse(app.buttons["UI Test Movie"].exists)
+        let comingUp = app.buttons["Coming Up"].firstMatch
+        XCTAssertTrue(comingUp.waitForExistence(timeout: 20), "Coming Up must load")
+        let schedulePick = app.buttons["Eshref Tek"].firstMatch
+        XCTAssertTrue(schedulePick.waitForExistence(timeout: 10), "Coming Up must contain verified schedule pick Eshref Tek")
+        XCTAssertGreaterThan(schedulePick.frame.minY, comingUp.frame.minY)
+        try captureExactLandscape("iwatch-marketing-dark-shows", requestCount: 5)
+        app.terminate()
+        app.launchArguments.append("UITEST_MARKETING_SEVERANCE")
+        app.launch()
+        try captureSeverance(app)
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "UITEST_MARKETING_SEVERANCE" }
+        app.launch()
+        let movieTab = app.tabBars.buttons["Movies"].firstMatch
+        let movies = movieTab.exists ? movieTab : app.buttons["Movies"].firstMatch
+        XCTAssertTrue(movies.waitForExistence(timeout: 12))
+        movies.tap()
+        XCTAssertTrue(app.staticTexts["To Watch"].waitForExistence(timeout: 12))
+        let movie = app.buttons["Blade Runner 2049"].firstMatch
+        XCTAssertTrue(movie.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["The Substance"].exists)
+        XCTAssertTrue(app.buttons["Avengers: Doomsday"].exists, "Current trending pick must appear in the staged watchlist")
+        try captureExactLandscape("iwatch-marketing-dark-movie-watchlist", requestCount: 5)
+        movie.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watchlist"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Blade Runner 2049"].exists)
+        try captureExactLandscape("iwatch-marketing-dark-movie-details", requestCount: 5)
+
+        app.terminate()
+        app.launch()
+        let search = app.tabBars.buttons["Search"].firstMatch
+        let searchButton = search.exists ? search : app.buttons["Search"].firstMatch
+        XCTAssertTrue(searchButton.waitForExistence(timeout: 10))
+        searchButton.tap()
+        XCTAssertTrue(app.buttons["Trending"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Browse"].exists)
+        let trend = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Avengers: Doomsday")).firstMatch
+        XCTAssertTrue(trend.waitForExistence(timeout: 8), "Frozen Search must show the current movie trend")
+        try captureExactLandscape("iwatch-marketing-dark-search", requestCount: 5)
+    }
+
+    @MainActor
+    private func captureSeverance(_ app: XCUIApplication) throws {
+        let severance = app.buttons["Severance, Season 2 Episode 3, Continue Watching"]
+        XCTAssertTrue(severance.waitForExistence(timeout: 20), "Staged Season 2 must resume at Episode 3")
+        severance.tap()
+        let showPane = app.scrollViews["episode-show-pane"].firstMatch
+        let menu = app.buttons["episode-detail-menu"].firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while !showPane.exists && !menu.exists && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        let scrollTarget: XCUIElement
+        if showPane.exists {
+            scrollTarget = showPane
+        } else {
+            XCTAssertTrue(menu.exists)
+            menu.tap()
+            let goToShow = app.buttons["Go to Show"].firstMatch
+            XCTAssertTrue(goToShow.waitForExistence(timeout: 10))
+            goToShow.tap()
+            scrollTarget = app
+        }
+        let seasons = app.staticTexts["Seasons"].firstMatch
+        let seasonOne = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Season 1")).firstMatch
+        let seasonTwo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Season 2")).firstMatch
+        let firstEpisode = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Hello, Ms. Cobel")).firstMatch
+        let nextEpisode = app.staticTexts["E3 • Who Is Alive?"].firstMatch
+        for _ in 0..<7 {
+            if seasons.exists && seasonOne.isHittable && seasonTwo.isHittable && firstEpisode.isHittable { break }
+            scrollTarget.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(seasons.exists, "The ordinary in-page poster selector should be displayed")
+        XCTAssertTrue(seasonOne.isHittable && seasonTwo.isHittable, "Both authentic season options must be visible")
+        if !firstEpisode.isHittable { seasonTwo.tap() }
+        XCTAssertTrue(firstEpisode.waitForExistence(timeout: 8), "Show the real Season 2 list")
+        XCTAssertTrue(nextEpisode.waitForExistence(timeout: 8), "Show the next unwatched episode")
+        XCTAssertTrue(showPane.exists, "Landscape episode scene must expose the authentic split pane")
+        let cast = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Adam Scott")).firstMatch
+        XCTAssertTrue(cast.waitForExistence(timeout: 8), "The landscape episode pane must show the real, frozen cast")
+        XCTAssertTrue(firstEpisode.isHittable && nextEpisode.isHittable, "Show watched and unwatched progress together")
+        try captureExactLandscape("iwatch-marketing-dark-episode-progress", requestCount: 5)
+    }
+
+    @MainActor
+    private func captureExactLandscape(_ assetName: String, requestCount: Int = 1) throws {
         XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .pad, "The probe is iPad only")
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertEqual(XCUIDevice.shared.orientation, .landscapeLeft)
@@ -68,7 +168,8 @@ final class MarketingCaptureUITests: XCTestCase {
         }
         RunLoop.current.run(until: Date().addingTimeInterval(2.0))
         let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
-        let request = home.appendingPathComponent("iwatch-apple-landscape-probe.request")
+        let requestName = requestCount == 5 ? "iwatch-apple-ipad-matrix.request" : "iwatch-apple-landscape-probe.request"
+        let request = home.appendingPathComponent(requestName)
         let nonce = UUID().uuidString
         let image = home.appendingPathComponent("iwatch-landscape-\(nonce).png")
         defer {

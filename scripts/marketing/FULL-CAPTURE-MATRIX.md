@@ -27,3 +27,21 @@ The Mac reference used the native simulator framebuffer for iPad landscape and
 open Duo landscape. An Apple cloud runner must prove the same capabilities on its
 actual SDK and destinations. Do not substitute a landscape rotation of a PNG
 or resize an XCTest capture to achieve the expected dimensions.
+
+## Full iPad native smoke (isolated Mac)
+Use only a disposable exact iPad Pro 13-inch (M5) iOS 27.3 simulator. Stage the
+approved offline fixture in the ignored `iWatch/MarketingCaptureMatrixArt/`
+directory in an isolated Debug checkout before building. Do not stage the
+fixture in a product or publishable build. The full-matrix route terminates
+network requests locally and missing seed data fails closed. The existing
+single-shot cloud evidence mode uses a separate opt-in and request file.
+
+Build `iWatch-FullIPadCapture` for testing against the explicit simulator UUID.
+Boot the same UUID, then start
+`python3 ci_scripts/iwatch_landscape_probe.py UUID --five-scenes` on the test host
+and run `xcodebuild test-without-building` for that scheme and UUID. Use a private
+result path. The watcher stops after five native successful requests and never
+targets any simulator other than the one specified. Export the five named PNG
+attachments and verify against the full iPad matrix contract. A dedicated
+Xcode Cloud workflow must separately verify approved private fixture staging
+and exact scheme selection before dispatch; it must not use an archive action.
