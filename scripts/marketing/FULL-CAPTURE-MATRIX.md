@@ -195,4 +195,4 @@ environment and result bundle availability, exact Apple action log/member
 format, actual R2 conditional-create behavior and native output verification.
 The old private XCResult workflow remains available if the optional proof fails.
 
-The first standalone native transfer proof accepts `IWATCH_STUDIO_POST_TEST=ipad-proof` only for the existing exact iWatch iPad Matrix workflow (ID `3faac9ff-07fb-42c7-a96e-f71f10c27034`), dark iPad profile, and matching product. Keep the general `1` matrix opt-in unset until this transfer is independently verified. The old captured Apple results are not altered.
+The first standalone native transfer proof is scoped to the existing exact iWatch iPad Matrix workflow (ID `3faac9ff-07fb-42c7-a96e-f71f10c27034`), dark iPad profile, and matching product. Its explicit run-bound private lease is the opt-in: without a lease the hook exits with no export/upload. No new Apple workflow variable is needed; `ipad-proof` remains an optional equivalent exact guard. Keep the general `1` matrix opt-in unset until this transfer is independently verified. The old captured Apple results are not altered.

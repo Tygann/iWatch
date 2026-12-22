@@ -38,6 +38,20 @@ class PostTest(unittest.TestCase):
         self.assertIsNone(hook.profile({**e,'CI_WORKFLOW_ID':UUIDS[3]}))
         self.assertIsNone(hook.profile({**e,'CI_PRODUCT_ID':UUIDS[4]}))
         self.assertIsNone(hook.profile({**e,'CI_WORKFLOW':'Marketing Matrix iPhone (Private)'}))
+    def test_exact_ipad_lease_gate_without_new_workflow_setting(self):
+        exact={**ENV,'IWATCH_MATRIX_PROFILE':'ipad','CI_WORKFLOW':'Marketing Matrix iPad (Private)','CI_WORKFLOW_ID':'3faac9ff-07fb-42c7-a96e-f71f10c27034','CI_PRODUCT_ID':'591B1BB7-A9BA-4254-B950-065D4D7BB10C','CI_TEST_DESTINATION_DEVICE_TYPE':'iPad Pro 13-inch (M5)'}
+        exact.pop('IWATCH_STUDIO_POST_TEST')
+        self.assertEqual(hook.profile(exact),'ipad')
+        ordinary=dict(ENV);ordinary.pop('IWATCH_STUDIO_POST_TEST')
+        self.assertIsNone(hook.profile(ordinary))
+        for key,value in {'IWATCH_MATRIX_PROFILE':'iphone','CI_WORKFLOW_ID':UUIDS[3],'CI_PRODUCT_ID':UUIDS[4],'CI_BRANCH':'main','CI_WORKFLOW':'Default','CI_XCODEBUILD_ACTION':'archive','CI_XCODEBUILD_EXIT_CODE':'1','CI_START_CONDITION':'push'}.items():
+            e={**exact,key:value}
+            with patch('iwatch_studio_post_test.get_lease') as lookup:hook.run(e);lookup.assert_not_called()
+        with patch('iwatch_studio_post_test.get_lease',return_value=None) as lookup,patch('iwatch_studio_post_test.export') as export,patch('iwatch_studio_post_test.put_archive') as upload:
+            hook.run(exact);lookup.assert_called_once_with(exact['CI_BUILD_ID']);export.assert_not_called();upload.assert_not_called()
+        with patch('iwatch_studio_post_test.get_lease',return_value=lease()),patch('iwatch_studio_post_test.export') as export,patch('iwatch_studio_post_test.put_archive') as upload:
+            with self.assertRaises(ValueError):hook.run(exact)
+            export.assert_not_called();upload.assert_not_called()
     def test_exact_lease_and_url(self):
         v=lease();self.assertEqual(hook.validate_lease(v,ENV,"iphone",NOW),v["identity"])
         for k in ["runId","workflowId","productId","sourceCommit","role","appearance","buildNumber","fixtureSha256"]:

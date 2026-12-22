@@ -31,10 +31,12 @@ def require(ok,message):
 def profile(env):
     p=env.get("IWATCH_MATRIX_PROFILE")
     option=env.get("IWATCH_STUDIO_POST_TEST")
-    # First real proof is one dedicated iPad workflow only; broad matrix flag remains dormant.
-    if option=="ipad-proof" and (p!="ipad" or env.get("CI_WORKFLOW_ID","").lower()!="3faac9ff-07fb-42c7-a96e-f71f10c27034" or env.get("CI_PRODUCT_ID","").lower()!="591b1bb7-a9ba-4254-b950-065d4d7bb10c"):
-        return None
-    if (option not in {"1","ipad-proof"} or env.get("CI_XCODE_CLOUD")!="TRUE" or
+    # First proof requires the exact existing iPad workflow and its own run-bound lease.
+    # The absence of a lease is a harmless no-op. General matrix opt-in remains unset.
+    if option in {None,"","ipad-proof"}:
+        if p!="ipad" or env.get("CI_WORKFLOW_ID","").lower()!="3faac9ff-07fb-42c7-a96e-f71f10c27034" or env.get("CI_PRODUCT_ID","").lower()!="591b1bb7-a9ba-4254-b950-065d4d7bb10c":
+            return None
+    if (option not in {None,"","1","ipad-proof"} or env.get("CI_XCODE_CLOUD")!="TRUE" or
         env.get("CI_START_CONDITION")!="manual" or env.get("CI_BRANCH")!="arc/iwatch-native-matrix" or env.get("CI_XCODE_SCHEME")!="iWatch-MarketingCapture" or
         env.get("CI_XCODEBUILD_ACTION")!="test-without-building" or env.get("CI_XCODEBUILD_EXIT_CODE")!="0" or
         p not in WORKFLOWS or env.get("CI_WORKFLOW")!=WORKFLOWS[p]):
