@@ -124,6 +124,81 @@ struct DiscoveryTests {
         #expect(items.first?.year == "2026")
         #expect(items.first?.kind == .show)
     }
+
+    @Test @MainActor
+    func featuredProvidersKeepPriorityAndEveryRemainingRegionalProvider() {
+        let providers = (1...24).map { DiscoveryProvider(id: $0, name: "Service \($0)", logoPath: nil, displayPriority: $0) }
+        let result = DiscoveryProvider.featuredFirst(providers + [providers[7]], featuredIDs: [999, 8, 2, 8])
+        #expect(result.map(\.id) == [8, 2] + Array(1...24).filter { $0 != 8 && $0 != 2 })
+    }
+
+    @Test @MainActor
+    func providerCursorsAdvanceAndDeduplicateIndependentlyWithoutReordering() {
+        func item(_ id: Int, _ kind: MediaKind) -> SearchItem {
+            SearchItem(id: id, kind: kind, title: "Fixture", posterPath: nil, year: nil)
+        }
+        var results = ProviderPagingState()
+        let movie = item(1, .movie)
+        let show = item(1, .show)
+        results.merge(movie: .init(items: [movie], nextPage: 2, datedItems: []),
+                      show: .init(items: [show], nextPage: 2, datedItems: []))
+        let movie2 = item(2, .movie)
+        results.merge(movie: .init(items: [movie, movie2], nextPage: nil, datedItems: []), show: nil)
+        #expect(results.items == [movie, show, movie2])
+        #expect(results.nextPage(.movie) == nil)
+        #expect(results.nextPage(.show) == 2)
+        let show2 = item(2, .show)
+        results.merge(movie: nil, show: .init(items: [show, show2], nextPage: nil, datedItems: []))
+        #expect(results.items == [movie, show, movie2, show2])
+        #expect(results.nextPage(.show) == nil)
+    }
+
+    @Test @MainActor
+    func providerPageForwardsScopeOfferAndBoundedCursor() async throws {
+        MockDiscoveryURLProtocol.handler = { request in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            #expect(request.url?.path == "/tmdb/3/discover/movie")
+            #expect(query.contains(.init(name: "watch_region", value: "GB")))
+            #expect(query.contains(.init(name: "with_watch_providers", value: "8")))
+            #expect(query.contains(.init(name: "with_watch_monetization_types", value: "rent")))
+            #expect(query.contains(.init(name: "page", value: "2")))
+            let data = #"{"page":2,"total_pages":4,"results":[{"id":22,"title":"Page Two"}]}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+
+        let page = try await makeDiscoveryService().discoverPage(kind: .movie, providerID: 8,
+                                                                  offerType: .rent, regionCode: "gb", pageNumber: 2)
+        #expect(page.items.map(\.title) == ["Page Two"])
+        #expect(page.nextPage == 3)
+    }
+
+    @Test @MainActor
+    func recentProviderRailFiltersDatedResultsAndUsesShowFirstAirBoundaries() async throws {
+        let date = Date(timeIntervalSince1970: 1_767_225_600)
+        let window = ProviderReleaseWindow.last30Days(now: date, timeZone: TimeZone(secondsFromGMT: 0)!)
+        #expect(window == .init(start: "2025-12-03", end: "2026-01-01"))
+        MockDiscoveryURLProtocol.handler = { request in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            #expect(request.url?.path == "/tmdb/3/discover/tv")
+            #expect(query.contains(.init(name: "first_air_date.gte", value: "2025-12-03")))
+            #expect(query.contains(.init(name: "first_air_date.lte", value: "2026-01-01")))
+            #expect(query.contains(.init(name: "sort_by", value: "first_air_date.desc")))
+            #expect(query.contains(.init(name: "watch_region", value: "GB")))
+            #expect(query.contains(.init(name: "with_watch_providers", value: "8")))
+            #expect(!query.contains { $0.name == "page" })
+            let data = #"{"page":1,"total_pages":8,"results":[{"id":2,"name":"New Show","first_air_date":"2026-01-01"},{"id":3,"name":"Undated"},{"id":4,"name":"Older","first_air_date":"2025-12-02"},{"id":5,"name":"Future","first_air_date":"2026-01-02"}]}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+
+        let page = try await makeDiscoveryService().discoverPage(kind: .show, providerID: 8,
+                                                                  offerType: .stream, regionCode: "GB",
+                                                                  pageNumber: 1, recent: window)
+        #expect(page.items.map(\.title) == ["New Show"])
+        #expect(page.datedItems.map(\.date) == ["2026-01-01"])
+        #expect(page.nextPage == nil)
+    }
 }
 
 // MARK: - Test Support

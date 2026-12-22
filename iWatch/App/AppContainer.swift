@@ -1,3 +1,6 @@
+#if DEBUG
+import UIKit
+#endif
 import Foundation
 import Observation
 import SwiftData
@@ -242,10 +245,12 @@ final class AppContainer {
             ? LibraryPreviewStore(directory: URL.cachesDirectory.appendingPathComponent("UITestLibraryPreviews")) : nil
         if ProcessInfo.processInfo.arguments.contains("UITEST_CLEAR_LIBRARY_PREVIEW") { previewStore?.clear() }
         let metadataFreshness = MetadataFreshnessStore()
-        if ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH") {
+        let isQuickWatch = ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH")
+        let usesSeededEpisodeDetails = ProcessInfo.processInfo.arguments.contains("UITEST_SEEDED_EPISODE_DETAILS")
+        if isQuickWatch || usesSeededEpisodeDetails {
             metadataFreshness.markFetched(MediaID(kind: .show, id: 202).stableKey)
             metadataFreshness.markFetched("season:202:1")
-            for episode in 1...3 {
+            for episode in 1...(isQuickWatch ? quickWatchFixtureEpisodeCount : 2) {
                 metadataFreshness.markFetched("episode:202:1:\(episode)")
             }
         }
@@ -268,7 +273,7 @@ final class AppContainer {
         let account: AccountSession
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("UITEST_ACCOUNT_PROFILE") {
+        if arguments.contains("UITEST_ACCOUNT_PROFILE") || arguments.contains("UITEST_FRIENDS") {
             account = AccountSession(previewDisplayName: "Sample Viewer")
         } else if arguments.contains("UITEST_ACCOUNT_SIGN_IN"),
                   let config = AccountBackend.Configuration(
@@ -473,6 +478,10 @@ private extension AppContainer {
 }
 
 @MainActor
+private var quickWatchFixtureEpisodeCount: Int {
+    ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_REVEAL") ? 18 : 3
+}
+
 private func seedPreviewCatalog(into persistence: Persistence) {
     let context = persistence.makeContext()
 
@@ -489,7 +498,8 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         ratingCount: 1240,
         genres: ["Drama", "Sci-Fi"],
         releaseDate: Calendar.current.date(from: DateComponents(year: 2024, month: 3, day: 1)),
-        runtimeMinutes: 118
+        runtimeMinutes: 118,
+        statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Released").stored
     )
     let watchedMovie = MediaRecord(
         kind: .movie,
@@ -500,15 +510,22 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         releaseDate: Calendar.current.date(from: DateComponents(year: 2022, month: 8, day: 12)),
         runtimeMinutes: 104
     )
-    let showSeasons = [
-        StoredShowSeason(id: 201, traktID: 2001, seasonNumber: 1, name: "Season 1", episodeCount: 2, posterPath: "/ui-test-show-season-1.jpg")
+    let isQuickWatchFixture = ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH")
+    var showSeasons = [
+        StoredShowSeason(id: 201, traktID: 2001, seasonNumber: 1, name: "Season 1",
+                         episodeCount: isQuickWatchFixture ? quickWatchFixtureEpisodeCount : 2, posterPath: "/ui-test-show-season-1.jpg")
     ]
+    let isStickyPickerFixture = ProcessInfo.processInfo.arguments.contains("UITEST_STICKY_PICKER")
+    if isStickyPickerFixture {
+        showSeasons.append(.init(id: 219, traktID: 2019, seasonNumber: 2, name: "Season 2",
+                                 episodeCount: 1, posterPath: nil))
+    }
     let seasonsData = try? JSONEncoder().encode(showSeasons)
     let show = MediaRecord(
         kind: .show,
         tmdbID: 202,
         traktID: 2002,
-        title: "UI Test Show",
+        title: isStickyPickerFixture ? "The Enchanted Chronicles of an Unexpected Expedition" : "UI Test Show",
         overview: "A deterministic local show used for UI smoke testing.",
         tagline: "Watch progress without the network",
         posterPath: "/ui-test-show.jpg",
@@ -550,21 +567,82 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         )
     ]
 
-    if ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH") {
+    if isQuickWatchFixture {
         episodes.append(EpisodeRecord(showTMDbID: 202, showTraktID: 2002,
             tmdbID: 303, traktID: 3003, seasonNumber: 1, episodeNumber: 3,
             name: "Third Time", airDate: Date().addingTimeInterval(-3600),
-            overview: "The next episode for quick watch testing."))
+            stillPath: "/ui-test-episode-3.jpg", overview: "The next episode for quick watch testing."))
+        let count = quickWatchFixtureEpisodeCount
+        if count > 3 {
+            for number in 4...count {
+                episodes.append(EpisodeRecord(
+                    showTMDbID: 202, showTraktID: 2002, tmdbID: 300 + number, traktID: 3000 + number,
+                    seasonNumber: 1, episodeNumber: number, name: "Fixture Episode \(number)",
+                    airDate: Date().addingTimeInterval(-1800),
+                    stillPath: "/ui-test-episode-\(number).jpg", overview: "A seeded episode for picker scrolling."
+                ))
+            }
+        }
+        show.totalEpisodes = count
+    }
+    if isStickyPickerFixture {
+        episodes.append(EpisodeRecord(
+            showTMDbID: 202, showTraktID: 2002, tmdbID: 380, traktID: 3080,
+            seasonNumber: 2, episodeNumber: 1, name: "A New Season",
+            airDate: Date().addingTimeInterval(-1200), stillPath: nil,
+            overview: "A shorter season for the pinned picker."
+        ))
+        show.totalEpisodes = (show.totalEpisodes ?? 0) + 1
+    }
+    if ProcessInfo.processInfo.arguments.contains("UITEST_QUICK_WATCH")
+        || ProcessInfo.processInfo.arguments.contains("UITEST_SEEDED_EPISODE_DETAILS") {
+        let fixtureCast: [EpisodeDetails.Extras.Credit] = ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_PANE_CREDITS")
+            ? (1...10).map {
+                .init(id: -$0, name: "Episode Cast \($0)", role: "Guest", job: nil, profilePath: nil, order: $0)
+            }
+            : []
         for episode in episodes {
-            let extras = EpisodeDetails.Extras(seasonNumber: 1, runtime: 45,
+            let extras = EpisodeDetails.Extras(seasonNumber: episode.seasonNumber, runtime: 45,
                 voteAverage: nil, voteCount: nil, productionCode: nil,
-                cast: [], directors: [], writers: [], guestStars: [], crew: [],
+                cast: fixtureCast, directors: [], writers: [], guestStars: [], crew: [],
                 images: [], videos: [], externalIDs: .init(imdb: "tt-ui-test", tvdb: nil,
                     facebook: nil, instagram: nil, twitter: nil))
             episode.extrasData = try? JSONEncoder().encode(extras)
         }
-        show.totalEpisodes = 3
     }
+
+    #if DEBUG
+    if (ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_PANE_CREDITS")
+        || ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_REVEAL")),
+       let posterURL = ImageURLBuilder.make("/ui-test-show.jpg", size: .posterTile) {
+        // Exercise the actual poster-to-background path without relying on the network.
+        let size = CGSize(width: 110, height: 165)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(red: 0.94, green: 0.46, blue: 0.15, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.49, green: 0.17, blue: 0.23, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 85, width: 110, height: 80))
+        }
+        for scale in [1.0, 2.0, 3.0] as [CGFloat] {
+            let pixels = ArtworkLoader.pixelSize(for: size, displayScale: scale)
+            ArtworkMemoryCache.shared.insert(image, forKey: ArtworkLoader.cacheKey(url: posterURL, pixelSize: pixels))
+        }
+    }
+    if ProcessInfo.processInfo.arguments.contains("UITEST_EPISODE_PANE_CREDITS"),
+       let url = ImageURLBuilder.make("/ui-test-episode-2.jpg", size: .backdrop) {
+        let size = EpisodeView.wideBannerDecodeSize
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(red: 0.09, green: 0.24, blue: 0.41, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.38, green: 0.56, blue: 0.72, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.59))
+        }
+        for scale in [1.0, 2.0, 3.0] as [CGFloat] {
+            let pixels = ArtworkLoader.pixelSize(for: size, displayScale: scale)
+            ArtworkMemoryCache.shared.insert(image, forKey: ArtworkLoader.cacheKey(url: url, pixelSize: pixels))
+        }
+    }
+    #endif
 
     let watchlist = [
         WatchlistRecord(mediaID: MediaID(kind: .movie, id: 101, traktID: 1001), isInWatchlist: true),
@@ -588,12 +666,67 @@ private func seedPreviewCatalog(into persistence: Persistence) {
         watchedAt: Calendar.current.date(byAdding: .day, value: -3, to: .now) ?? .now
     )
 
+    #if DEBUG
+    if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_RELEASE_GROUPS") {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let fixtures: [(Int, String, Int?, String?)] = [
+            (9101, "Later Catalog Release", 18, "Planned"),
+            (9102, "Soon Catalog Release", 3, "Post Production"),
+            (9103, "Planned With No Date", nil, "In Production"),
+            (9104, "Unclassified Catalog Movie", nil, nil)
+        ]
+        for (id, title, days, status) in fixtures {
+            let date = days.flatMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            // Exercise a pre-151 catalog record through the real Movies snapshot.
+            // On a run around Jan 1 keep the countdown fixture explicitly tagged;
+            // the dedicated persistence test covers the legacy case on fixed dates.
+            let locallyRecoverable = MovieCatalogReleaseEvidence.hasUsableDay(date: date, stored: nil, importCalendar: calendar)
+            let useLegacy = id == 9102 && locallyRecoverable
+            let filmFallback = calendar.date(byAdding: .day, value: 1, to: today)
+            let dateFormatter = DateFormatters.tmdbYMD
+            // The Movies entry point must order the public regional date, not
+            // the earlier global date, without opening this film first.
+            let regionalCalendar: MovieCatalogCalendar? = id == 9101 ? MovieCatalogCalendar(
+                catalogDay: filmFallback.map { dateFormatter.string(from: $0) },
+                publicDaysByRegion: date.map {
+                    [MovieCatalogCalendar.currentRegion: dateFormatter.string(from: $0)]
+                } ?? [:]) : nil
+            let storedFallback = id == 9101 ? filmFallback : date
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: title, releaseDate: storedFallback,
+                                       statusRaw: useLegacy ? nil : MovieCatalogReleaseEvidence(
+                                        hasVerifiedDay: storedFallback != nil, providerStatus: status,
+                                        releaseCalendar: regionalCalendar).stored))
+            context.insert(WatchlistRecord(mediaID: MediaID(kind: .movie, id: id), isInWatchlist: true))
+        }
+    }
+    if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+        let calendarFixturePastDate = Calendar.current.date(byAdding: .year, value: -2, to: .now)
+        for (id, name) in [(410031, "Recoverable Catalog Fixture"), (410032, "Single Miss Catalog Fixture")] {
+            let ref = MediaID(kind: .movie, id: id)
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: name,
+                                       releaseDate: calendarFixturePastDate,
+                                       statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Released").stored))
+            context.insert(WatchlistRecord(mediaID: ref, isInWatchlist: true))
+        }
+    }
+    #endif
+
     context.insert(movie)
     context.insert(watchedMovie)
     context.insert(show)
     episodes.forEach(context.insert(_:))
     watchlist.forEach(context.insert(_:))
     context.insert(watchEvent)
+    if isQuickWatchFixture && quickWatchFixtureEpisodeCount > 3 {
+        for number in 2...12 {
+            context.insert(WatchedEventRecord(
+                kind: .episode, tmdbID: 300 + number, traktID: 3000 + number,
+                showTMDbID: 202, showTraktID: 2002, seasonNumber: 1, episodeNumber: number,
+                watchedAt: Date().addingTimeInterval(Double(number - 13) * 60)
+            ))
+        }
+    }
     context.insert(movieWatchEvent)
     try? context.save()
 }

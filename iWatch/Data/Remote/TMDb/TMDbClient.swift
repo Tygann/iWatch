@@ -1,6 +1,7 @@
 import Foundation
 
 final class TMDbService {
+    private static let movieAppend = "credits,videos,watch/providers,release_dates"
     private let api: APIClient
     private let base = URL(string: "https://iwatch-api.tylerkeegan.com/tmdb/3")!
 
@@ -15,7 +16,20 @@ final class TMDbService {
 
     // MARK: - Movie
     func movieDetails(id: Int) async throws -> TMDbMovieDetailsDTO {
-        try await api.fetch(route("/movie/\(id)"), as: TMDbMovieDetailsDTO.self)
+        // The existing detail and supplementary paths can share this exact request.
+        try await api.fetch(route("/movie/\(id)", query: [.init(name: "append_to_response", value: Self.movieAppend)]),
+                            as: TMDbMovieDetailsDTO.self)
+    }
+
+    func movieCollection(id: Int) async throws -> MovieCollection {
+        let dto = try await api.fetch(route("/collection/\(id)"), as: TMDbMovieCollectionDTO.self)
+        guard dto.id == id else { throw AppError.unknown("Catalog response used a different collection ID.") }
+        return TMDbMappers.movieCollection(dto)
+    }
+
+    func movieRecommendations(id: Int) async throws -> [MovieCollection.Part] {
+        let dto = try await api.fetch(route("/movie/\(id)/recommendations"), as: TMDbMovieRecommendationsDTO.self)
+        return TMDbMappers.movieRecommendations(dto, excluding: id)
     }
 
     // MARK: - TV
@@ -29,7 +43,7 @@ final class TMDbService {
         switch id.kind {
         case .movie:
             path = "/movie/\(id.tmdbID)"
-            append = "credits,videos,watch/providers,release_dates"
+            append = Self.movieAppend
         case .show:
             path = "/tv/\(id.tmdbID)"
             append = "credits,videos,watch/providers,content_ratings"
@@ -177,23 +191,45 @@ final class TMDbService {
     }
 
     func discover(
-        kind: MediaKind,
-        providerID: Int,
-        offerType: ProviderOfferType,
-        regionCode: String
+        kind: MediaKind, providerID: Int, offerType: ProviderOfferType, regionCode: String
     ) async throws -> [SearchItem] {
-        let mediaPath = kind == .movie ? "movie" : "tv"
-        let page = try await api.fetch(
-            route("/discover/\(mediaPath)", query: [
-                .init(name: "include_adult", value: "false"),
-                .init(name: "sort_by", value: "popularity.desc"),
-                .init(name: "watch_region", value: regionCode.uppercased()),
-                .init(name: "with_watch_monetization_types", value: offerType.tmdbValue),
-                .init(name: "with_watch_providers", value: String(providerID))
-            ]),
-            as: TMDbTrendingPageDTO.self
-        )
-        return page.results.map { TMDbMappers.trendingItem($0, kind: kind) }
+        try await discoverPage(kind: kind, providerID: providerID, offerType: offerType,
+                               regionCode: regionCode, pageNumber: 1).items
+    }
+
+    func discoverPage(
+        kind: MediaKind, providerID: Int, offerType: ProviderOfferType, regionCode: String,
+        pageNumber: Int, recent: ProviderReleaseWindow? = nil
+    ) async throws -> ProviderDiscoveryPage {
+        let isMovie = kind == .movie
+        let mediaPath = isMovie ? "movie" : "tv"
+        let dateKey = isMovie ? "primary_release_date" : "first_air_date"
+        var query: [URLQueryItem] = [
+            .init(name: "include_adult", value: "false"),
+            .init(name: "sort_by", value: recent == nil ? "popularity.desc" : "\(dateKey).desc"),
+            .init(name: "watch_region", value: regionCode.uppercased()),
+            .init(name: "with_watch_monetization_types", value: offerType.tmdbValue),
+            .init(name: "with_watch_providers", value: String(providerID))
+        ]
+        if let recent {
+            query += [
+                .init(name: "\(dateKey).gte", value: recent.start),
+                .init(name: "\(dateKey).lte", value: recent.end)
+            ]
+        } else if pageNumber > 1 {
+            query.append(.init(name: "page", value: String(pageNumber)))
+        }
+        let page = try await api.fetch(route("/discover/\(mediaPath)", query: query), as: TMDbTrendingPageDTO.self)
+        let dated = page.results.compactMap { result -> ProviderDatedItem? in
+            guard let date = isMovie ? result.releaseDate : result.firstAirDate,
+                  recent?.contains(date) == true else { return nil }
+            return ProviderDatedItem(item: TMDbMappers.trendingItem(result, kind: kind), date: date)
+        }
+        let nextPage = recent == nil && page.page == pageNumber && !page.results.isEmpty &&
+            pageNumber < min(page.totalPages ?? 0, 500) ? pageNumber + 1 : nil
+        return ProviderDiscoveryPage(
+            items: recent == nil ? page.results.map { TMDbMappers.trendingItem($0, kind: kind) } : dated.map(\.item),
+            nextPage: nextPage, datedItems: dated)
     }
 }
 

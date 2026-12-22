@@ -23,6 +23,8 @@ nonisolated struct ReleaseNotificationSnapshot: Equatable, Sendable {
 nonisolated enum ReleaseNotificationTiming: String, CaseIterable, Identifiable, Sendable {
     case atRelease
     case fifteenMinutesBefore
+    case oneHourBefore
+    case custom
     case morningOf
 
     var id: String { rawValue }
@@ -31,7 +33,44 @@ nonisolated enum ReleaseNotificationTiming: String, CaseIterable, Identifiable, 
         switch self {
         case .atRelease: "At Release Time"
         case .fifteenMinutesBefore: "15 Minutes Before"
+        case .oneHourBefore: "1 Hour Before"
+        case .custom: "Custom"
         case .morningOf: "Morning Of"
+        }
+    }
+}
+
+nonisolated enum ReleaseReminderUnit: String, CaseIterable, Identifiable, Sendable {
+    case minutes, hours, days
+
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+
+    // A bounded custom range keeps the controls useful and limits advance reminders to 30 days.
+    var maximum: Int {
+        switch self {
+        case .minutes: 43_200
+        case .hours: 720
+        case .days: 30
+        }
+    }
+}
+
+nonisolated struct CustomReleaseReminder: Equatable, Sendable {
+    static let defaultAmount = 30
+    let amount: Int
+    let unit: ReleaseReminderUnit
+
+    init(amount: Int, unit: ReleaseReminderUnit) {
+        self.amount = min(max(1, amount), unit.maximum)
+        self.unit = unit
+    }
+
+    func fireDate(before release: Date, calendar: Calendar) -> Date? {
+        switch unit {
+        case .minutes: release.addingTimeInterval(-Double(amount) * 60)
+        case .hours: release.addingTimeInterval(-Double(amount) * 3600)
+        case .days: calendar.date(byAdding: .day, value: -amount, to: release)
         }
     }
 }
@@ -58,6 +97,7 @@ nonisolated enum ReleaseNotificationPolicy {
         episodesEnabled: Bool,
         moviesEnabled: Bool,
         timing: ReleaseNotificationTiming,
+        customReminder: CustomReleaseReminder = .init(amount: CustomReleaseReminder.defaultAmount, unit: .minutes),
         now: Date = .now,
         calendar: Calendar = .current
     ) -> [ScheduledReleaseNotification] {
@@ -79,18 +119,22 @@ nonisolated enum ReleaseNotificationPolicy {
 
         if episodesEnabled {
             notifications += snapshot.episodes.compactMap { episode in
-                let fireDate = episodeFireDate(
+                guard let fireDate = episodeFireDate(
                     airDate: episode.airDate,
                     airedAt: episode.airedAt,
                     timing: timing,
+                    customReminder: customReminder,
                     calendar: calendar
-                )
-                guard fireDate > now else { return nil }
+                ), fireDate > now else { return nil }
 
                 let label = "S\(episode.episode.season) E\(episode.episode.episode)"
                 let releaseDescription: String
                 if let airedAt = episode.airedAt, timing != .morningOf {
-                    releaseDescription = "airs \(airedAt.formatted(date: .omitted, time: .shortened))"
+                    var format = Date.FormatStyle(date: calendar.isDate(fireDate, inSameDayAs: airedAt)
+                        ? .omitted : .abbreviated, time: .shortened)
+                    format.calendar = calendar
+                    format.timeZone = calendar.timeZone
+                    releaseDescription = "airs \(airedAt.formatted(format))"
                 } else {
                     releaseDescription = "airs today"
                 }
@@ -116,14 +160,19 @@ nonisolated enum ReleaseNotificationPolicy {
         airDate: Date,
         airedAt: Date?,
         timing: ReleaseNotificationTiming,
+        customReminder: CustomReleaseReminder,
         calendar: Calendar
-    ) -> Date {
+    ) -> Date? {
         guard let airedAt else { return morning(of: airDate, calendar: calendar) }
         switch timing {
         case .atRelease:
             return airedAt
         case .fifteenMinutesBefore:
             return airedAt.addingTimeInterval(-15 * 60)
+        case .oneHourBefore:
+            return airedAt.addingTimeInterval(-3600)
+        case .custom:
+            return customReminder.fireDate(before: airedAt, calendar: calendar)
         case .morningOf:
             return morning(of: airedAt, calendar: calendar)
         }

@@ -1,3 +1,6 @@
+import { animeSchedulePath, handleAnimeSchedule } from "./anime-schedule.mjs";
+import { animeScheduleV2Path, handleAnimeScheduleV2 } from "./anime-schedule-v2.mjs";
+
 const HOST = "iwatch-api.tylerkeegan.com";
 const PREFIX = "/tmdb/3";
 const UPSTREAM = "https://api.themoviedb.org";
@@ -25,6 +28,35 @@ function exactly(q, rules) {
   return q.size === Object.keys(rules).length &&
     Object.entries(rules).every(([key, check]) => q.has(key) && check(q.get(key)));
 }
+function dateValue(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const value = Date.parse(v + "T00:00:00.000Z");
+  return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === v ? value : null;
+}
+function providerDiscover(path, q) {
+  const provider = {
+    include_adult: exact("false"),
+    watch_region: (v) => region.test(v),
+    with_watch_monetization_types: (v) => /^(flatrate\|free\|ads|rent|buy)$/.test(v),
+    with_watch_providers: (v) => id.test(v),
+  };
+  const dateKey = path === "/discover/movie" ? "primary_release_date" : "first_air_date";
+  if (q.get("sort_by") === "popularity.desc") {
+    return exactly(q, {
+      ...provider, sort_by: exact("popularity.desc"),
+      ...(q.has("page") ? { page: (v) => page.test(v) } : {}),
+    });
+  }
+  const gte = dateKey + ".gte";
+  const lte = dateKey + ".lte";
+  if (!exactly(q, {
+    ...provider, sort_by: exact(dateKey + ".desc"),
+    [gte]: (v) => dateValue(v) !== null,
+    [lte]: (v) => dateValue(v) !== null,
+  })) return false;
+  const duration = dateValue(q.get(lte)) - dateValue(q.get(gte));
+  return duration >= 0 && duration <= 29 * 86_400_000;
+}
 function rules(path, q) {
   if (path === "/search/multi") return exactly(q, {
     query: (v) => v.trim().length > 0 && v.length <= 180 && !/[\u0000-\u001f\u007f]/u.test(v),
@@ -34,17 +66,13 @@ function rules(path, q) {
   if (/^\/trending\/(movie|tv|all)\/(day|week)$/.test(path) ||
       /^\/(movie\/(popular|top_rated|now_playing|upcoming)|tv\/(popular|top_rated|on_the_air))$/.test(path) ||
       seasonPath.test(path)) return q.size === 0;
+  if (/^\/collection\/[1-9][0-9]{0,9}$/.test(path)) return q.size === 0;
+  if (/^\/movie\/[1-9][0-9]{0,9}\/recommendations$/.test(path)) return q.size === 0;
   if (episodePath.test(path)) return optionalAppend(q, "credits,images,videos,external_ids");
   const kind = path.match(detailPath)?.[1];
   if (kind) return optionalAppend(q, { movie: movieAppend, tv: showAppend, person: "combined_credits,external_ids" }[kind]);
   if (/^\/watch\/providers\/(movie|tv)$/.test(path)) return exactly(q, { watch_region: (v) => region.test(v) });
-  if (/^\/discover\/(movie|tv)$/.test(path)) return exactly(q, {
-    include_adult: exact("false"),
-    sort_by: exact("popularity.desc"),
-    watch_region: (v) => region.test(v),
-    with_watch_monetization_types: (v) => /^(flatrate\|free\|ads|rent|buy)$/.test(v),
-    with_watch_providers: (v) => id.test(v),
-  });
+  if (path === "/discover/movie" || path === "/discover/tv") return providerDiscover(path, q);
   return null;
 }
 function forwardResponse(response) {
@@ -64,10 +92,12 @@ async function withinLimits(env, ip) {
     return null; // A missing binding must not leave an unrestricted proxy.
   }
 }
-export function createHandler(upstreamFetch = fetch) {
+export function createHandler(upstreamFetch = fetch, animeScheduleCache, now = Date.now) {
   return async (request, env) => {
     const url = new URL(request.url);
     if (url.protocol !== "https:" || url.hostname !== HOST) return reject(404);
+    if (url.pathname === animeScheduleV2Path) return handleAnimeScheduleV2(request, env, upstreamFetch, animeScheduleCache, now());
+    if (url.pathname === animeSchedulePath) return handleAnimeSchedule(request, env, upstreamFetch, animeScheduleCache);
     if (request.method !== "GET") return reject(405, { allow: "GET" });
     if (request.url.length > 2048) return reject(400);
     if (url.pathname === "/health" && !url.search) {

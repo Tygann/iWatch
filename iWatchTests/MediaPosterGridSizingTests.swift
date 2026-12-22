@@ -33,3 +33,22 @@ struct MediaPosterGridSizingTests {
         ) == nil)
     }
 }
+
+struct ServiceProviderGridSizingTests {
+    @Test
+    func addsColumnsWithUsableWidthWithoutChangingTheFoldedGrid() {
+        #expect(ServiceProviderGridSizing.columnCount(availableWidth: 375, usesAccessibilitySize: false) == 4)
+        #expect(ServiceProviderGridSizing.columnCount(availableWidth: 461, usesAccessibilitySize: false) == 4)
+        #expect(ServiceProviderGridSizing.columnCount(availableWidth: 462, usesAccessibilitySize: false) == 5)
+        #expect(ServiceProviderGridSizing.columnCount(availableWidth: 650, usesAccessibilitySize: false) == 7)
+        #expect(ServiceProviderGridSizing.columnCount(availableWidth: 850, usesAccessibilitySize: false) == 9)
+    }
+
+    @Test
+    func accessibilityTextKeepsTwoColumnsAtEveryWidth() {
+        let widths: [CGFloat] = [375, 650, 850]
+        for width in widths {
+            #expect(ServiceProviderGridSizing.columnCount(availableWidth: width, usesAccessibilitySize: true) == 2)
+        }
+    }
+}

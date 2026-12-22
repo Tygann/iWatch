@@ -32,12 +32,9 @@ extension View {
             let positiveOffset = max(0, scrollOffset)
 
             let newHeight = currentHeight + positiveOffset
-            let scaleFactor = newHeight / currentHeight
+            let scaleFactor = currentHeight > 0 ? newHeight / currentHeight : 1
 
-            return effect.scaleEffect(
-                x: scaleFactor, y: scaleFactor,
-                anchor: .bottom
-            )
+            return effect.scaleEffect(x: scaleFactor, y: scaleFactor, anchor: .bottom)
         }
     }
 }

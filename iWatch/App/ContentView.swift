@@ -200,7 +200,7 @@ private struct TransientFeedbackHUD: View {
         .modelContainer(container.persistence.modelContainer)
 }
 
-#Preview("TMDb Sandbox") {
+#Preview("Catalog with TMDb Artwork") {
     TMDbSandboxPreview()
 }
 

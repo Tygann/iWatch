@@ -3,6 +3,7 @@ import PhotosUI
 import SwiftUI
 
 struct AccountView: View {
+    @Environment(AppSession.self) private var session
     @Bindable var account: AccountSession
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -16,6 +17,13 @@ struct AccountView: View {
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var cropSelection: AvatarCropSelection?
     @State private var isLoadingPhoto = false
+    @State private var friendsModel: FriendsScreenModel?
+    @State private var username = ""
+
+    private var handleChanged: Bool {
+        guard let model = friendsModel, model.didLoad else { return false }
+        return FriendHandle.normalized(username) != model.ownCard?.handle || (model.ownCard == nil && !username.isEmpty)
+    }
 
     private var trimmedName: String? { AccountSession.validatedName(displayName) }
 
@@ -26,7 +34,8 @@ struct AccountView: View {
 
     private var canSave: Bool {
         !account.isBusy && !isLoadingPhoto && (!nameChanged || trimmedName != nil)
-            && (nameChanged || draftPhoto != account.photo)
+            && friendsModel?.isBusy != true && (!handleChanged || FriendHandle.normalized(username) != nil)
+            && (nameChanged || draftPhoto != account.photo || handleChanged)
     }
 
     var body: some View {
@@ -52,9 +61,19 @@ struct AccountView: View {
                         .disabled(isLoadingPhoto)
                     }
                     if !isEditing {
-                        Text(account.title)
-                            .font(.title.bold())
-                            .fontDesign(.rounded)
+                        VStack(spacing: AppSpacing.xSmall) {
+                            Text(account.title)
+                                .font(.title.bold())
+                                .fontDesign(.rounded)
+                            if let model = friendsModel, model.isCurrent, !session.isReadOnlyPreview,
+                               let handle = model.ownCard?.handle, !handle.isEmpty {
+                                Text(verbatim: "@\(handle)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .accessibilityIdentifier("account-current-username")
+                            }
+                        }
                     }
                     if account.userID == nil {
                         Text("You can use iWatch without an account.")
@@ -72,9 +91,41 @@ struct AccountView: View {
             }
             .listRowBackground(Color.clear)
 
+            if !isEditing {
+                Section {
+                    NavigationLink {
+                        MyWatchHistoryView()
+                    } label: {
+                        SettingsNavigationLabel(title: "My Watch History", systemImage: "clock.arrow.circlepath", tint: .indigo)
+                    }
+                    .accessibilityIdentifier("account-watch-history")
+                    if account.userID != nil, account.friendsService != nil, !session.isReadOnlyPreview {
+                        NavigationLink {
+                            FriendsView(account: account)
+                        } label: {
+                            SettingsNavigationLabel(title: "Friends", systemImage: "person.2.fill", tint: .blue)
+                        }
+                        .accessibilityIdentifier("account-friends")
+                        if let model = friendsModel, let card = model.ownCard {
+                            NavigationLink {
+                                FriendsTicketDestination(model: model, card: card, avatar: account.photo)
+                            } label: {
+                                SettingsNavigationLabel(title: "My iWatch Card", systemImage: "ticket.fill", tint: .purple)
+                            }
+                            .accessibilityIdentifier("friends-ticket")
+                        } else if friendsModel?.didLoad == true {
+                            Button { beginEditing() } label: {
+                                SettingsNavigationLabel(title: "Set Up My iWatch Card", systemImage: "ticket.fill", tint: .purple)
+                            }
+                        }
+                    }
+                }
+            }
+
             if account.userID != nil {
                 if isEditing {
                     editSections
+                    usernameEditor
                 } else {
                     if account.profileFailed {
                         Section {
@@ -104,6 +155,13 @@ struct AccountView: View {
             if account.isBusy { ProgressView().accessibilityLabel("Updating account") }
         }
         .scrollDismissesKeyboard(.interactively)
+        .task(id: account.userID) {
+            friendsModel = nil
+            guard let owner = account.userID, let service = account.friendsService, !session.isReadOnlyPreview else { return }
+            let model = FriendsScreenModel(account: account, service: service, owner: owner)
+            friendsModel = model
+            await refreshUsername(model)
+        }
         .onChange(of: account.userID) { _, _ in endEditing() }
         .navigationTitle(isEditing ? "Edit Account" : "Account")
         .navigationBarTitleDisplayMode(.inline)
@@ -121,9 +179,7 @@ struct AccountView: View {
             } else if account.userID != nil {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Edit") {
-                        displayName = account.displayName ?? ""
-                        draftPhoto = account.photo
-                        isEditing = true
+                        beginEditing()
                     }
                     .disabled(account.isBusy || account.profileFailed)
                 }
@@ -141,7 +197,7 @@ struct AccountView: View {
             NavigationStack {
                 Form {
                     Section {
-                        Text("This permanently deletes your iWatch account and profile. Your watch history and watchlist stay in your library.")
+                        Text("This permanently deletes your iWatch account, profile, friends, and shared history. Your local watch history and watchlist stay in your library.")
                         SignInWithAppleButton(.continue) { _ in
                         } onCompletion: { result in
                             isDeleting = false
@@ -247,21 +303,27 @@ struct AccountView: View {
         .frame(height: 50)
     }
 
+    private func profileField<Field: View>(_ title: LocalizedStringKey,
+                                           @ViewBuilder field: () -> Field) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppSpacing.small))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AppSpacing.medium))
+        return layout {
+            Text(title)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            field()
+                .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+        }
+    }
+
     @ViewBuilder
     private var editSections: some View {
         Section {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppSpacing.small))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AppSpacing.medium))
-
-            layout {
-                Text("Username")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
-                TextField("Username", text: $displayName)
+            profileField("Display Name") {
+                TextField("Display Name", text: $displayName)
                     .textContentType(.nickname)
-                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                     .focused($isNameFocused)
                     .submitLabel(.done)
                     .onSubmit { isNameFocused = false }
@@ -269,10 +331,51 @@ struct AccountView: View {
         }
     }
 
+    @ViewBuilder
+    private var usernameEditor: some View {
+        if let model = friendsModel {
+            Section {
+                if model.didLoad {
+                    profileField("Friends Username") {
+                        TextField("@username", text: $username)
+                            .accessibilityLabel("Username")
+                            .accessibilityIdentifier("account-friends-username")
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(model.isBusy)
+                    }
+                } else if !model.isBusy {
+                    Button("Retry Username") { Task { await refreshUsername(model) } }
+                } else {
+                    ProgressView("Loading Username…")
+                }
+                if let error = model.error { Text(error).foregroundStyle(.secondary) }
+            } footer: { Text("Use 3–24 letters, numbers or underscores, starting with a letter or number. Friends can find you by this username.") }
+        }
+    }
+
+    private func beginEditing() {
+        displayName = account.displayName ?? ""
+        draftPhoto = account.photo
+        username = friendsModel?.ownCard?.handle ?? ""
+        isEditing = true
+    }
+
+    private func refreshUsername(_ model: FriendsScreenModel) async {
+        await model.refresh()
+        guard model.isCurrent, friendsModel === model else { return }
+        username = model.ownCard?.handle ?? ""
+    }
+
     private func saveEdits() async {
         guard canSave, let ownerID = account.userID else { return }
         isNameFocused = false
 
+        if handleChanged, let model = friendsModel {
+            await model.setHandle(username)
+            guard model.isCurrent, model.error == nil, model.ownCard?.handle == FriendHandle.normalized(username) else { return }
+        }
+        guard account.userID == ownerID, isEditing else { return }
         let changedName = nameChanged
         if changedName, !(await account.saveName(displayName)) { return }
         guard account.userID == ownerID, isEditing else { return }
@@ -282,7 +385,7 @@ struct AccountView: View {
                 try account.setPhoto(draftPhoto, for: ownerID)
             } catch {
                 account.message = changedName
-                    ? "Your username was saved. Couldn’t save the photo change. Please try again."
+                    ? "Your display name was saved. Couldn’t save the photo change. Please try again."
                     : "Couldn’t save the photo change. Please try again."
                 return
             }
@@ -304,7 +407,10 @@ struct AccountView: View {
 }
 
 #Preview {
+    let container = AppContainer.preview()
     NavigationStack {
-        AccountView(account: AccountSession())
+        AccountView(account: container.account)
     }
+    .environment(container)
+    .environment(container.session)
 }

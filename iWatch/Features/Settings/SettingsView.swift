@@ -20,6 +20,10 @@ struct SettingsView: View {
     @Environment(AppSession.self) private var session
     @Environment(AppRouter.self) private var router
 
+    @State private var showsTransitionLab = false
+    @AppStorage(EnglishDubTracking.preferenceKey) private var prefersEnglishDubs = false
+    @State private var englishDub = EnglishDubScheduleState.shared
+
     @AppStorage("appTheme") private var appTheme: AppTheme = .system
 
     // MARK: - Body
@@ -29,6 +33,13 @@ struct SettingsView: View {
             librarySection
             preferencesSection
             appSection
+            if showsTransitionLab {
+                Section("Internal Preview") {
+                    NavigationLink { TransitionLabView() } label: {
+                        SettingsNavigationLabel(title: "Transition Lab", systemImage: "play.rectangle", tint: .indigo)
+                    }
+                }
+            }
             #if DEBUG
             Section("Development") {
                 NavigationLink { ReferenceGallery() } label: {
@@ -37,6 +48,8 @@ struct SettingsView: View {
             }
             #endif
         }
+        .task { showsTransitionLab = await TransitionLabView.isAvailable() }
+        .task(id: prefersEnglishDubs) { await englishDub.refresh(preferred: prefersEnglishDubs) }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: session.libraryRevision) { await session.refreshSyncDiagnostics() }
@@ -73,7 +86,7 @@ struct SettingsView: View {
     }
 
     private var librarySection: some View {
-        Section("Library") {
+        Section {
             NavigationLink {
                 LibrarySettingsView()
             } label: {
@@ -114,6 +127,12 @@ struct SettingsView: View {
             }
             .pickerStyle(.menu)
             .tint(.secondary)
+
+            Toggle(isOn: $prefersEnglishDubs) {
+                SettingsNavigationLabel(title: "Track English Dubs", systemImage: "waveform", tint: .indigo)
+            }
+            .accessibilityIdentifier("prefer-english-dubs")
+            .accessibilityHint("Use English dub release dates when available.")
 
             NavigationLink {
                 ReleaseNotificationsSettingsView()

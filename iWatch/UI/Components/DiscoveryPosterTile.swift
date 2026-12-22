@@ -17,6 +17,7 @@ struct DiscoveryPosterTile: View {
                 showTitle: showTitle,
                 posterWidth: posterWidth
             )
+            .environment(\.movieCatalogEntryOrigin, .browse)
 
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)

@@ -22,6 +22,8 @@ final class LibraryRepository {
     private var showSnapshotTask: (revision: Int, scope: LibraryPreviewStore.Scope?, token: UUID, task: Task<ShowLibrarySnapshot, Error>)?
     private var detailRequests: [String: Task<MediaDetails, Error>] = [:]
     private let metadataFreshness: MetadataFreshnessStore
+    private var movieReleaseLookupThrottle = MovieReleaseLookupThrottle()
+    private let movieCatalogAvailability: SavedMovieCatalogAvailability
     private var refreshedSeasonArtworkKeys: Set<String> = []
 
     init(
@@ -42,10 +44,20 @@ final class LibraryRepository {
         self.deviceIdentityStore = deviceIdentityStore
         self.accountKeyProvider = accountKeyProvider
         self.metadataFreshness = metadataFreshness ?? MetadataFreshnessStore()
+        let inMemoryOnly = persistence.modelContainer.configurations.first?.isStoredInMemoryOnly == true
+        self.movieCatalogAvailability = SavedMovieCatalogAvailability(defaults: inMemoryOnly ? nil : .standard)
         self.snapshotReader = LibrarySnapshotReader(persistence: persistence)
         self.detailReader = LibrarySnapshotReader(persistence: persistence)
         self.maintenanceReader = LibrarySnapshotReader(persistence: persistence)
         self.lastPreviewScope = previewScope()
+        #if DEBUG
+        if inMemoryOnly, ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+            let now = Date.now
+            movieCatalogAvailability.observeMissing(410031, at: now.addingTimeInterval(-1800))
+            movieCatalogAvailability.observeMissing(410031, at: now)
+            movieCatalogAvailability.observeMissing(410032, at: now)
+        }
+        #endif
     }
 
     var onMetadataChanged: (@MainActor () -> Void)?
@@ -115,17 +127,46 @@ final class LibraryRepository {
         return items
     }
 
+    func discoverPage(
+        kind: MediaKind, providerID: Int, offerType: ProviderOfferType, regionCode: String,
+        pageNumber: Int, recent: ProviderReleaseWindow? = nil
+    ) async throws -> ProviderDiscoveryPage {
+        let result = try await tmdb.discoverPage(kind: kind, providerID: providerID, offerType: offerType,
+                                                regionCode: regionCode, pageNumber: pageNumber, recent: recent)
+        try Task.checkCancellation()
+        try cacheSearchItems(result.items)
+        return result
+    }
+
     // MARK: Details
 
+    func cachedBackdropPath(for id: MediaID) async throws -> String? {
+        try await detailReader.readMetadata { context in
+            self.mediaRecord(for: id, context: context)?.backdropPath
+        }
+    }
+
     func mediaDetails(for id: MediaID, forceRefresh: Bool = false) async throws -> MediaDetails {
-        if !forceRefresh, let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval)? in
+        if !forceRefresh,
+           !(id.kind == .movie && movieCatalogAvailability.isUnavailable(id.tmdbID)),
+           let cached = try await detailReader.readMetadata({ context -> (details: MediaDetails, refreshInterval: TimeInterval, needsRegionalDates: Bool)? in
             guard let record = self.mediaRecord(for: id, context: context),
                   self.isMediaRecordComplete(record) else { return nil }
-            let upcoming = record.releaseDate.map { $0 > Date() } ?? false
+            let movieCalendar = record.kind == .movie ? MovieCatalogReleaseEvidence(stored: record.statusRaw).releaseCalendar : nil
+            let upcoming = ((movieCalendar?.releaseDate() ?? record.releaseDate).map { $0 > Date() } ?? false)
+                || (id.kind == .movie && MovieReleaseStatus(catalogStatus: MovieCatalogReleaseEvidence(stored: record.statusRaw).providerStatus) == .unreleased)
             let ended = ["ended", "canceled", "cancelled"].contains(record.statusRaw?.lowercased() ?? "")
             let interval: TimeInterval = upcoming ? 6 * 3600 : (id.kind == .show && !ended ? 12 * 3600 : 7 * 86400)
-            return (try self.mapMediaRecord(record), interval)
+            return (try self.mapMediaRecord(record), interval, record.kind == .movie && movieCalendar == nil)
         }) {
+            if cached.needsRegionalDates,
+               metadataFreshness.needsRefresh(movieReleaseFreshnessKey(for: id), after: cached.refreshInterval) {
+                do { return try await refreshMediaDetails(for: id) }
+                catch {
+                    if error.isCancelled || movieCatalogAvailability.isUnavailable(id.tmdbID) { throw error }
+                    return cached.details
+                }
+            }
             if metadataFreshness.needsRefresh(id.stableKey, after: cached.refreshInterval) {
                 Task { [weak self] in _ = try? await self?.refreshMediaDetails(for: id) }
             }
@@ -134,14 +175,20 @@ final class LibraryRepository {
         return try await refreshMediaDetails(for: id)
     }
 
+    private func movieReleaseFreshnessKey(for id: MediaID) -> String {
+        "regional-release-v1:" + id.stableKey
+    }
+
     private func refreshMediaDetails(for id: MediaID) async throws -> MediaDetails {
         if let request = detailRequests[id.stableKey] { return try await request.value }
         metadataFreshness.markAttempt(id.stableKey)
+        if id.kind == .movie { metadataFreshness.markAttempt(movieReleaseFreshnessKey(for: id)) }
         let request = Task { try await self.fetchMediaDetails(for: id) }
         detailRequests[id.stableKey] = request
         defer { detailRequests[id.stableKey] = nil }
         let details = try await request.value
         metadataFreshness.markFetched(id.stableKey)
+        if id.kind == .movie { metadataFreshness.markFetched(movieReleaseFreshnessKey(for: id)) }
         onMetadataChanged?()
         return details
     }
@@ -149,10 +196,19 @@ final class LibraryRepository {
     private func fetchMediaDetails(for id: MediaID) async throws -> MediaDetails {
         switch id.kind {
         case .movie:
-            let fresh = try await tmdb.movieDetails(id: id.tmdbID)
-            let mapped = TMDbMappers.movie(fresh)
-            try upsertMovie(mapped, requestedID: id)
-            return .movie(merged(mapped, requestedID: id))
+            do {
+                let mapped = try await fetchCanonicalMovie(for: id)
+                try upsertMovie(mapped, requestedID: id)
+                movieCatalogAvailability.observeSuccess(id.tmdbID)
+                return .movie(merged(mapped, requestedID: id))
+            } catch {
+                if SavedMovieCatalogAvailability.isCanonicalMissing(error, for: id),
+                   await isInWatchlist(id),
+                   movieCatalogAvailability.observeMissing(id.tmdbID) {
+                    onMetadataChanged?()
+                }
+                throw error
+            }
         case .show:
             let fresh = try await tmdb.showDetails(id: id.tmdbID)
             let mapped = TMDbMappers.show(fresh)
@@ -165,14 +221,115 @@ final class LibraryRepository {
         }
     }
 
+    private func fetchCanonicalMovie(for id: MediaID) async throws -> MovieDetails {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES"), id.tmdbID == 410031 {
+            return MovieDetails(common: MediaCommon(id: id.tmdbID, traktID: id.traktID,
+                title: "Recoverable Catalog Fixture", overview: nil, tagline: nil, posterPath: nil, backdropPath: nil,
+                rating: nil, ratingCount: nil, genres: [], releaseDate: nil), runtimeMinutes: 100, statusRaw: "Released")
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES"), id.tmdbID == 410032 {
+            // This numeric ID also exists in the live catalog. Never let live
+            // metadata replace the single-miss fixture during the UI test.
+            throw AppError.httpStatus(code: 404, message: #"{"error":"not_found"}"#)
+        }
+        #endif
+        let fresh = try await tmdb.movieDetails(id: id.tmdbID)
+        guard fresh.id == id.tmdbID else { throw AppError.unknown("Catalog response used a different movie ID.") }
+        return TMDbMappers.movie(fresh)
+    }
+
+    func recheckKnownSavedMovieCatalog(_ items: [LibraryMovieItem]) async {
+        let byID = Dictionary(items.filter(\.isInWatchlist).map { ($0.id, $0.mediaID) }, uniquingKeysWith: { a, _ in a })
+        let batch = movieCatalogAvailability.reserveRechecks(savedIDs: Set(byID.keys))
+        for id in batch {
+            guard !Task.isCancelled, let ref = byID[id] else { break }
+            _ = try? await mediaDetails(for: ref, forceRefresh: true)
+        }
+    }
+
+    func shouldEnrichMovieArtwork(_ id: MediaID) -> Bool {
+        !movieCatalogAvailability.hasRecentMissingEvidence(id.tmdbID)
+    }
+
+    private func withMovieCatalogAvailability(_ items: [LibraryMovieItem]) -> [LibraryMovieItem] {
+        items.map { item in
+            var copy = item
+            copy.catalogUnavailable = item.isInWatchlist && movieCatalogAvailability.isUnavailable(item.id)
+            return copy
+        }
+    }
+
+    func cachedEpisodePicker(for ref: EpisodeRef) async throws -> EpisodePickerSeed? {
+        try await detailReader.readMetadata { context in
+            let showID = MediaID(kind: .show, id: ref.showId, traktID: ref.showTraktID)
+            guard let record = self.mediaRecord(for: showID, context: context),
+                  self.isMediaRecordComplete(record) else { return nil }
+            let show = try self.mapMediaRecord(record)
+            guard case let .show(details) = show,
+                  details.seasons.contains(where: { $0.seasonNumber == ref.season }) else { return nil }
+            let rows = self.episodeRecords(forShowID: ref.showId, seasonNumber: ref.season, context: context)
+                .map(self.mapEpisodeRecord(_:))
+            guard let selected = rows.first(where: { $0.ref.key == ref.key }) else { return nil }
+            return EpisodePickerSeed(show: show, episodes: rows, selected: selected)
+        }
+    }
+
     func cachedShowTitle(for id: MediaID) async throws -> String? {
         try await detailReader.readMetadata { context in
             self.mediaRecord(for: id, context: context)?.title
         }
     }
 
+    func movieRecommendations(id: Int) async throws -> [MovieCollection.Part] {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id == 101 {
+            return [102, 103, 104].map {
+                .init(id: $0, title: "Similar Fixture \($0)", posterPath: nil, releaseDay: nil)
+            }
+        }
+        #endif
+        return try await tmdb.movieRecommendations(id: id)
+    }
+
+    func movieCollection(id: Int) async throws -> MovieCollection {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id == 88 {
+            return .init(name: "Fixture Collection", parts: [
+                .init(id: 102, title: "UI Test Watched Movie", posterPath: nil, releaseDay: "2022-08-12"),
+                .init(id: 101, title: "UI Test Movie", posterPath: nil, releaseDay: "2024-03-01"),
+                .init(id: 103, title: "Fixture Future Movie", posterPath: nil, releaseDay: nil)
+            ])
+        }
+        #endif
+        return try await tmdb.movieCollection(id: id)
+    }
+
     func supplementaryDetails(for id: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
-        try await tmdb.supplementaryDetails(for: id, regionCode: regionCode)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_SINGLE_TRAILER"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [
+                .init(id: "single", name: "Fixture Trailer", key: "M7lc1UVf-VE", site: "YouTube",
+                      type: "Trailer", official: false)
+            ])
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MULTIPLE_TRAILERS"), id.kind == .movie, id.tmdbID == 101 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [
+                .init(id: "primary", name: "Fixture Official Trailer", key: "M7lc1UVf-VE", site: "YouTube",
+                      type: "Trailer", official: true),
+                .init(id: "alternate", name: "Fixture Alternate Trailer", key: "Alternat_02", site: "YouTube",
+                      type: "Trailer", official: true)
+            ])
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id.kind == .movie,
+           id.tmdbID == 101 || id.tmdbID == 102 {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [], collectionID: 88)
+        }
+        #endif
+        return try await tmdb.supplementaryDetails(for: id, regionCode: regionCode)
     }
 
     func cachedEpisodes(for showID: MediaID, seasonNumber: Int) async throws -> [EpisodeDetails] {
@@ -521,6 +678,18 @@ final class LibraryRepository {
             .map(makeHistoryItem(from:))
     }
 
+    /// Unlike the display reader, a failed store read must not look like an empty replacement snapshot.
+    func watchHistoryForSharing() async throws -> [WatchHistoryItem] {
+        guard await resetGate.allowsLibraryWork() else { throw CancellationError() }
+        let context = persistence.makeContext()
+        let generation = LibraryGenerationPolicy.currentGeneration(in: context)
+        return try context.fetch(FetchDescriptor<WatchedEventRecord>())
+            .filter {
+                !$0.tombstoned && LibraryGenerationPolicy.belongsToCurrentGeneration($0.generationID, current: generation)
+            }
+            .map(makeHistoryItem(from:))
+    }
+
     private func makeHistoryItem(from event: WatchedEventRecord) -> WatchHistoryItem {
         WatchHistoryItem(
             id: event.recordID,
@@ -673,7 +842,7 @@ final class LibraryRepository {
 
     func savedMovieLibraryItems() -> [LibraryMovieItem]? {
         guard let scope = previewScope() else { return nil }
-        return previewStore?.movies(scope: scope)
+        return previewStore?.movies(scope: scope).map(withMovieCatalogAvailability)
     }
 
     func savedShowLibrarySnapshot() -> ShowLibrarySnapshot? {
@@ -685,7 +854,7 @@ final class LibraryRepository {
     func movieLibraryItems(revision: Int, forceRefresh: Bool = false) async throws -> [LibraryMovieItem] {
         let scope = previewScope()
         if !forceRefresh, let cachedMovieSnapshot, cachedMovieSnapshot.scope == scope, cachedMovieSnapshot.revision == revision, Date().timeIntervalSince(cachedMovieSnapshot.cachedAt) < 60 {
-            return cachedMovieSnapshot.items
+            return withMovieCatalogAvailability(cachedMovieSnapshot.items)
         }
         let epoch = snapshotEpoch
         let items = try await movieLibraryItems()
@@ -693,7 +862,7 @@ final class LibraryRepository {
         guard snapshotEpoch == epoch, previewScope() == scope else { throw CancellationError() }
         cachedMovieSnapshot = (revision, scope, .now, items)
         if let scope { previewStore?.saveMovies(items, scope: scope) }
-        return items
+        return withMovieCatalogAvailability(items)
     }
 
     func showLibraryItems() async throws -> [LibraryShowItem] {
@@ -899,6 +1068,28 @@ final class LibraryRepository {
         _ = try await mediaDetails(for: mediaID)
     }
 
+    /// Refresh a small watchlist batch only; no requests are tied to tile rendering.
+    func refreshMissingMovieReleaseMetadata(for ids: [MediaID]) async -> Bool {
+        let candidates = ids.lazy.filter {
+            self.shouldEnrichMovieArtwork($0)
+                && self.metadataFreshness.needsRefresh(self.movieReleaseFreshnessKey(for: $0), after: 24 * 3600)
+        }
+        let batch = Array(candidates.prefix(MovieReleaseLookupThrottle.maximumBatchSize))
+        guard !Task.isCancelled, movieReleaseLookupThrottle.reserveBatch(candidateCount: batch.count, at: .now)
+        else { return false }
+        var refreshed = false
+        for id in batch {
+            guard !Task.isCancelled else { break }
+            do {
+                _ = try await mediaDetails(for: id, forceRefresh: true)
+                refreshed = true
+            } catch {
+                if error.isCancelled { break }
+            }
+        }
+        return refreshed
+    }
+
     func enrichShowProgress(for showID: MediaID) async throws {
         _ = try await mediaDetails(for: showID)
 
@@ -1024,6 +1215,10 @@ final class LibraryRepository {
     private func upsertMovie(_ movie: MovieDetails, requestedID: MediaID) throws {
         let context = persistence.makeContext()
         try removeExpiredMedia(keys: [requestedID.stableKey], in: context)
+        let status = MovieCatalogReleaseEvidence(
+            hasVerifiedDay: movie.common.releaseDate != nil, providerStatus: movie.statusRaw,
+            releaseCalendar: movie.releaseCalendar
+        ).stored
         let existing = mediaRecord(for: requestedID, context: context)
         if let existing {
             existing.traktID = requestedID.traktID ?? existing.traktID
@@ -1035,8 +1230,12 @@ final class LibraryRepository {
             existing.rating = movie.common.rating
             existing.ratingCount = movie.common.ratingCount
             existing.genres = movie.common.genres
-            existing.releaseDate = movie.common.releaseDate
+            let priorHadDay = MovieCatalogReleaseEvidence.hasUsableDay(date: existing.releaseDate, stored: existing.statusRaw)
+            // Keep an imported year for the existing year display/sort, but
+            // never turn it into a confirmed day when TMDB gives no date.
+            existing.releaseDate = movie.common.releaseDate ?? (priorHadDay ? nil : existing.releaseDate)
             existing.runtimeMinutes = movie.runtimeMinutes
+            existing.statusRaw = status
             existing.updatedAt = .now
         } else {
             context.insert(
@@ -1054,6 +1253,7 @@ final class LibraryRepository {
                     genres: movie.common.genres,
                     releaseDate: movie.common.releaseDate,
                     runtimeMinutes: movie.runtimeMinutes,
+                    statusRaw: status,
                     updatedAt: .now
                 )
             )
@@ -1228,7 +1428,8 @@ final class LibraryRepository {
             genres: details.common.genres,
             releaseDate: details.common.releaseDate
         )
-        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes)
+        return MovieDetails(common: common, runtimeMinutes: details.runtimeMinutes, statusRaw: details.statusRaw,
+                            releaseCalendar: details.releaseCalendar, releaseDayVerified: details.releaseDayVerified)
     }
 
     private func merged(_ details: ShowDetails, requestedID: MediaID) -> ShowDetails {
@@ -1288,7 +1489,11 @@ final class LibraryRepository {
 
         switch record.kind {
         case .movie:
-            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes))
+            let evidence = MovieCatalogReleaseEvidence(stored: record.statusRaw)
+            return .movie(MovieDetails(common: common, runtimeMinutes: record.runtimeMinutes,
+                                       statusRaw: evidence.providerStatus, releaseCalendar: evidence.releaseCalendar,
+                                       releaseDayVerified: MovieCatalogReleaseEvidence.hasUsableDay(date: record.releaseDate,
+                                                                                                  stored: record.statusRaw)))
         case .show:
             let seasons = decodeSeasons(record.seasonsData)?.map {
                 ShowDetails.Season(

@@ -15,6 +15,8 @@ struct TMDbMovieDetailsDTO: Decodable {
     let genres: [TMDbGenreDTO]
     let releaseDate: String?
     let runtime: Int?
+    let status: String?
+    let releaseDates: TMDbMediaSupplementaryDTO.MovieReleaseDates?
 }
 
 // MARK: - Show
@@ -199,6 +201,8 @@ struct TMDbMultiSearchItemDTO: Decodable {
 
 struct TMDbTrendingPageDTO: Decodable {
     let results: [TMDbTrendingItemDTO]
+    let page: Int?
+    let totalPages: Int?
 }
 
 struct TMDbTrendingItemDTO: Decodable {
@@ -282,8 +286,10 @@ struct TMDbMediaSupplementaryDTO: Decodable {
     struct MovieReleaseDates: Decodable {
         struct Country: Decodable {
             struct Release: Decodable {
-                let certification: String
+                let certification: String?
                 let type: Int
+                let releaseDate: String?
+                let note: String?
             }
 
             let iso31661: String
@@ -308,6 +314,13 @@ struct TMDbMediaSupplementaryDTO: Decodable {
     let watchProviders: WatchProviders?
     let releaseDates: MovieReleaseDates?
     let contentRatings: TVContentRatings?
+    let belongsToCollection: CollectionReference?
+    let numberOfSeasons: Int?
+    let numberOfEpisodes: Int?
+
+    struct CollectionReference: Decodable {
+        let id: Int
+    }
 
     enum CodingKeys: String, CodingKey {
         case credits
@@ -316,5 +329,27 @@ struct TMDbMediaSupplementaryDTO: Decodable {
         case watchProviders = "watch/providers"
         case releaseDates
         case contentRatings
+        case belongsToCollection
+        case numberOfSeasons
+        case numberOfEpisodes
     }
+}
+
+struct TMDbMovieCollectionDTO: Decodable {
+    struct Part: Decodable {
+        let id: Int?
+        let title: String?
+        let posterPath: String?
+        let releaseDate: String?
+        let mediaType: String?
+        let adult: Bool?
+    }
+
+    let id: Int
+    let name: String?
+    let parts: [Part]
+}
+
+struct TMDbMovieRecommendationsDTO: Decodable {
+    let results: [TMDbMovieCollectionDTO.Part]
 }

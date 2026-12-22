@@ -101,6 +101,7 @@ private struct BrowseCategoryBody: View {
             }
             .padding(.bottom, 24)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
     }

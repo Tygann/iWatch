@@ -38,7 +38,11 @@ enum MovieLibrarySorter {
         direction: MovieSortDirection,
         section: MovieLibrarySection
     ) -> [LibraryMovieItem] {
-        items.sorted { lhs, rhs in
+        // Resolve civil days once, rather than once per sort comparison.
+        let releaseDates = option == .releaseDate
+            ? Dictionary(items.map { ($0.id, $0.verifiedReleaseDate ?? $0.releaseDate) }, uniquingKeysWith: { first, _ in first })
+            : [:]
+        return items.sorted { lhs, rhs in
             switch option {
             case .recentActivity:
                 let lhsDate = activityDate(for: lhs, in: section)
@@ -54,10 +58,12 @@ enum MovieLibrarySorter {
                         : comparison == .orderedDescending
                 }
             case .releaseDate:
-                if lhs.releaseDate != rhs.releaseDate {
+                let lhsDate = releaseDates[lhs.id] ?? nil
+                let rhsDate = releaseDates[rhs.id] ?? nil
+                if lhsDate != rhsDate {
                     return orderedKnownDatesFirst(
-                        lhs.releaseDate,
-                        before: rhs.releaseDate,
+                        lhsDate,
+                        before: rhsDate,
                         direction: direction
                     )
                 }
@@ -173,7 +179,24 @@ final class MoviesScreenModel {
             }
         }
 
-        let missing = items.filter { $0.posterPath == nil }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_RELEASE_GROUPS") { return }
+        #endif
+        let needsRegionalDates = watchlistItems.filter {
+            ($0.releaseCalendar == nil ||
+                ($0.verifiedReleaseDate == nil && ($0.releaseStatus == nil || $0.releaseStatus == .unreleased)))
+                && repository.shouldEnrichMovieArtwork($0.mediaID)
+        }
+        // Backfill upcoming or unknown dates first inside the existing batch cap.
+        let today = Calendar.current.startOfDay(for: .now)
+        let relevant = needsRegionalDates.filter { ($0.verifiedReleaseDate ?? .distantFuture) >= today }
+        let remaining = needsRegionalDates.filter { ($0.verifiedReleaseDate ?? .distantFuture) < today }
+        let needsReleaseStatus = (relevant + remaining).map(\.mediaID)
+        let releaseIDs = Set(needsReleaseStatus)
+        let missing = items.filter {
+            $0.posterPath == nil && !releaseIDs.contains($0.mediaID) && repository.shouldEnrichMovieArtwork($0.mediaID)
+        }
+        let releaseUpdated = await repository.refreshMissingMovieReleaseMetadata(for: needsReleaseStatus)
         for item in missing {
             guard !Task.isCancelled else { return }
             do {
@@ -183,15 +206,34 @@ final class MoviesScreenModel {
                 // Metadata is optional; keep the imported library usable if enrichment fails.
             }
         }
-        if !missing.isEmpty {
+        if releaseUpdated || !missing.isEmpty {
             await load(revision: session.libraryRevision, forceRefresh: true)
         }
     }
 
     var watchlistItems: [LibraryMovieItem] {
         items
-            .filter(\.isInWatchlist)
+            .filter { $0.isInWatchlist && !$0.isCatalogUnavailable }
             .sorted { ($0.listedAt ?? .distantPast) > ($1.listedAt ?? .distantPast) }
+    }
+
+    var unavailableMovies: [LibraryMovieItem] {
+        items.filter { $0.isInWatchlist && $0.isCatalogUnavailable }
+    }
+
+    func recheckKnownCatalogEntries() async {
+        await repository.recheckKnownSavedMovieCatalog(items)
+    }
+
+    func retryCatalog(_ item: LibraryMovieItem) async throws {
+        _ = try await repository.mediaDetails(for: item.mediaID, forceRefresh: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
+    }
+
+    func removeUnavailableMovie(_ item: LibraryMovieItem) async throws {
+        try await repository.setWatchlist(false, for: item.mediaID)
+        session.markLibraryUpdated(syncIfConnected: true)
+        await load(revision: session.libraryRevision, forceRefresh: true)
     }
 
     var watchedItems: [LibraryMovieItem] {
@@ -278,17 +320,12 @@ private struct MoviesViewBody: View {
 
     var body: some View {
         NavigationStack {
-            if #available(iOS 27.1, *) {
-                MoviesToolbarEdgeReader { edge in
-                    moviesContent(usesSideToolbar: edge != nil)
-                }
-            } else {
-                moviesContent(usesSideToolbar: false)
-            }
+            moviesContent
         }
     }
 
-    private func moviesContent(usesSideToolbar: Bool) -> some View {
+    // Keep the native title on a stable stack root, independent of the toolbar axis.
+    private var moviesContent: some View {
         Group {
             if model.isLoading {
                 ProgressView()
@@ -311,26 +348,24 @@ private struct MoviesViewBody: View {
                             Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
                         }
                     }
-                    toWatchSection
+                    let now = Date.now
+                    let calendar = Calendar.current
+                    let groups = MovieWatchlistReleaseGroups(items: sortedWatchlistItems, now: now, calendar: calendar)
+                    releaseRow("Coming Up", items: groups.comingUp, now: now, calendar: calendar, isComingUp: true)
+                    toWatchSection(items: groups.toWatch)
+                    releaseRow("Unknown Release", items: groups.unknown, now: now, calendar: calendar)
                     watchedSection
+                    UnavailableMoviesSection(items: model.unavailableMovies, retry: model.retryCatalog,
+                                             remove: model.removeUnavailableMovie)
                 }
             }
         }
+        .artworkDetailNavigation()
         .navigationTitle("Movies")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            if #available(iOS 27.1, *), usesSideToolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    sortMenu
-                }
-                .axisBehavior(.verticalPreferred)
-
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-
-                ToolbarItem(placement: .topBarPinnedTrailing) {
-                    settingsButton
-                }
-                .axisBehavior(.verticalPreferred)
+            if #available(iOS 27.1, *) {
+                MoviesAxisToolbar(sortMenu: sortMenu, settingsButton: settingsButton)
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
                     sortMenu
@@ -344,6 +379,7 @@ private struct MoviesViewBody: View {
         .task(id: session.libraryRevision) {
             await model.load(revision: session.libraryRevision)
             await model.enrichMissingMetadata()
+            await model.recheckKnownCatalogEntries()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
                ProcessInfo.processInfo.arguments.contains("UITEST_RETAINED_LIBRARY_ERROR") {
@@ -368,42 +404,87 @@ private struct MoviesViewBody: View {
         .frame(width: 24, height: 24)
     }
 
-    private var toWatchSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("To Watch")
-                .font(.title3.weight(.bold))
-                .padding(.horizontal)
+    @ViewBuilder
+    private func toWatchSection(items: [LibraryMovieItem]) -> some View {
+        if !items.isEmpty || model.watchlistItems.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("To Watch")
+                    .font(.title3.weight(.bold))
+                    .padding(.horizontal)
 
-            if model.watchlistItems.isEmpty {
-                ContentUnavailableView(
-                    "Nothing to watch",
-                    systemImage: "checkmark.circle",
-                    description: Text("Add movies from Search to your Watchlist.")
-                )
-                .frame(maxWidth: .infinity, minHeight: 220)
-            } else {
-                MediaPosterGrid { posterWidth in
-                    ForEach(sortedWatchlistItems) { item in
-                        movieTile(item, showTitle: true, posterWidth: posterWidth)
+                if model.watchlistItems.isEmpty {
+                    ContentUnavailableView(
+                        model.unavailableMovies.isEmpty ? "Nothing to watch" : "No available saved movies",
+                        systemImage: "checkmark.circle",
+                        description: Text(model.unavailableMovies.isEmpty
+                                          ? "Add movies from Search to your Watchlist."
+                                          : "Your unavailable movies are still saved below.")
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 220)
+                } else {
+                    MediaPosterGrid { posterWidth in
+                        ForEach(items) { item in
+                            movieTile(item, showTitle: true, posterWidth: posterWidth)
+                        }
                     }
                 }
             }
+            .padding(.top, 12)
         }
-        .padding(.top, 12)
+    }
+
+    @ViewBuilder
+    private func releaseRow(_ title: String, items: [LibraryMovieItem], now: Date, calendar: Calendar,
+                            isComingUp: Bool = false) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.title3.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(items) { item in
+                            let yearHint = item.releaseYearHint(in: calendar)
+                            let timing = MovieReleaseTiming(date: item.verifiedReleaseDate, status: item.releaseStatus,
+                                                            now: now, calendar: calendar, yearHint: yearHint)
+                            if isComingUp {
+                                let countdown: String? = {
+                                    switch timing {
+                                    case let .datedUpcoming(date): return ComingUpArtworkPill.countdown(for: date, now: now, calendar: calendar)
+                                    case let .yearOnlyUpcoming(year): return String(year)
+                                    case .undatedUpcoming: return timing.label(now: now, calendar: calendar, yearHint: yearHint)
+                                    case .released, .unknown: return nil
+                                    }
+                                }()
+                                movieTile(item, showTitle: true, comingUpPill: countdown)
+                            } else {
+                                let badge = item.releaseStatus == .cancelled ? "Canceled" : timing.label(now: now, calendar: calendar, yearHint: yearHint)
+                                movieTile(item, showTitle: true, releaseBadge: badge)
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                }
+            }
+            .padding(.top, 12)
+        }
     }
 
     @ViewBuilder
     private var watchedSection: some View {
         if !model.watchedItems.isEmpty {
+            let items = sortedWatchedItems
             MediaCollectionRow(title: "Watched") {
                 MovieCollectionView(
                     title: "Watched",
-                    items: sortedWatchedItems,
+                    items: items,
                     showsReleaseYear: sortOption == .releaseDate,
                     markUnwatched: model.markUnwatched
                 )
             } content: {
-                ForEach(sortedWatchedItems.prefix(12)) { item in
+                ForEach(items.prefix(12)) { item in
                     movieTile(item, showTitle: false)
                 }
             }
@@ -411,14 +492,32 @@ private struct MoviesViewBody: View {
         }
     }
 
-    private func movieTile(_ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110) -> some View {
-        MediaTile(
+    @ViewBuilder
+    private func movieTile(
+        _ item: LibraryMovieItem, showTitle: Bool, posterWidth: CGFloat = 110,
+        releaseBadge: String? = nil,
+        comingUpPill: String? = nil
+    ) -> some View {
+        let tile = MediaTile(
             ref: item.mediaID,
             title: item.title,
             posterPath: item.posterPath,
             showTitle: showTitle,
             showsWatchlistAction: !item.isWatched,
             posterWidth: posterWidth,
+            transitionID: .media(item.mediaID),
+            destination: {
+                #if DEBUG
+                MediaDetailView(
+                    ref: item.mediaID,
+                    movieCatalogSelection: MovieCatalogSelection(
+                        origin: .savedLibrary, title: item.title, posterPath: item.posterPath
+                    )
+                )
+                #else
+                MediaDetailView(ref: item.mediaID, fadesInFromPoster: true)
+                #endif
+            },
             extraMenu: {
                 if item.isWatched {
                     Button {
@@ -444,8 +543,22 @@ private struct MoviesViewBody: View {
                 }
             }
         )
+        .environment(\.movieCatalogEntryOrigin, .savedLibrary)
+        .overlay(alignment: .topLeading) {
+            if let comingUpPill { ComingUpArtworkPill(title: comingUpPill) }
+        }
         .overlay(alignment: .topTrailing) {
-            if sortOption == .releaseDate, let releaseDate = item.releaseDate {
+            if let releaseBadge {
+                Text(releaseBadge)
+                    .font(.caption2.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(4)
+                    .glassEffect()
+                    .padding(4)
+                    .allowsHitTesting(false)
+            } else if comingUpPill == nil && sortOption == .releaseDate,
+                      let releaseDate = item.verifiedReleaseDate ?? item.releaseDate {
                 Text(releaseDate.formatted(.dateTime.year()))
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.secondary)
@@ -457,15 +570,38 @@ private struct MoviesViewBody: View {
             }
         }
         .frame(width: posterWidth)
+
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_UNAVAILABLE_SAVED_MOVIES") {
+            tile.accessibilityIdentifier("actionable-movie-\(item.id)")
+        } else {
+            tile
+        }
+        #else
+        tile
+        #endif
     }
 }
 
 @available(iOS 27.1, *)
-private struct MoviesToolbarEdgeReader<Content: View>: View {
+private struct MoviesAxisToolbar<Sort: View, Settings: View>: ToolbarContent {
     @Environment(\.toolbarVerticalEdge) private var edge
-    @ViewBuilder let content: (HorizontalEdge?) -> Content
+    let sortMenu: Sort
+    let settingsButton: Settings
 
-    var body: some View { content(edge) }
+    var body: some ToolbarContent {
+        if edge != nil {
+            ToolbarItem(placement: .topBarTrailing) { sortMenu }
+                .axisBehavior(.verticalPreferred)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarPinnedTrailing) { settingsButton }
+                .axisBehavior(.verticalPreferred)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) { sortMenu }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) { settingsButton }
+        }
+    }
 }
 
 private struct NativeMovieSortMenu: UIViewRepresentable {
@@ -539,8 +675,9 @@ private struct MovieCollectionView: View {
                             }
                         }
                     )
+                    .environment(\.movieCatalogEntryOrigin, .savedLibrary)
                     .overlay(alignment: .topTrailing) {
-                        if showsReleaseYear, let releaseDate = item.releaseDate {
+                        if showsReleaseYear, let releaseDate = item.verifiedReleaseDate ?? item.releaseDate {
                             Text(releaseDate.formatted(.dateTime.year()))
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
@@ -556,6 +693,7 @@ private struct MovieCollectionView: View {
             }
             .padding(.top, 12)
         }
+        .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
