@@ -290,5 +290,61 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.unit_selection, {"iWatchTests"})
 
 
+class SmokeRunnerTests(unittest.TestCase):
+    """Run the workflow's actual shell block with fake test/guard tools."""
+    STANDARD = f"{UI}/{UI}/testNotificationSettingsAtStandardTextSize"
+    ACCESSIBILITY = f"{UI}/{UI}/testNotificationSettingsAtAccessibilityTextSize"
+
+    def invoke(self, selectors, fail_standard=False, fail_guard=False):
+        workflow=(ROOT/".github/workflows/ios.yml").read_text()
+        block=workflow.split("      - name: UI tests\n",1)[1].split("      - name: Save test failure diagnostics",1)[0]
+        shell=block.split("        run: |\n",1)[1]
+        from textwrap import dedent
+        with TemporaryDirectory() as temp:
+            directory=Path(temp)
+            scripts=directory/"scripts";scripts.mkdir()
+            (scripts/"time-ios-stage.sh").write_bytes((ROOT/"scripts/time-ios-stage.sh").read_bytes())
+            bin_=directory/"bin";bin_.mkdir()
+            for name, contents in {
+                "xcodebuild": '#!/bin/bash\nprintf "xcodebuild %s\\n" "$*" >> "$CALL_LOG"\nif [ "$FAIL_STANDARD" = 1 ] && [[ "$*" == *testNotificationSettingsAtStandardTextSize* ]]; then exit 9; fi\n',
+                "python3": '#!/bin/bash\nprintf "guard %s\\n" "$*" >> "$CALL_LOG"\nif [ "$FAIL_GUARD" = 1 ] && [[ "$*" == *testNotificationSettingsAtStandardTextSize* ]]; then exit 7; fi\n',
+            }.items():
+                p=bin_/name;p.write_text(contents);p.chmod(0o755)
+            log=directory/"calls"
+            env={**os.environ,"UI_SELECTION":" ".join(selectors),"SIMULATOR_ID":"fake-id",
+                 "CALL_LOG":str(log),"FAIL_STANDARD":"1" if fail_standard else "0",
+                 "FAIL_GUARD":"1" if fail_guard else "0",
+                 "PATH":str(bin_)+os.pathsep+os.environ["PATH"]}
+            result=subprocess.run(["bash","-eo","pipefail","-c",dedent(shell)],cwd=directory,env=env,capture_output=True,text=True)
+            return result.returncode,log.read_text().splitlines()
+
+    def test_exact_smoke_pair_launches_standard_before_accessibility_and_verifies_both(self):
+        status,calls=self.invoke([self.ACCESSIBILITY,self.STANDARD])
+        self.assertEqual(status,0)
+        self.assertEqual(len(calls),4)
+        self.assertIn("-only-testing:"+self.STANDARD,calls[0]);self.assertNotIn(self.ACCESSIBILITY,calls[0])
+        self.assertIn("work/iWatchUIStandard.xcresult",calls[0]);self.assertIn(self.STANDARD,calls[1])
+        self.assertIn("-only-testing:"+self.ACCESSIBILITY,calls[2]);self.assertNotIn(self.STANDARD,calls[2])
+        self.assertIn("work/iWatchUITests.xcresult",calls[2]);self.assertIn(self.ACCESSIBILITY,calls[3])
+
+    def test_standard_failure_does_not_hide_accessibility_or_pass_job(self):
+        status,calls=self.invoke([self.STANDARD,self.ACCESSIBILITY],fail_standard=True)
+        self.assertNotEqual(status,0)
+        self.assertEqual(len(calls),3)
+        self.assertIn(self.ACCESSIBILITY,calls[1]);self.assertIn(self.ACCESSIBILITY,calls[2])
+
+    def test_standard_result_guard_failure_is_not_masked(self):
+        status,calls=self.invoke([self.STANDARD,self.ACCESSIBILITY],fail_guard=True)
+        self.assertEqual(status,7);self.assertEqual(len(calls),4)
+        self.assertIn(self.ACCESSIBILITY,calls[2]);self.assertIn(self.ACCESSIBILITY,calls[3])
+
+    def test_full_and_other_focused_routes_are_not_reordered_or_split(self):
+        for selectors in ([UI],[self.ACCESSIBILITY,self.STANDARD,"iWatchUITests/iWatchUITests/testAnother"]):
+            status,calls=self.invoke(selectors)
+            self.assertEqual(status,0);self.assertEqual(len(calls),2)
+            for selector in selectors:
+                self.assertIn("-only-testing:"+selector,calls[0]);self.assertIn(selector,calls[1])
+
+
 if __name__ == "__main__":
     unittest.main()
