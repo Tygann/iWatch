@@ -1,5 +1,9 @@
 #!/bin/bash
 set -euo pipefail
+# Explicit manual matrix, only on the new isolated branch. No fallback to the old pilot.
+if [[ "${CI_BRANCH:-}" == arc/iwatch-native-matrix && "${CI_WORKFLOW:-}" == 'Marketing Matrix '* ]]; then
+  exec /bin/bash "$(cd "$(dirname "$0")" && pwd)/iwatch_matrix_action.sh"
+fi
 # Explicit manual pilot only; never act for production/default workflows.
 [[ "${CI_XCODEBUILD_ACTION:-}" == test-without-building ]] || exit 0
 if [[ "${CI_WORKFLOW:-}" == "iPad Capture Probe" && "${IWATCH_LANDSCAPE_PROBE:-}" == 1 ]]; then

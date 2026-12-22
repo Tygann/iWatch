@@ -14,12 +14,12 @@
             <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="2F5CA32A2E4F9E73005780E0" BuildableName="iWatchUITests.xctest" BlueprintName="iWatchUITests" ReferencedContainer="container:iWatch.xcodeproj">
             </BuildableReference>
             <SelectedTests>
-               <Test identifier="MarketingCaptureUITests/testCapturePublicMovieScene()" />
+               <Test identifier="MarketingCaptureUITests/testCaptureFullCloudProfile()" />
             </SelectedTests>
          </TestableReference>
       </Testables>
       <EnvironmentVariables>
-         <EnvironmentVariable key="IWATCH_PUBLIC_MOVIE_CAPTURE" value="1" isEnabled="YES" />
+         <EnvironmentVariable key="IWATCH_CLOUD_MATRIX_CAPTURE" value="1" isEnabled="YES" />
       </EnvironmentVariables>
    </TestAction>
 </Scheme>

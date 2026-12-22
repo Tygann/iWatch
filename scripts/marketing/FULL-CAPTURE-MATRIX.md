@@ -87,3 +87,40 @@ Some local Duo XCResults report the generic model name “iPhone.” For a local
 origin the importer resolves the exact result UUID against CoreSimulator and
 requires the iPhone Duo hardware identifier on iOS 27.3. It does not infer the
 hardware from an attachment size or accept generic Apple-hosted labels.
+
+## Apple Xcode Cloud (manual, private, test-only)
+Use the separate `arc/iwatch-native-matrix` branch. The indexed
+`iWatch-MarketingCapture` scheme on this branch selects only
+`MarketingCaptureUITests/testCaptureFullCloudProfile()`. Do not repoint or
+replace the single-scene workflow/build-179 branch.
+
+Create one manual-only Test iOS action per workflow. Use Xcode 27.3, iOS 27.3,
+the indexed scheme, an exact destination below, and no archive, deploy,
+distribution or post-action. The workflow names are checked exactly.
+
+| Workflow | IWATCH_MATRIX_PROFILE | One destination |
+| --- | --- | --- |
+| Marketing Matrix iPhone (Private) | iphone | iPhone 18 Pro |
+| Marketing Matrix Duo Folded (Private) | duo-outer | iPhone Duo |
+| Marketing Matrix Duo Unfolded (Private) | duo-inner | iPhone Duo |
+| Marketing Matrix iPad (Private) | ipad | iPad Pro 13-inch (M5) |
+
+Set `IWATCH_FIXTURE_SHA256` to the exact approved **archive** checksum. At
+dispatch, set `IWATCH_FIXTURE_URL` as an Xcode Cloud secret: an R2 S3 API
+presigned GET for one exact private `/BUCKET/iwatch-matrix/OBJECT.tgz` with
+a short expiry (at most one hour, allow for queue time). Use scoped
+temporary signing; no general R2 keys or public object URLs in Apple. Do
+not store the URL in a repo, log, result, or chat. Remove/rotate the
+temporary secret when done. Use no `TEST_RUNNER_` key in workflow settings;
+Apple automatically forwards the plain variable names to XCTest. Only
+the pre-build host fetches the private archive, refuses redirects, checks
+the compressed bytes before unpacking and verifies the exact manifest
+before moving resources into the isolated Debug checkout.
+
+Review the exact branch and commit before dispatch. Import the private result
+with the explicit profile, verified Apple build number, origin link and
+source SHA. The dispatcher records only the Apple-nominated destination,
+UUID, runtime, build and commit (no secrets). The importer compares this
+evidence to the result and verified origin, including for generic Duo result
+labels. Retain results privately; never place native output on GitHub or
+publish it from this workflow.

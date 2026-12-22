@@ -12,6 +12,7 @@ from capture_matrix import PROFILES, SCENES, expected_paths, validate_set
 from public_movie_result import DEVICE, require
 
 CASE = "MarketingCaptureUITests/testCaptureFullIPadSet()"
+CLOUD_CASE = "MarketingCaptureUITests/testCaptureFullCloudProfile()"
 PREFIX = "iwatch-marketing-"
 PROFILE_RESULTS = {
     "ipad": (CASE, DEVICE, "ipad-13-m5-landscape"),
@@ -36,9 +37,44 @@ def mac_duo_model(summary, inventory):
             "Generic local XCResult label is not backed by the exact Duo simulator UUID")
     return "iPhone Duo"
 
-def select_profile(summary, manifest, profile, mac_verified_model=None):
+def cloud_destination(summary, manifest, attachments, profile, sha, build_number):
+    configurations = summary.get("devicesAndConfigurations", [])
+    require(len(configurations) == 1, "Expected one exact Apple Cloud destination")
+    device = configurations[0]["device"]
+    rows = [row for row in manifest if row.get("testIdentifier") == CLOUD_CASE]
+    require(len(rows) == 1, "Missing dedicated Apple Cloud matrix test")
+    items = [item for item in rows[0]["attachments"]
+             if re.fullmatch(r"iwatch-matrix-apple-destination(?:_[A-Za-z0-9._-]+)?\.json",
+                             item.get("suggestedHumanReadableName", ""))]
+    require(len(items) == 1, "Missing unique Apple Cloud device attestation")
+    item = items[0]
+    require(item.get("deviceId") == device.get("deviceId") and item.get("isAssociatedWithFailure") is False,
+            "Apple Cloud destination attestation belongs to a different device or failed test")
+    name = item.get("exportedFileName", "")
+    require(re.fullmatch(r"[A-Za-z0-9._-]+\.json", name), "Unsafe attestation filename")
+    path = attachments/name
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size < 4096, "Invalid device attestation")
+    evidence = json.loads(path.read_text())
+    uuid = str(evidence.get("destinationUUID", ""))
+    model = PROFILE_RESULTS[profile][1]
+    expected_models = {model}
+    if profile == "ipad":
+        expected_models.update({f"{model} (12GB)", f"{model} (16GB)"})
+    require(re.fullmatch(r"[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}", uuid)
+            and uuid.lower() == str(device.get("deviceId", "")).lower()
+            and evidence.get("profile") == profile and evidence.get("destinationModel") in expected_models
+            and evidence.get("runtime") == "iOS 27.3" and evidence.get("commit") == sha
+            and evidence.get("buildNumber") == str(build_number),
+            "Apple Cloud test metadata does not match the verified build, profile, device and runtime")
+    return model
+
+
+def select_profile(summary, manifest, profile, mac_verified_model=None, cloud_model=None):
     require(profile in PROFILE_RESULTS, "Unknown capture result profile")
     case, model, _ = PROFILE_RESULTS[profile]
+    if cloud_model is not None:
+        require(cloud_model == model, "Apple destination metadata does not match the profile")
+        case = CLOUD_CASE
     expected = expected_paths(profile)
     require(summary.get("result") == "Passed" and summary.get("passedTests") == 1
             and summary.get("failedTests") == 0 and summary.get("skippedTests") == 0,
@@ -47,8 +83,8 @@ def select_profile(summary, manifest, profile, mac_verified_model=None):
     require(len(configurations) == 1, "Require exactly one known destination")
     device = configurations[0]["device"]
     reported = device.get("modelName")
-    if reported == "iPhone" and profile.startswith("duo-") and mac_verified_model == model:
-        reported = mac_verified_model
+    if reported == "iPhone" and profile.startswith("duo-") and (mac_verified_model == model or cloud_model == model):
+        reported = model
     require(bool(device.get("deviceId")) and
             (reported, device.get("architecture"), device.get("platform"),
              device.get("osVersion"), device.get("osBuildNumber"))
@@ -102,7 +138,12 @@ def export(result, output, sha, origin, profile="ipad"):
         temporary = Path(work)
         attachments = temporary / "attachments"
         xc("export", "attachments", "--path", str(result), "--output-path", str(attachments))
-        files, device = select_profile(summary, json.loads((attachments / "manifest.json").read_text()), profile, mac_verified_model)
+        evidence = json.loads((attachments / "manifest.json").read_text())
+        cloud_model = None
+        if kind == "xcode-cloud-native":
+            cloud_model = cloud_destination(summary, evidence, attachments, profile, sha, origin["buildNumber"])
+            case = CLOUD_CASE
+        files, device = select_profile(summary, evidence, profile, mac_verified_model, cloud_model)
         staging = temporary / "result"
         staging.mkdir(mode=0o700)
         digests = {}
@@ -118,7 +159,8 @@ def export(result, output, sha, origin, profile="ipad"):
                     "mode":f"public-catalog-full-{profile}","fixture":"approved-offline-catalog-severance",
                     "build":{"baseSHA":sha,"device":model,"orientation":orientation,"posture":posture,
                              "profile":provenance_profile,"osVersion":"27.3","osBuild":device["osBuildNumber"],
-                             "deviceEvidence":"local-simulator-inventory-uuid" if mac_verified_model else "xcresult-model"},
+                             "deviceEvidence":("apple-test-destination-attestation" if cloud_model else
+                                               "local-simulator-inventory-uuid" if mac_verified_model else "xcresult-model")},
                     "width":width,"height":height,"sceneIDs":list(SCENES),"files":digests}
         (staging / "capture.json").write_text(json.dumps(manifest, indent=2)+"\n")
         staging.rename(output)

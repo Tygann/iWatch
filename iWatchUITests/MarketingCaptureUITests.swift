@@ -84,6 +84,42 @@ final class MarketingCaptureUITests: XCTestCase {
     }
 
     @MainActor
+    func testCaptureFullCloudProfile() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["IWATCH_CLOUD_MATRIX_CAPTURE"] == "1")
+        continueAfterFailure = false
+        XCTAssertEqual(environment["CI_XCODE_CLOUD"], "TRUE")
+        XCTAssertEqual(environment["CI_TEST_DESTINATION_RUNTIME"], "iOS 27.3")
+        let profile = try XCTUnwrap(environment["IWATCH_MATRIX_PROFILE"], "Select the exact private capture profile")
+        let destination = try XCTUnwrap(environment["CI_TEST_DESTINATION_DEVICE_TYPE"])
+        let target: MatrixTarget
+        let models: [String]
+        switch profile {
+        case "iphone": target = .phone; models = ["iPhone 18 Pro"]
+        case "duo-outer": target = .duoFolded; models = ["iPhone Duo"]
+        case "duo-inner": target = .duoUnfolded; models = ["iPhone Duo"]
+        case "ipad":
+            target = .iPad
+            models = ["iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M5) (12GB)", "iPad Pro 13-inch (M5) (16GB)"]
+        default: return XCTFail("Unknown iWatch capture profile")
+        }
+        XCTAssertTrue(models.contains(destination), "Apple did not nominate the exact capture device")
+        let evidence = [
+            "profile": profile, "destinationModel": destination,
+            "destinationUUID": try XCTUnwrap(environment["CI_TEST_DESTINATION_UDID"]),
+            "runtime": environment["CI_TEST_DESTINATION_RUNTIME"] ?? "",
+            "commit": try XCTUnwrap(environment["CI_COMMIT"]),
+            "buildNumber": try XCTUnwrap(environment["CI_BUILD_NUMBER"]),
+        ]
+        let metadata = XCTAttachment(data: try JSONEncoder().encode(evidence), uniformTypeIdentifier: "public.json")
+        metadata.name = "iwatch-matrix-apple-destination"
+        metadata.lifetime = .keepAlways
+        add(metadata)
+        try captureFullSet(target, theme: "dark", themeOption: "2")
+        if target == .phone { try captureFullSet(target, theme: "light", themeOption: "1") }
+    }
+
+    @MainActor
     func testCaptureFullIPadSet() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_FULL_IPAD_CAPTURE"] == "1")
         continueAfterFailure = false

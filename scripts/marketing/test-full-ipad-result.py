@@ -1,7 +1,7 @@
 import unittest
 
 from capture_matrix import SCENES
-from full_ipad_result import CASE, select, select_profile, mac_duo_model
+from full_ipad_result import CASE, select, select_profile, mac_duo_model, cloud_destination
 
 
 class ResultSelection(unittest.TestCase):
@@ -51,6 +51,34 @@ class ResultSelection(unittest.TestCase):
         row["deviceTypeIdentifier"] = "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"
         with self.assertRaises(ValueError):
             mac_duo_model(self.summary, inventory)
+
+    def test_hosted_duo_requires_native_test_attestation_to_match_actual_build(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        uid = "1A111111-1111-1111-1111-111111111111"
+        sha = "a"*40
+        self.device.update(deviceId=uid, modelName="iPhone")
+        for item in self.attachments:
+            item["deviceId"] = uid
+        row = self.manifest[0]
+        row["testIdentifier"] = "MarketingCaptureUITests/testCaptureFullCloudProfile()"
+        row["attachments"].append({"suggestedHumanReadableName":"iwatch-matrix-apple-destination_abc.json",
+                                   "exportedFileName":"metadata.json", "deviceId":uid,
+                                   "isAssociatedWithFailure":False})
+        payload = {"profile":"duo-inner","destinationModel":"iPhone Duo","destinationUUID":uid.lower(),
+                   "runtime":"iOS 27.3","commit":sha,"buildNumber":"180"}
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root/"metadata.json").write_text(json.dumps(payload))
+            with self.assertRaises(ValueError):
+                select_profile(self.summary, self.manifest, "duo-inner")
+            destination = cloud_destination(self.summary, self.manifest, root, "duo-inner", sha, 180)
+            self.assertEqual(len(select_profile(self.summary, self.manifest, "duo-inner", cloud_model=destination)[0]), 5)
+            with self.assertRaises(ValueError):
+                cloud_destination(self.summary, self.manifest, root, "duo-inner", sha, 181)
+            with self.assertRaises(ValueError):
+                cloud_destination(self.summary, self.manifest, root, "duo-outer", sha, 180)
 
     def test_duo_folded_result_cannot_be_relabelled_unfolded(self):
         self.device["modelName"] = "iPhone Duo"
