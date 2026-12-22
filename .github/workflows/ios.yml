@@ -156,14 +156,38 @@ jobs:
           UI_SELECTION: ${{ needs.preflight.outputs.ui-selection }}
         run: |
           read -r -a tests <<< "$UI_SELECTION"
-          arguments=()
-          for test in "${tests[@]}"; do
-            arguments+=("-only-testing:$test")
-          done
-          bash scripts/time-ios-stage.sh "UI tests" xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath work/DerivedData \
-            "${arguments[@]}" -parallel-testing-enabled NO -resultBundlePath work/iWatchUITests.xcresult
-          python3 -B scripts/verify-xcresult-tests.py work/iWatchUITests.xcresult "${tests[@]}"
+          if (( ${#tests[@]} == 0 )); then
+            echo "Expected at least one UI test selector." >&2
+            exit 1
+          fi
+          run_ui_suite() {
+            local bundle="$1"; shift
+            local arguments=()
+            local test
+            for test in "$@"; do
+              arguments+=("-only-testing:$test")
+            done
+            bash scripts/time-ios-stage.sh "UI tests" xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
+              -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath work/DerivedData \
+              "${arguments[@]}" -parallel-testing-enabled NO -resultBundlePath "$bundle" || return $?
+            python3 -B scripts/verify-xcresult-tests.py "$bundle" "$@"
+          }
+          standard="iWatchUITests/iWatchUITests/testNotificationSettingsAtStandardTextSize"
+          accessibility="iWatchUITests/iWatchUITests/testNotificationSettingsAtAccessibilityTextSize"
+          # Xcode runs selectors alphabetically, not in argument order. The
+          # first cold UI launch has repeatedly timed out for the Accessibility
+          # smoke; the same test passes after an ordinary launch in full CI.
+          # Run the exact focused pair separately to establish that launch
+          # order, without changing either test or masking a failed result.
+          if (( ${#tests[@]} == 2 )) &&
+             { [[ "${tests[0]}" == "$standard" && "${tests[1]}" == "$accessibility" ]] ||
+               [[ "${tests[0]}" == "$accessibility" && "${tests[1]}" == "$standard" ]]; }; then
+            result=0
+            run_ui_suite work/iWatchUIStandard.xcresult "$standard" || result=$?
+            run_ui_suite work/iWatchUITests.xcresult "$accessibility" || result=$?
+            exit "$result"
+          fi
+          run_ui_suite work/iWatchUITests.xcresult "${tests[@]}"
       - name: Save test failure diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -172,6 +196,7 @@ jobs:
           path: |
             work/iWatchTests.xcresult
             work/iWatchUITests.xcresult
+            work/iWatchUIStandard.xcresult
           if-no-files-found: ignore
           retention-days: 7
 

@@ -1,7 +1,21 @@
 {
-  "fill" : {
-    "automatic-gradient" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
-  },
+  "features" : [
+    "refractivity"
+  ],
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.40000,0.77255,0.98039,1.00000",
+          "srgb:0.14510,0.53333,0.90980,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : "automatic"
+    }
+  ],
   "groups" : [
     {
       "blur-material" : null,
@@ -44,6 +58,408 @@
       }
     },
     {
+      "blend-mode-specializations" : [
+        {
+          "value" : "normal"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "normal"
+        }
+      ],
+      "blur-material" : null,
+      "hidden" : true,
+      "layers" : [
+        {
+          "fill" : "none",
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "iwatch-check2.svg",
+          "name" : "iwatch-check2",
+          "opacity" : 0.88,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              -2.2737367544323206e-13,
+              17.39082094897833
+            ]
+          }
+        }
+      ],
+      "lighting-specializations" : [
+        {
+          "value" : "combined"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "combined"
+        }
+      ],
+      "name" : "iWatch Check",
+      "opacity-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : 1
+        }
+      ],
+      "position" : {
+        "scale" : 0.51,
+        "translation-in-points" : [
+          0,
+          0
+        ]
+      },
+      "refractivity" : {
+        "depth" : 0.16,
+        "enabled" : true,
+        "strength" : 0.16
+      },
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        }
+      ]
+    },
+    {
+      "blend-mode-specializations" : [
+        {
+          "value" : "normal"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "normal"
+        }
+      ],
+      "blur-material" : null,
+      "hidden" : true,
+      "layers" : [
+        {
+          "fill" : "system-light",
+          "hidden" : true,
+          "image-name" : "iwatch-screen.svg",
+          "name" : "iwatch-screen",
+          "opacity" : 0.3,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "hidden" : true,
+          "image-name" : "iwatch-check.svg",
+          "name" : "iwatch-check",
+          "opacity" : 0.88,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              65,
+              40
+            ]
+          }
+        },
+        {
+          "hidden" : false,
+          "image-name" : "iwatch-frame-stand.svg",
+          "name" : "iwatch-frame-stand",
+          "opacity" : 0.88,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              -2.2737367544323206e-13,
+              0
+            ]
+          }
+        }
+      ],
+      "lighting-specializations" : [
+        {
+          "value" : "combined"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "combined"
+        }
+      ],
+      "name" : "iWatch TV",
+      "opacity-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : 1
+        }
+      ],
+      "position" : {
+        "scale" : 0.95,
+        "translation-in-points" : [
+          0,
+          25
+        ]
+      },
+      "refractivity" : {
+        "depth" : 0.16,
+        "enabled" : true,
+        "strength" : 0.16
+      },
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        }
+      ]
+    },
+    {
+      "blend-mode-specializations" : [
+        {
+          "value" : "normal"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "normal"
+        }
+      ],
+      "blur-material" : null,
+      "hidden" : true,
+      "layers" : [
+        {
+          "blend-mode" : "normal",
+          "fill" : "system-light",
+          "glass" : true,
+          "hidden" : false,
+          "image-name" : "iwatch-check.svg",
+          "name" : "iwatch-check",
+          "opacity" : 0.24,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              -267.00000000000017,
+              -156.00000000000017
+            ]
+          }
+        }
+      ],
+      "lighting-specializations" : [
+        {
+          "value" : "combined"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "combined"
+        }
+      ],
+      "name" : "iWatch Check",
+      "opacity-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : 1
+        }
+      ],
+      "position" : {
+        "scale" : 0.95,
+        "translation-in-points" : [
+          0,
+          25
+        ]
+      },
+      "refractivity" : {
+        "depth" : 0.16,
+        "enabled" : true,
+        "strength" : 0.16
+      },
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        }
+      ]
+    },
+    {
+      "blend-mode-specializations" : [
+        {
+          "value" : "normal"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "normal"
+        }
+      ],
+      "hidden" : true,
+      "layers" : [
+        {
+          "fill" : "system-light",
+          "hidden" : false,
+          "image-name" : "Glass-Base.svg",
+          "name" : "Glass Base",
+          "opacity" : 0.24
+        }
+      ],
+      "lighting-specializations" : [
+        {
+          "value" : "individual"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "individual"
+        }
+      ],
+      "name" : "iWatch Bubble",
+      "opacity-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : 1
+        }
+      ],
+      "position" : {
+        "scale" : 0.36,
+        "translation-in-points" : [
+          0,
+          0
+        ]
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        }
+      ]
+    },
+    {
+      "blend-mode-specializations" : [
+        {
+          "value" : "normal"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "normal"
+        }
+      ],
+      "hidden" : true,
+      "layers" : [
+        {
+          "fill" : "system-light",
+          "hidden" : false,
+          "image-name" : "iwatch-frame-stand.svg",
+          "name" : "iwatch-frame-stand",
+          "opacity" : 0.24,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              -2.2737367544323206e-13,
+              0
+            ]
+          }
+        }
+      ],
+      "lighting-specializations" : [
+        {
+          "value" : "individual"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "individual"
+        }
+      ],
+      "name" : "iWatch TV",
+      "opacity-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : 1
+        }
+      ],
+      "position" : {
+        "scale" : 0.95,
+        "translation-in-points" : [
+          0,
+          25
+        ]
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        }
+      ]
+    },
+    {
+      "blend-mode-specializations" : [
+        {
+          "value" : "soft-light"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "normal"
+        }
+      ],
       "hidden" : true,
       "layers" : [
         {
@@ -51,23 +467,71 @@
           "fill" : "automatic",
           "glass" : false,
           "hidden" : false,
-          "image-name" : "iwatch-check2.svg",
-          "name" : "iwatch-check2"
+          "image-name" : "iwatch-screen.svg",
+          "name" : "iwatch-screen",
+          "opacity" : 0.3,
+          "position" : {
+            "scale" : 1,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
         }
       ],
-      "name" : "iWatch Check",
+      "lighting-specializations" : [
+        {
+          "value" : "individual"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "individual"
+        }
+      ],
+      "name" : "iWatch Screen",
+      "opacity-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : 1
+        }
+      ],
+      "position" : {
+        "scale" : 0.95,
+        "translation-in-points" : [
+          0,
+          25
+        ]
+      },
+      "refractivity" : {
+        "depth" : 0.16,
+        "enabled" : true,
+        "strength" : 0.16
+      },
       "shadow" : {
-        "kind" : "neutral",
+        "kind" : "none",
         "opacity" : 0.5
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.5
-      }
+      "specular" : true,
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        }
+      ]
     },
     {
       "blend-mode" : "normal",
       "blur-material" : 0.2,
+      "hidden" : false,
       "layers" : [
         {
           "blend-mode" : "normal",
@@ -82,19 +546,107 @@
           ],
           "glass" : true,
           "hidden" : false,
-          "image-name" : "iwatch-check.svg",
+          "image-name" : "iwatch-check 2.svg",
           "name" : "iwatch-check",
           "position" : {
             "scale" : 1,
             "translation-in-points" : [
-              65,
-              40
+              -266.9999999999999,
+              -151.78947368421063
             ]
+          }
+        }
+      ],
+      "lighting" : "combined",
+      "name" : "iWatch Check",
+      "opacity" : 1,
+      "position" : {
+        "scale" : 0.95,
+        "translation-in-points" : [
+          0,
+          21
+        ]
+      },
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.5
+      }
+    },
+    {
+      "blend-mode-specializations" : [
+        {
+          "value" : "normal"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "normal"
+        }
+      ],
+      "hidden" : false,
+      "layers" : [
+        {
+          "fill" : "system-light",
+          "hidden" : false,
+          "image-name" : "Glass-Base.svg",
+          "name" : "Glass Base",
+          "opacity" : 0.24
+        }
+      ],
+      "lighting-specializations" : [
+        {
+          "value" : "individual"
+        },
+        {
+          "appearance" : "dark",
+          "value" : "individual"
+        }
+      ],
+      "name" : "iWatch Bubble",
+      "opacity-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : 1
+        }
+      ],
+      "position" : {
+        "scale" : 0.36,
+        "translation-in-points" : [
+          0,
+          0
+        ]
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
           }
         },
         {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : true,
+            "value" : 0.3
+          }
+        }
+      ]
+    },
+    {
+      "blend-mode" : "normal",
+      "blur-material" : 0.2,
+      "layers" : [
+        {
           "hidden" : false,
-          "image-name" : "iwatch-frame-stand.svg",
+          "image-name" : "iwatch-frame-stand 2.svg",
           "name" : "iwatch-frame-stand"
         }
       ],
@@ -134,7 +686,7 @@
             }
           ],
           "glass" : true,
-          "image-name" : "iwatch-screen.svg",
+          "image-name" : "iwatch-screen 2.svg",
           "name" : "iwatch-screen"
         }
       ],
