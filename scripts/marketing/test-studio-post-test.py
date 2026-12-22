@@ -1,3 +1,4 @@
+import copy
 import base64, hashlib, io, json, os, tempfile, unittest, zipfile
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -54,17 +55,20 @@ class PostTest(unittest.TestCase):
             export.assert_not_called();upload.assert_not_called()
     def test_proof_host_build_is_checked_before_native_export(self):
         exact={**ENV,'IWATCH_STUDIO_POST_TEST':'ipad-proof','IWATCH_MATRIX_PROFILE':'ipad','CI_WORKFLOW':'Marketing Matrix iPad (Private)','CI_WORKFLOW_ID':'3faac9ff-07fb-42c7-a96e-f71f10c27034','CI_PRODUCT_ID':'591B1BB7-A9BA-4254-B950-065D4D7BB10C','CI_TEST_DESTINATION_DEVICE_TYPE':'iPad Pro 13-inch (M5)'}
-        v=lease();v['identity'].update({'workflowId':exact['CI_WORKFLOW_ID'],'productId':exact['CI_PRODUCT_ID'],'role':'ipad','appearance':'dark','macOSBuild':'26C62'})
+        v=lease();v['identity'].update({'workflowId':exact['CI_WORKFLOW_ID'],'productId':exact['CI_PRODUCT_ID'],'role':'ipad','appearance':'dark','macOSBuild':'26C91'})
         i=hook.validate_lease(v,exact,'ipad',NOW)
-        self.assertEqual(i['macOSBuild'],'26C62')
-        with patch('iwatch_studio_post_test.subprocess.check_output',return_value='26C62\n') as sw:
+        self.assertEqual(i['macOSBuild'],'26C91')
+        with patch('iwatch_studio_post_test.subprocess.check_output',return_value='26C91\n') as sw:
             hook.verify_host_build(i);sw.assert_called_once_with(['/usr/bin/sw_vers','-buildVersion'],text=True,timeout=10)
-        with patch('iwatch_studio_post_test.get_lease',return_value=v),patch('iwatch_studio_post_test.validate_lease',return_value=i),patch('iwatch_studio_post_test.subprocess.check_output',return_value='26C63\n'),patch('iwatch_studio_post_test.export') as export,patch('iwatch_studio_post_test.put_archive') as upload:
+        with patch('iwatch_studio_post_test.get_lease',return_value=v),patch('iwatch_studio_post_test.validate_lease',return_value=i),patch('iwatch_studio_post_test.subprocess.check_output',return_value='26C92\n'),patch('iwatch_studio_post_test.export') as export,patch('iwatch_studio_post_test.put_archive') as upload:
             with self.assertRaises(ValueError):hook.run(exact)
             export.assert_not_called();upload.assert_not_called()
-        for bad in ('26C63',None):
+        for bad in ('26C91a','26D5036g',None):
             altered=lease();altered['identity']['macOSBuild']=bad
             with self.assertRaises(ValueError):hook.validate_lease(altered,ENV,'iphone',NOW)
+        for bad in ('26C91a','26D5036g',None):
+            bad_lease=copy.deepcopy(v);bad_lease['identity']['macOSBuild']=bad
+            with self.assertRaises(ValueError):hook.validate_lease(bad_lease,exact,'ipad',NOW)
         with patch('iwatch_studio_post_test.subprocess.check_output') as sw:
             hook.verify_host_build(lease()['identity']);sw.assert_not_called()
     def test_exact_lease_and_url(self):

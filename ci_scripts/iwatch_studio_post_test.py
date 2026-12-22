@@ -82,7 +82,7 @@ def validate_lease(v,env,p,now=None):
         require(isinstance(i["fixtureSha256"],str) and HEX.fullmatch(i["fixtureSha256"]) and i["fixtureSha256"]==env.get("IWATCH_FIXTURE_SHA256"),
                 "Lease fixture mismatch")
     if "macOSBuild" in i:
-        require(i["macOSBuild"]=="26C62" and p=="ipad" and i["workflowId"].lower()=="3faac9ff-07fb-42c7-a96e-f71f10c27034"
+        require(isinstance(i["macOSBuild"],str) and re.fullmatch(r"[0-9]{2}[A-Z][0-9]{2,4}",i["macOSBuild"]) and p=="ipad" and i["workflowId"].lower()=="3faac9ff-07fb-42c7-a96e-f71f10c27034"
                 and i["productId"].lower()=="591b1bb7-a9ba-4254-b950-065d4d7bb10c","Invalid one-device host-build proof lease")
     path=f"/{BUCKET}/studio/captures/{i['requestId'].lower()}/apple-native/{i['runId'].lower()}.zip"
     require(v["objectPath"]==path and v["headers"]==HEADERS,"Invalid lease object scope")
@@ -148,7 +148,7 @@ def verify_host_build(i):
     # carries that same run-bound field only after success.
     if "macOSBuild" not in i:return
     build=subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True,timeout=10).strip()
-    require(i["macOSBuild"]=="26C62" and build==i["macOSBuild"],"Apple proof host build mismatch")
+    require(isinstance(i["macOSBuild"],str) and re.fullmatch(r"[0-9]{2}[A-Z][0-9]{2,4}",i["macOSBuild"]) and build==i["macOSBuild"],"Apple proof host build mismatch")
 
 def run(env):
     p=profile(env)
