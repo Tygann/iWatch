@@ -1,7 +1,7 @@
 import unittest
 
 from capture_matrix import SCENES
-from full_ipad_result import CASE, select
+from full_ipad_result import CASE, select, select_profile
 
 
 class ResultSelection(unittest.TestCase):
@@ -22,6 +22,28 @@ class ResultSelection(unittest.TestCase):
         files, device = select(self.summary, self.manifest)
         self.assertIs(device, self.device)
         self.assertEqual(tuple(files), SCENES)
+
+    def test_regular_phone_requires_two_theme_sets_and_exact_model(self):
+        self.device["modelName"] = "iPhone 18 Pro"
+        self.manifest[0]["testIdentifier"] = "MarketingCaptureUITests/testCaptureFullPhoneSet()"
+        with self.assertRaises(ValueError):
+            select_profile(self.summary, self.manifest, "iphone")
+        self.attachments.extend(dict(item, suggestedHumanReadableName=item["suggestedHumanReadableName"].replace("-dark-", "-light-"),
+                                     exportedFileName="light-"+item["exportedFileName"])
+                                for item in list(self.attachments))
+        files, _ = select_profile(self.summary, self.manifest, "iphone")
+        self.assertEqual(len(files), 10)
+        self.device["modelName"] = "iPhone 18 Pro Max"
+        with self.assertRaises(ValueError):
+            select_profile(self.summary, self.manifest, "iphone")
+
+    def test_duo_folded_result_cannot_be_relabelled_unfolded(self):
+        self.device["modelName"] = "iPhone Duo"
+        self.manifest[0]["testIdentifier"] = "MarketingCaptureUITests/testCaptureFullDuoFoldedSet()"
+        files, _ = select_profile(self.summary, self.manifest, "duo-outer")
+        self.assertEqual(len(files), 5)
+        with self.assertRaises(ValueError):
+            select_profile(self.summary, self.manifest, "duo-inner")
 
     def test_rejects_misattributed_duplicate_missing_and_legacy_capture(self):
         self.attachments[0]["deviceId"] = "wrong"

@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<Scheme LastUpgradeVersion="2620" version="1.7">
+   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES" buildArchitectures="Automatic">
+      <BuildActionEntries>
+         <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="2F5CA30F2E4F9E72005780E0" BuildableName="iWatch.app" BlueprintName="iWatch" ReferencedContainer="container:iWatch.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.PosixSpawn" shouldUseLaunchSchemeArgsEnv="NO" shouldAutocreateTestPlan="YES">
+      <Testables>
+         <TestableReference skipped="NO" parallelizable="NO">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="2F5CA32A2E4F9E73005780E0" BuildableName="iWatchUITests.xctest" BlueprintName="iWatchUITests" ReferencedContainer="container:iWatch.xcodeproj">
+            </BuildableReference>
+            <SelectedTests>
+               <Test identifier="MarketingCaptureUITests/testCaptureFullPhoneSet()" />
+            </SelectedTests>
+         </TestableReference>
+      </Testables>
+      <EnvironmentVariables>
+         <EnvironmentVariable key="IWATCH_FULL_PHONE_CAPTURE" value="1" isEnabled="YES" />
+      </EnvironmentVariables>
+   </TestAction>
+</Scheme>

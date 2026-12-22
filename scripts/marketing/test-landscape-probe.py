@@ -55,7 +55,11 @@ class ProbeTests(unittest.TestCase):
         source = (Path(__file__).resolve().parents[2] / "iWatchUITests" /
                   "MarketingCaptureUITests.swift").read_text()
         self.assertIn("UIDevice.current.userInterfaceIdiom, .pad", source)
-        self.assertNotIn("XCUIDevice.shared.hinge", source)
+        legacy, new = source.split("    private enum MatrixTarget", 1)
+        self.assertNotIn("XCUIDevice.shared.hinge", legacy)
+        self.assertEqual(source.count("XCUIDevice.shared.hinge"), 1)
+        self.assertIn("if target.requiresHinge {", new)
+        self.assertIn("#if compiler(>=6.4.4)\n            let hinge = try XCTUnwrap(XCUIDevice.shared.hinge", new)
 
     def test_native_landscape_only(self):
         verify_png(MAGIC+struct.pack(">II",*EXPECTED))

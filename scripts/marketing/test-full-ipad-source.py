@@ -16,7 +16,7 @@ class SourceContract(unittest.TestCase):
 
     def test_five_matrix_scenes_and_offline_fixture(self):
         test = (ROOT / "iWatchUITests/MarketingCaptureUITests.swift").read_text()
-        self.assertEqual(set(re.findall(r'captureExactLandscape\("iwatch-marketing-dark-([a-z-]+)", requestCount: 5\)', test)),
+        self.assertEqual(set(re.findall(r'captureMatrixScene\("([a-z-]+)", target: target, theme: theme\)', test)),
                          {"shows", "episode-progress", "movie-watchlist", "movie-details", "search"})
         source = (ROOT / "iWatch/App/MarketingCapture.swift").read_text()
         self.assertIn('if fullMatrix {', source)

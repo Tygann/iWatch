@@ -59,3 +59,19 @@ The importer checks the exact successful case, destination/runtime, attachment
 ownership, all five scenes, geometry and the schema-v1 hash ledger. It accepts
 a caller-verified `mac-native` or `xcode-cloud-native` origin, but does not verify
 Apple account/build metadata on its own.
+
+## Phone and Duo
+The private phone scheme is `iWatch-FullPhoneCapture`. It captures the same
+scene order twice on iPhone 18 Pro portrait, using the native XCTest screen
+image and independently validating dark and light theme output dimensions.
+Use `--profile iphone` with the result importer.
+
+Duo uses two independently selected schemes and results:
+`iWatch-FullDuoFoldedCapture` (`--profile duo-outer`) and
+`iWatch-FullDuoUnfoldedCapture` (`--profile duo-inner`). Use an exact iPhone
+Duo, iOS 27.3 and the Xcode 27.3 SDK with Apple XCTest hinge support. The
+folded test verifies the compact portrait surface and the closed hinge;
+the unfolded test verifies the fully open hinge and uses
+`iwatch_landscape_probe.py UUID --duo-unfolded` to read only native display
+3. Do not start the iPad watcher on the Duo. Captures from the wrong test,
+posture, display geometry, or device will not pass the handoff.

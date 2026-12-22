@@ -58,18 +58,97 @@ final class MarketingCaptureUITests: XCTestCase {
         try captureExactLandscape("iwatch-marketing-dark-movie-details-public")
     }
 
+    private enum MatrixTarget {
+        case iPad, phone, duoFolded, duoUnfolded
+
+        var orientation: UIDeviceOrientation {
+            self == .iPad ? .landscapeLeft : .portrait
+        }
+
+        var nativeGeometry: (Int, Int) {
+            switch self {
+            case .iPad: return (2752, 2064)
+            case .phone: return (1206, 2622)
+            case .duoFolded: return (1398, 2034)
+            case .duoUnfolded: return (2853, 2007)
+            }
+        }
+
+        var requiresHinge: Bool {
+            self == .duoFolded || self == .duoUnfolded
+        }
+
+        var requiresLandscapeScene: Bool {
+            self == .iPad || self == .duoUnfolded
+        }
+    }
+
     @MainActor
     func testCaptureFullIPadSet() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_FULL_IPAD_CAPTURE"] == "1")
         continueAfterFailure = false
         XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .pad)
+        try captureFullSet(.iPad, theme: "dark", themeOption: "2")
+    }
+
+    @MainActor
+    func testCaptureFullPhoneSet() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_FULL_PHONE_CAPTURE"] == "1")
+        continueAfterFailure = false
+        XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .phone)
+        try captureFullSet(.phone, theme: "dark", themeOption: "2")
+        try captureFullSet(.phone, theme: "light", themeOption: "1")
+    }
+
+    @MainActor
+    func testCaptureFullDuoFoldedSet() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_FULL_DUO_FOLDED_CAPTURE"] == "1")
+        continueAfterFailure = false
+        XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .phone)
+        try captureFullSet(.duoFolded, theme: "dark", themeOption: "2")
+    }
+
+    @MainActor
+    func testCaptureFullDuoUnfoldedSet() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["IWATCH_FULL_DUO_UNFOLDED_CAPTURE"] == "1")
+        continueAfterFailure = false
+        try captureFullSet(.duoUnfolded, theme: "dark", themeOption: "2")
+    }
+
+    @MainActor
+    private func setOrCheckPose(_ target: MatrixTarget, set: Bool) throws {
+        if target.requiresHinge {
+#if compiler(>=6.4.4)
+            let hinge = try XCTUnwrap(XCUIDevice.shared.hinge, "Expected the exact iPhone Duo simulator")
+            let expectedAngle: CGFloat = target == .duoUnfolded ? .pi : 0
+            if set && abs(hinge.angle - expectedAngle) > 0.08 {
+                hinge.angle = expectedAngle
+                let deadline = Date().addingTimeInterval(10)
+                while abs(hinge.angle - expectedAngle) > 0.08 && Date() < deadline {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                }
+            }
+            XCTAssertEqual(hinge.angle, expectedAngle, accuracy: 0.08)
+            print("Marketing native Duo hinge verified: \(hinge.angle)")
+#else
+            XCTFail("Use exact Xcode 27.3 or compatible SDK for Duo hinge verification")
+            return
+#endif
+        }
+        if set { XCUIDevice.shared.orientation = target.orientation }
+        XCTAssertEqual(XCUIDevice.shared.orientation, target.orientation)
+    }
+
+    @MainActor
+    private func captureFullSet(_ target: MatrixTarget, theme: String, themeOption: String) throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MARKETING_CAPTURE", "UITEST_MARKETING_FULL_MATRIX",
                                 "UITEST_START_ON_SHOWS", "-AppleLanguages", "(en-US)", "-AppleLocale", "en_US",
-                                "-appTheme", "2"]
-        XCUIDevice.shared.orientation = .landscapeLeft
+                                "-appTheme", themeOption]
+        if !target.requiresHinge { XCUIDevice.shared.orientation = target.orientation }
         app.launch()
         defer { app.terminate() }
+        try setOrCheckPose(target, set: true)
         let darkMatter = app.buttons["Dark Matter, Season 2 Episode 7, Continue Watching"]
         XCTAssertTrue(darkMatter.waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Continue Watching"].exists)
@@ -79,11 +158,11 @@ final class MarketingCaptureUITests: XCTestCase {
         let schedulePick = app.buttons["Eshref Tek"].firstMatch
         XCTAssertTrue(schedulePick.waitForExistence(timeout: 10), "Coming Up must contain verified schedule pick Eshref Tek")
         XCTAssertGreaterThan(schedulePick.frame.minY, comingUp.frame.minY)
-        try captureExactLandscape("iwatch-marketing-dark-shows", requestCount: 5)
+        try captureMatrixScene("shows", target: target, theme: theme)
         app.terminate()
         app.launchArguments.append("UITEST_MARKETING_SEVERANCE")
         app.launch()
-        try captureSeverance(app)
+        try captureSeverance(app, target: target, theme: theme)
         app.terminate()
         app.launchArguments.removeAll { $0 == "UITEST_MARKETING_SEVERANCE" }
         app.launch()
@@ -96,11 +175,11 @@ final class MarketingCaptureUITests: XCTestCase {
         XCTAssertTrue(movie.waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["The Substance"].exists)
         XCTAssertTrue(app.buttons["Avengers: Doomsday"].exists, "Current trending pick must appear in the staged watchlist")
-        try captureExactLandscape("iwatch-marketing-dark-movie-watchlist", requestCount: 5)
+        try captureMatrixScene("movie-watchlist", target: target, theme: theme)
         movie.tap()
         XCTAssertTrue(app.buttons["Viewing status: Watchlist"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Blade Runner 2049"].exists)
-        try captureExactLandscape("iwatch-marketing-dark-movie-details", requestCount: 5)
+        try captureMatrixScene("movie-details", target: target, theme: theme)
 
         app.terminate()
         app.launch()
@@ -112,11 +191,11 @@ final class MarketingCaptureUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Browse"].exists)
         let trend = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Avengers: Doomsday")).firstMatch
         XCTAssertTrue(trend.waitForExistence(timeout: 8), "Frozen Search must show the current movie trend")
-        try captureExactLandscape("iwatch-marketing-dark-search", requestCount: 5)
+        try captureMatrixScene("search", target: target, theme: theme)
     }
 
     @MainActor
-    private func captureSeverance(_ app: XCUIApplication) throws {
+    private func captureSeverance(_ app: XCUIApplication, target: MatrixTarget, theme: String) throws {
         let severance = app.buttons["Severance, Season 2 Episode 3, Continue Watching"]
         XCTAssertTrue(severance.waitForExistence(timeout: 20), "Staged Season 2 must resume at Episode 3")
         severance.tap()
@@ -151,11 +230,41 @@ final class MarketingCaptureUITests: XCTestCase {
         if !firstEpisode.isHittable { seasonTwo.tap() }
         XCTAssertTrue(firstEpisode.waitForExistence(timeout: 8), "Show the real Season 2 list")
         XCTAssertTrue(nextEpisode.waitForExistence(timeout: 8), "Show the next unwatched episode")
-        XCTAssertTrue(showPane.exists, "Landscape episode scene must expose the authentic split pane")
-        let cast = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Adam Scott")).firstMatch
-        XCTAssertTrue(cast.waitForExistence(timeout: 8), "The landscape episode pane must show the real, frozen cast")
-        XCTAssertTrue(firstEpisode.isHittable && nextEpisode.isHittable, "Show watched and unwatched progress together")
-        try captureExactLandscape("iwatch-marketing-dark-episode-progress", requestCount: 5)
+        if target.requiresLandscapeScene {
+            XCTAssertTrue(showPane.exists, "Landscape episode scene must expose the authentic split pane")
+            let cast = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Adam Scott")).firstMatch
+            XCTAssertTrue(cast.waitForExistence(timeout: 8), "The landscape episode pane must show the real, frozen cast")
+            XCTAssertTrue(firstEpisode.isHittable && nextEpisode.isHittable, "Show watched and unwatched progress together")
+        }
+        if target == .duoFolded {
+            for _ in 0..<3 where !nextEpisode.isHittable || nextEpisode.frame.maxY > app.frame.maxY - 40 {
+                let start = scrollTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.73))
+                let end = scrollTarget.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.59))
+                start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.09)
+            }
+            XCTAssertTrue(seasonOne.isHittable && seasonTwo.isHittable, "Keep both seasons visible")
+            XCTAssertTrue(firstEpisode.isHittable && nextEpisode.isHittable && nextEpisode.frame.maxY < app.frame.maxY - 24,
+                          "Folded capture must visibly include watched and unwatched rows")
+        }
+        try captureMatrixScene("episode-progress", target: target, theme: theme)
+    }
+
+    @MainActor
+    private func captureMatrixScene(_ scene: String, target: MatrixTarget, theme: String) throws {
+        try setOrCheckPose(target, set: false)
+        let attachmentName = "iwatch-marketing-\(theme)-\(scene)"
+        let bytes: Data
+        switch target {
+        case .iPad:
+            try captureExactLandscape(attachmentName, requestCount: 5)
+            return
+        case .duoUnfolded:
+            bytes = try nativeFramebuffer("iwatch-apple-duo-unfolded.request")
+        case .phone, .duoFolded:
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            bytes = XCUIScreen.main.screenshot().pngRepresentation
+        }
+        try addNativeCapture(bytes, attachmentName: attachmentName, expected: target.nativeGeometry)
     }
 
     @MainActor
@@ -167,8 +276,13 @@ final class MarketingCaptureUITests: XCTestCase {
             XCTAssertTrue(XCUIApplication().staticTexts["Low Tide"].isHittable, "Only the expected fictional scene may be captured")
         }
         RunLoop.current.run(until: Date().addingTimeInterval(2.0))
-        let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
         let requestName = requestCount == 5 ? "iwatch-apple-ipad-matrix.request" : "iwatch-apple-landscape-probe.request"
+        try addNativeCapture(nativeFramebuffer(requestName), attachmentName: assetName, expected: (2752, 2064))
+    }
+
+    @MainActor
+    private func nativeFramebuffer(_ requestName: String) throws -> Data {
+        let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
         let request = home.appendingPathComponent(requestName)
         let nonce = UUID().uuidString
         let image = home.appendingPathComponent("iwatch-landscape-\(nonce).png")
@@ -181,15 +295,19 @@ final class MarketingCaptureUITests: XCTestCase {
         while !FileManager.default.fileExists(atPath: image.path), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
-        let png = try Data(contentsOf: image)
+        return try Data(contentsOf: image)
+    }
+
+    @MainActor
+    private func addNativeCapture(_ png: Data, attachmentName: String, expected: (Int, Int)) throws {
         let header = Array(png.prefix(24))
         guard header.count == 24 else { return XCTFail("Missing native PNG header") }
         XCTAssertEqual(Array(header[0..<16]), [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82])
         func dimension(at i: Int) -> Int { header[i..<(i + 4)].reduce(0) { ($0 << 8) | Int($1) } }
-        XCTAssertEqual(dimension(at: 16), 2752)
-        XCTAssertEqual(dimension(at: 20), 2064)
+        XCTAssertEqual(dimension(at: 16), expected.0)
+        XCTAssertEqual(dimension(at: 20), expected.1)
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-        attachment.name = assetName
+        attachment.name = attachmentName
         attachment.lifetime = .keepAlways
         add(attachment)
     }

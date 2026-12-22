@@ -8,14 +8,27 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
-from capture_matrix import SCENES, validate_set
+from capture_matrix import PROFILES, SCENES, expected_paths, validate_set
 from public_movie_result import DEVICE, require
 
 CASE = "MarketingCaptureUITests/testCaptureFullIPadSet()"
-PREFIX = "iwatch-marketing-dark-"
+PREFIX = "iwatch-marketing-"
+PROFILE_RESULTS = {
+    "ipad": (CASE, DEVICE, "ipad-13-m5-landscape"),
+    "iphone": ("MarketingCaptureUITests/testCaptureFullPhoneSet()", "iPhone 18 Pro", "iphone-18-pro"),
+    "duo-outer": ("MarketingCaptureUITests/testCaptureFullDuoFoldedSet()", "iPhone Duo", "duo-outer"),
+    "duo-inner": ("MarketingCaptureUITests/testCaptureFullDuoUnfoldedSet()", "iPhone Duo", "duo-inner-landscape"),
+}
 
 
 def select(summary, manifest):
+    files, device = select_profile(summary, manifest, "ipad")
+    return {Path(key).stem: name for key, name in files.items()}, device
+
+def select_profile(summary, manifest, profile):
+    require(profile in PROFILE_RESULTS, "Unknown capture result profile")
+    case, model, _ = PROFILE_RESULTS[profile]
+    expected = expected_paths(profile)
     require(summary.get("result") == "Passed" and summary.get("passedTests") == 1
             and summary.get("failedTests") == 0 and summary.get("skippedTests") == 0,
             "Expected one successful private matrix test")
@@ -25,29 +38,33 @@ def select(summary, manifest):
     require(bool(device.get("deviceId")) and
             (device.get("modelName"), device.get("architecture"), device.get("platform"),
              device.get("osVersion"), device.get("osBuildNumber"))
-            == (DEVICE, "arm64", "iOS Simulator", "27.3", "24C64"),
-            "Expected the verified iPad M5 runtime")
-    rows = [row for row in manifest if row.get("testIdentifier") == CASE]
-    require(len(rows) == 1, "Missing the exact private iPad XCTest case")
+            == (model, "arm64", "iOS Simulator", "27.3", "24C64"),
+            "Expected the exact capture model and runtime")
+    rows = [row for row in manifest if row.get("testIdentifier") == case]
+    require(len(rows) == 1, "Missing the exact private XCTest case for this profile")
     files = {}
     for item in rows[0]["attachments"]:
         visible = item.get("suggestedHumanReadableName", "")
         if not visible.startswith(PREFIX):
             continue
-        key = visible.removeprefix(PREFIX).removesuffix(".png").split("_", 1)[0]
-        require(visible.endswith(".png") and key in SCENES and key not in files,
-                "Unexpected or duplicate marketing capture attachment")
+        match = re.fullmatch(r"iwatch-marketing-(dark|light)-([a-z-]+)(?:_[A-Za-z0-9._-]+)?\.png", visible)
+        require(bool(match), "Unexpected marketing capture attachment name")
+        key = f"{match[1]}/{match[2]}.png"
+        require(key in expected and key not in files, "Unexpected or duplicate marketing capture attachment")
         require(item.get("deviceId") == device["deviceId"] and item.get("isAssociatedWithFailure") is False,
                 "Attachment from wrong or failed device")
         name = item.get("exportedFileName", "")
         require(re.fullmatch(r"[A-Za-z0-9._-]+\.png", name) and name not in files.values(),
                 "Unsafe or duplicate attachment path")
         files[key] = name
-    require(set(files) == set(SCENES), "Incomplete five-scene capture")
-    return {key: files[key] for key in SCENES}, device
+    require(set(files) == set(expected), "Incomplete five-scene capture")
+    return {key: files[key] for key in expected}, device
 
 
-def export(result, output, sha, origin):
+def export(result, output, sha, origin, profile="ipad"):
+    require(profile in PROFILE_RESULTS, "Unknown capture result profile")
+    case, model, provenance_profile = PROFILE_RESULTS[profile]
+    width, height, orientation, posture = PROFILES[profile]
     require(re.fullmatch(r"[0-9a-f]{40}", sha), "Exact source SHA required")
     require(result.is_dir() and result.suffix == ".xcresult", "Expected private unpacked XCResult")
     require(not output.exists() and not output.is_symlink(), "Use a new private output directory")
@@ -65,24 +82,23 @@ def export(result, output, sha, origin):
         temporary = Path(work)
         attachments = temporary / "attachments"
         xc("export", "attachments", "--path", str(result), "--output-path", str(attachments))
-        files, device = select(summary, json.loads((attachments / "manifest.json").read_text()))
+        files, device = select_profile(summary, json.loads((attachments / "manifest.json").read_text()), profile)
         staging = temporary / "result"
         staging.mkdir(mode=0o700)
-        (staging / "dark").mkdir()
         digests = {}
-        for scene, name in files.items():
+        for relative, name in files.items():
             source = attachments / name
             require(source.is_file() and not source.is_symlink(), "Expected a regular PNG attachment")
             data = source.read_bytes()
-            relative = f"dark/{scene}.png"
+            (staging / relative).parent.mkdir(exist_ok=True)
             (staging / relative).write_bytes(data)
             digests[relative] = {"bytes":len(data), "sha256":hashlib.sha256(data).hexdigest()}
-        validate_set(staging, "ipad", "landscape", None)
-        manifest = {"schemaVersion":1,"app":"iWatch","source":{**origin,"testIdentifier":CASE},
-                    "mode":"public-catalog-full-ipad","fixture":"approved-offline-catalog-severance",
-                    "build":{"baseSHA":sha,"device":DEVICE,"orientation":"landscape","posture":None,
-                             "profile":"ipad-13-m5-landscape","osVersion":"27.3","osBuild":device["osBuildNumber"]},
-                    "width":2752,"height":2064,"sceneIDs":list(SCENES),"files":digests}
+        validate_set(staging, profile, orientation, posture)
+        manifest = {"schemaVersion":1,"app":"iWatch","source":{**origin,"testIdentifier":case},
+                    "mode":f"public-catalog-full-{profile}","fixture":"approved-offline-catalog-severance",
+                    "build":{"baseSHA":sha,"device":model,"orientation":orientation,"posture":posture,
+                             "profile":provenance_profile,"osVersion":"27.3","osBuild":device["osBuildNumber"]},
+                    "width":width,"height":height,"sceneIDs":list(SCENES),"files":digests}
         (staging / "capture.json").write_text(json.dumps(manifest, indent=2)+"\n")
         staging.rename(output)
 
@@ -92,5 +108,6 @@ if __name__ == "__main__":
     p.add_argument("output", type=Path)
     p.add_argument("--base-sha", required=True)
     p.add_argument("--origin", required=True, type=Path)
+    p.add_argument("--profile", choices=tuple(PROFILE_RESULTS), default="ipad")
     a=p.parse_args()
-    export(a.result, a.output, a.base_sha, json.loads(a.origin.read_text()))
+    export(a.result, a.output, a.base_sha, json.loads(a.origin.read_text()), a.profile)
