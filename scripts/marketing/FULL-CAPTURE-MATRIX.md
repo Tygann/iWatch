@@ -75,3 +75,10 @@ the unfolded test verifies the fully open hinge and uses
 `iwatch_landscape_probe.py UUID --duo-unfolded` to read only native display
 3. Do not start the iPad watcher on the Duo. Captures from the wrong test,
 posture, display geometry, or device will not pass the handoff.
+
+For a reproducible local run after staging, use
+`scripts/marketing/run-private-matrix-profile.sh PROFILE EXACT_UUID PRIVATE_LOCK NEW_PRIVATE_RUN_DIR`.
+The local entry point accepts only a clean worktree and a dedicated simulator
+named with the `ARC iWatch Matrix` prefix, verifies the lock and exact simulator
+before launching, and keeps the build, XCResult, logs and exports outside Git.
+The caller can shut down their disposable simulator after the run.
