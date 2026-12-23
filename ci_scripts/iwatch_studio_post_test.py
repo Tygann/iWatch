@@ -65,6 +65,10 @@ def get_lease(run_id):
 
 def validate_lease(v,env,p,now=None):
     now=now or datetime.now(timezone.utc)
+    # The exact test-only environment is part of the lease contract, not just
+    # a shell entry-point guard. General mode must be explicitly enabled.
+    require(p in WORKFLOWS and profile(env)==p,"Unauthorized native export profile")
+    general=env.get("IWATCH_STUDIO_POST_TEST")=="1"
     require(isinstance(v,dict) and set(v)=={"schemaVersion","identity","objectPath","uploadUrl","headers","expiresAt"}
             and type(v["schemaVersion"]) is int and v["schemaVersion"]==1,"Invalid lease envelope")
     i=v["identity"]
@@ -78,12 +82,18 @@ def validate_lease(v,env,p,now=None):
     require(isinstance(i["sourceCommit"],str) and re.fullmatch(r"[a-f0-9]{40}",i["sourceCommit"]) and i["sourceCommit"]==env.get("CI_COMMIT")
             and type(i["buildNumber"]) is int and i["buildNumber"]>0 and str(i["buildNumber"])==env.get("CI_BUILD_NUMBER")
             and i["role"]==p and i["appearance"]==("both" if p=="iphone" else "dark"),"Lease does not match Apple source or profile")
+    if general:
+        require("fixtureSha256" in i and "macOSBuild" in i,
+                "Native matrix lease requires fixture and stable host provenance")
     if "fixtureSha256" in i:
         require(isinstance(i["fixtureSha256"],str) and HEX.fullmatch(i["fixtureSha256"]) and i["fixtureSha256"]==env.get("IWATCH_FIXTURE_SHA256"),
                 "Lease fixture mismatch")
     if "macOSBuild" in i:
-        require(isinstance(i["macOSBuild"],str) and re.fullmatch(r"[0-9]{2}[A-Z][0-9]{2,4}",i["macOSBuild"]) and p=="ipad" and i["workflowId"].lower()=="3faac9ff-07fb-42c7-a96e-f71f10c27034"
-                and i["productId"].lower()=="591b1bb7-a9ba-4254-b950-065d4d7bb10c","Invalid one-device host-build proof lease")
+        # profile() already restricts all non-opted-in runs to the original
+        # exact iPad proof workflow/product. All four explicit matrix profiles
+        # may now supply this run-bound, stable host build.
+        require(isinstance(i["macOSBuild"],str) and re.fullmatch(r"[0-9]{2}[A-Z][0-9]{2,4}",i["macOSBuild"]),
+                "Invalid stable host-build lease")
     path=f"/{BUCKET}/studio/captures/{i['requestId'].lower()}/apple-native/{i['runId'].lower()}.zip"
     require(v["objectPath"]==path and v["headers"]==HEADERS,"Invalid lease object scope")
     u=urlsplit(v["uploadUrl"])
@@ -143,12 +153,12 @@ def receipt(i,data):
     return "STUDIO_NATIVE_RECEIPT_V1 "+base64.urlsafe_b64encode(canonical).decode().rstrip("=")
 
 def verify_host_build(i):
-    # Native proof only: check actual Apple host before the export, not just the
+    # Check the actual Apple host before the export, not just the
     # simulator runtime or the requested lease value. The authenticated receipt
     # carries that same run-bound field only after success.
     if "macOSBuild" not in i:return
     build=subprocess.check_output(["/usr/bin/sw_vers","-buildVersion"],text=True,timeout=10).strip()
-    require(isinstance(i["macOSBuild"],str) and re.fullmatch(r"[0-9]{2}[A-Z][0-9]{2,4}",i["macOSBuild"]) and build==i["macOSBuild"],"Apple proof host build mismatch")
+    require(isinstance(i["macOSBuild"],str) and re.fullmatch(r"[0-9]{2}[A-Z][0-9]{2,4}",i["macOSBuild"]) and build==i["macOSBuild"],"Apple native export host build mismatch")
 
 def run(env):
     p=profile(env)
