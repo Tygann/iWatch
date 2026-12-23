@@ -31,6 +31,44 @@ struct YouTubeTrailerPlayback: Identifiable {
     }
 }
 
+extension MediaSupplementaryDetails {
+    var playableTrailers: [YouTubeTrailerPlayback] {
+        guard let trailer else { return [] }
+        return ([trailer] + moreTrailers).compactMap { YouTubeTrailerPlayback(video: $0) }
+    }
+}
+
+struct TrailerListSelection: Identifiable {
+    let id = UUID()
+    let trailers: [YouTubeTrailerPlayback]
+}
+
+struct TrailerListView: View {
+    let trailers: [YouTubeTrailerPlayback]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(trailers) { trailer in
+                NavigationLink {
+                    YouTubeTrailerPlayer(trailer: trailer)
+                } label: {
+                    Label(trailer.id == trailers.first?.id ? "Main Trailer" :
+                            (trailer.title.isEmpty ? "Trailer" : trailer.title), systemImage: "play.circle")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .navigationTitle("Trailers")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 struct YouTubeTrailerPlayer: View {
     let trailer: YouTubeTrailerPlayback
     @Environment(\.dismiss) private var dismiss
@@ -42,35 +80,34 @@ struct YouTubeTrailerPlayer: View {
 
 
     var body: some View {
-        NavigationStack {
-            GeometryReader { geometry in
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    if loadFailed {
-                        ContentUnavailableView {
-                            Label("Trailer Unavailable", systemImage: "play.rectangle")
-                        } description: {
-                            Text("This trailer couldn’t load in iWatch.")
-                        } actions: {
-                            Link("Watch on YouTube", destination: trailer.watchURL)
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("trailer-player-fallback")
-                        }
-                    } else {
-                        YouTubeTrailerWebView(request: trailer.embedRequest) { loadFailed = true }
-                            .frame(height: min(geometry.size.height, max(200, geometry.size.width * 9 / 16)))
+        GeometryReader { geometry in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if loadFailed {
+                    ContentUnavailableView {
+                        Label("Trailer Unavailable", systemImage: "play.rectangle")
+                    } description: {
+                        Text("This trailer couldn’t load in iWatch.")
+                    } actions: {
+                        Link("Watch on YouTube", destination: trailer.watchURL)
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("trailer-player-fallback")
                     }
-                }
-            }
-            .navigationTitle(trailer.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(role: .close) { dismiss() }
-                        .accessibilityIdentifier("trailer-player-close")
+                } else {
+                    YouTubeTrailerWebView(request: trailer.embedRequest) { loadFailed = true }
+                        .frame(height: min(geometry.size.height, max(200, geometry.size.width * 9 / 16)))
                 }
             }
         }
+        .navigationTitle(trailer.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(role: .close) { dismiss() }
+                    .accessibilityIdentifier("trailer-player-close")
+            }
+        }
+        .navigationBarBackButtonHidden()
         .preferredColorScheme(.dark)
     }
 }
@@ -92,6 +129,9 @@ private struct YouTubeTrailerWebView: UIViewRepresentable {
         view.backgroundColor = .black
         view.scrollView.isScrollEnabled = false
         view.accessibilityIdentifier = "trailer-player-web-view"
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE") { return view }
+        #endif
         view.load(request)
         return view
     }

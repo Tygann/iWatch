@@ -8,6 +8,8 @@ import UIKit
 @MainActor
 @Observable
 final class AppSession {
+    var latestMovieCatalogReport: String?
+
     struct TransientFeedback: Equatable, Identifiable {
         let id = UUID()
         let message: String
