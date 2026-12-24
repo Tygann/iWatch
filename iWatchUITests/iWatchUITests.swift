@@ -448,8 +448,24 @@ final class iWatchUITests: XCTestCase {
             XCTAssertTrue(close.waitForExistence(timeout: 5), "Settings must open during active Duo search")
             close.tap()
         }
-        let cancel = app.buttons["Cancel"]
-        if cancel.exists { cancel.tap() }
+        if app.keyboards.firstMatch.exists || !settings.exists || (field.value as? String) == "Fixture" {
+            // iOS 27's native X can be unlabeled in the accessibility tree.
+            // The captured regular and Duo layouts both put it immediately
+            // after the search field, sized to the field's own height.
+            let cancel = app.buttons.matching(NSPredicate(
+                format: "label IN %@", ["Cancel", "Cancel Search", "Close", "Dismiss Search"]
+            )).firstMatch
+            if cancel.exists && cancel.isHittable {
+                cancel.tap()
+            } else {
+                XCTAssertTrue(field.exists && field.isHittable)
+                field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                    .withOffset(CGVector(dx: field.frame.height / 2 + 8, dy: 0)).tap()
+            }
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture"))
+                .firstMatch.waitForNonExistence(timeout: 5))
+        }
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         XCTAssertTrue(settings.isHittable)
         capture(app, "Search account after dismissal - \(accessibility)")
