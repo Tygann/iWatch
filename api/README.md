@@ -1,7 +1,7 @@
 # iWatch metadata relay
-The iOS client uses `https://iwatch-api.tylerkeegan.com/tmdb/3`. Artwork URLs still go to TMDB's image CDN. Only the exact read-only routes and query combinations used by iWatch are forwarded. Adding a new route to iOS also requires adding it here and testing it.
+The iOS client uses `https://iwatch-api.tylerkeegan.com/tmdb/3`. Artwork URLs still go to TMDB's image CDN. Only the exact read-only routes and query combinations used by iWatch are forwarded. Adding a new route to iOS also requires adding it here and testing it. The existing appended movie-detail request is enriched upstream with movie keywords to identify credit scenes; the client query, access scope, limits, and all other routes are unchanged. Movie Now Playing and Upcoming accept only an optional two-letter region; regional Recent Releases uses a bounded first-page date window with the same watch region and public release types. Legacy no-region queries remain supported.
 
-- Validate with `node --test api/src/index.test.mjs`, `git diff --check`, and `wrangler deploy --dry-run --config api/wrangler.jsonc` using Wrangler 4.36 or later.
+- Validate with `node --test api/src/*.test.mjs`, `git diff --check`, and `wrangler deploy --dry-run --config api/wrangler.jsonc` using Wrangler 4.36 or later.
 - Store the TMDB v3 key only in the Cloudflare `TMDB_API_KEY` secret. Never put it in Git, an app bundle, a CLI argument, or chat. A re-usable provider credential is never required on the new client.
 - Confirm the custom domain and both Cloudflare rate-limit namespaces before deploying. The two limits are approximate and scoped per Cloudflare location, not global. Use Cloudflare request/error totals, not per-request analytics: search strings and origin URLs should not be logged. Do not configure forwarding of arbitrary headers or upstream URLs.
 - Verify the health endpoint, then exercise search, movie/show details, streaming providers, and a season in TestFlight. Replay tests use fixtures, not production credentials.
@@ -30,3 +30,6 @@ The server-side `ANIMESCHEDULE_V2_ENABLED` safeguard is independent of preferenc
 visibility. Do not enable a public deployment without provider permission and
 deployment approval. Direct mappings and conservative candidate matching remain
 unchanged. Simulator timetable fixtures are offline.
+
+
+Live-source reconciliation: the deployed timetable modules retain fixed-stage, opt-in diagnostic response headers (disabled unless separately configured), manual redirect refusal with no credential forwarding, a 2 MB decoded-body cap and provider-native JSON parsing. These modules are copied exactly from the reviewed live source so the metadata relay's unrelated regional/credit-scene update cannot accidentally regress them. The repository's disabled-by-default deployment flags remain unchanged; live flags and credentials must be preserved on any separately approved rollout.

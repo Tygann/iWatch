@@ -263,7 +263,7 @@ private struct SearchViewBody: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(model.trending) { item in
+                        ForEach(model.trending, id: \.mediaID.stableKey) { item in
                             DiscoveryPosterTile(item: item, showTitle: false, showKindBadge: true)
                         }
                     }
@@ -364,7 +364,7 @@ private struct SearchViewBody: View {
                         )
                     } else {
                         MediaPosterGrid { posterWidth in
-                            ForEach(model.filteredResults) { item in
+                            ForEach(model.filteredResults, id: \.mediaID.stableKey) { item in
                                 DiscoveryPosterTile(
                                     item: item,
                                     showTitle: true,
@@ -399,7 +399,7 @@ private struct ScopedDiscoveryGrid: View {
                 }
 
                 MediaPosterGrid { posterWidth in
-                    ForEach(scope.filter(items)) { item in
+                    ForEach(scope.filter(items), id: \.mediaID.stableKey) { item in
                         DiscoveryPosterTile(
                             item: item,
                             showTitle: true,
@@ -425,7 +425,7 @@ struct SearchCollectionView: View {
     var body: some View {
         ScrollView {
             MediaPosterGrid { posterWidth in
-                ForEach(items) { item in
+                ForEach(items, id: \.mediaID.stableKey) { item in
                     MediaTile(
                         ref: item.mediaID,
                         title: item.title,

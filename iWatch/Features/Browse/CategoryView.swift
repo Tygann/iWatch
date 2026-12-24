@@ -129,6 +129,7 @@ private struct DiscoverySectionView: View {
             } content: {
                 ForEach(section.items) { item in
                     MediaTile(ref: item.mediaID, title: item.title, posterPath: item.posterPath, showTitle: true)
+                        .environment(\.movieCatalogEntryOrigin, .browse)
                         .frame(width: 110)
                 }
             }

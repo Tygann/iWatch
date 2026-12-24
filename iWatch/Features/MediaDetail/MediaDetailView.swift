@@ -55,6 +55,7 @@ final class MediaDetailScreenModel {
     var watchedEpisodeKeys: Set<String> = []
     var showDisposition: ShowDisposition = .active
     var remainingReleasedEpisodes = 0
+    private var showProgressSnapshot: ShowProgress?
     var nextEpisode: ShowProgress.NextEpisode?
     var nextUpcomingEpisode: ShowProgress.NextEpisode?
     var mostRecentWatchedSeason: Int?
@@ -63,7 +64,6 @@ final class MediaDetailScreenModel {
     var seasonErrors: [Int: String] = [:]
     var supplementaryDetails: MediaSupplementaryDetails?
     var movieCollection: MovieCollection?
-    var watchedCollectionParts: Set<Int> = []
     var recommendedMovies: [MovieCollection.Part] = []
 
     var allowsMovieRecommendations: Bool {
@@ -87,18 +87,14 @@ final class MediaDetailScreenModel {
         guard let collection = try? await contentRepository.movieCollection(id: id),
               !Task.isCancelled, collectionID == id else { return }
         movieCollection = collection
-        await refreshCollectionWatchedState()
     }
 
-    func refreshCollectionWatchedState() async {
-        guard let collection = movieCollection else { return }
-        var watched: Set<Int> = []
-        for part in collection.otherMovies(excluding: ref.tmdbID) {
-            guard !Task.isCancelled else { return }
-            if await libraryRepository.latestWatchEventID(for: part.mediaID) != nil { watched.insert(part.id) }
-        }
-        guard !Task.isCancelled, movieCollection == collection else { return }
-        watchedCollectionParts = watched
+    func relatedMovieWatched(_ ref: MediaID) -> Bool {
+        contentRepository.posterWatchState.label(for: ref, revision: session.libraryRevision) != nil
+    }
+
+    func refreshPosterWatchState() async {
+        await contentRepository.refreshPosterWatchState(revision: session.libraryRevision)
     }
     var watchConfirmation: EpisodeWatchConfirmation?
 
@@ -259,6 +255,7 @@ final class MediaDetailScreenModel {
             do {
                 let progress = try await libraryRepository.showProgress(for: ref)
                 guard !Task.isCancelled else { return }
+                showProgressSnapshot = progress
                 watchedEpisodeKeys = progress.watchedEpisodeKeys
                 remainingReleasedEpisodes = progress.remainingReleased
                 nextEpisode = progress.nextEpisode
@@ -266,6 +263,7 @@ final class MediaDetailScreenModel {
                 mostRecentWatchedSeason = progress.mostRecentWatchedSeason
             } catch {
                 guard !Task.isCancelled, !error.isCancelled else { return }
+                showProgressSnapshot = nil
                 watchedEpisodeKeys = []
                 remainingReleasedEpisodes = 0
                 nextEpisode = nil
@@ -382,17 +380,20 @@ final class MediaDetailScreenModel {
             if isMovieWatched { return "Watched" }
             return "Watchlist"
         case .show:
-            if showDisposition == .stopped { return "Stopped" }
-            if watchedEpisodeKeys.isEmpty {
-                return "Watchlist"
+            let ended: Bool
+            if case let .loaded(.show(show)) = loadState {
+                ended = ShowStatusSnapshot.isEnded(catalogStatus: show.status)
+            } else {
+                ended = false
             }
-            if case let .loaded(.show(show)) = loadState,
-               show.status?.localizedCaseInsensitiveContains("ended") == true,
-               remainingReleasedEpisodes == 0,
-               show.totalEpisodes.map({ watchedEpisodeKeys.count >= $0 }) == true {
-                return "Completed"
+            switch ShowLifecycle.resolve(disposition: showDisposition, isInWatchlist: isInWatchlist,
+                                         ended: ended, progress: showProgressSnapshot) {
+            case .available, .watchlisted: return "Watchlist"
+            case .watching: return "Watching"
+            case .caughtUp: return "Caught Up"
+            case .completed: return "Completed"
+            case .stopped: return "Stopped"
             }
-            return remainingReleasedEpisodes == 0 ? "Caught Up" : "Watching"
         default:
             return "Watchlist"
         }
@@ -884,7 +885,6 @@ private struct MediaDetailBody: View {
             observedLibraryRevision = session.libraryRevision
             if case .loaded = model.loadState {
                 await model.refreshLibraryState()
-                await model.refreshCollectionWatchedState()
             }
         }
         .confirmationDialog(
@@ -1236,6 +1236,16 @@ private struct MediaDetailBody: View {
     ) -> some View {
         metadataSection(details, rail: rail, onCollectionTap: onCollectionTap)
             .modifier(detailEntranceAppearance)
+        if details.mediaID.kind == .movie, let creditScenes = model.supplementaryDetails?.creditScenes {
+            Label(creditScenes.label, systemImage: "film")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(creditScenes.label)
+                .accessibilityIdentifier("movie-credit-scenes")
+                .modifier(detailEntranceAppearance)
+        }
         if includeOverview {
             detailOverview(details)
         }
@@ -2060,9 +2070,7 @@ private struct MediaDetailBody: View {
                     DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                         LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(parts) { part in
-                                movieRailTile(part, today: today,
-                                              watched: model.watchedCollectionParts.contains(part.id),
-                                              section: "collection")
+                                movieRailTile(part, today: today, section: "collection")
                             }
                         }
                     }
@@ -2072,8 +2080,9 @@ private struct MediaDetailBody: View {
     }
 
     @ViewBuilder
-    private func movieRailTile(_ part: MovieCollection.Part, today: String, watched: Bool,
+    private func movieRailTile(_ part: MovieCollection.Part, today: String,
                                section: String) -> some View {
+        let watched = model.relatedMovieWatched(part.mediaID)
         let release = part.releaseLabel(today: today)
         let isCollection = section == "collection"
         let label = VStack(alignment: isCollection ? .center : .leading, spacing: 5) {
@@ -2090,18 +2099,7 @@ private struct MediaDetailBody: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .overlay(alignment: .topLeading) {
-                    if isCollection, watched {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.primary)
-                            .padding(4)
-                            .glassEffect()
-                            .padding(3)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
+                .posterWatchedBadge(watched)
             if isCollection {
                 Text(part.title)
                     .font(.caption)
@@ -2129,6 +2127,7 @@ private struct MediaDetailBody: View {
         .buttonStyle(.plain)
         .accessibilityLabel([part.title, release, watched ? "Watched" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("movie-\(section)-part-\(part.id)")
+        .task(id: session.libraryRevision) { await model.refreshPosterWatchState() }
     }
 
     @ViewBuilder
@@ -2143,7 +2142,7 @@ private struct MediaDetailBody: View {
                     DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                         LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(model.recommendedMovies) { part in
-                                movieRailTile(part, today: today, watched: false, section: "recommendation")
+                                movieRailTile(part, today: today, section: "recommendation")
                             }
                         }
                     }

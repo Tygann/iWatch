@@ -48,6 +48,25 @@ test("proxies only iWatch read shapes, preserving queries and JSON", async () =>
   assert.deepEqual(first.init.headers, { accept: "application/json" });
   assert.equal(first.init.redirect, "manual");
 });
+test("existing movie detail append gains only optional keywords, without changing the client contract", async () => {
+  const { calls, handler } = fixture();
+  const movieAppend = "credits,videos,watch/providers,release_dates";
+  const showAppend = "credits,videos,watch/providers,content_ratings";
+  for (const [path, expected] of [
+    ["/movie/11?append_to_response=" + encodeURIComponent(movieAppend), movieAppend + ",keywords"],
+    ["/movie/11", null],
+    ["/tv/11?append_to_response=" + encodeURIComponent(showAppend), showAppend],
+  ]) {
+    const response = await handler(req("/tmdb/3" + path), env);
+    assert.equal(response.status, 200);
+    assert.equal(calls.at(-1).url.searchParams.get("append_to_response"), expected);
+    assert.deepEqual(await response.json(), { results: [] });
+  }
+  for (const query of ["keywords", movieAppend + ",images", movieAppend + ",keywords"]) {
+    assert.equal((await handler(req("/tmdb/3/movie/11?append_to_response=" + encodeURIComponent(query)), env)).status, 400);
+  }
+  assert.equal(calls.length, 3);
+});
 test("recommendations allow only the first page for a single numeric movie ID", async () => {
   const { calls, handler } = fixture();
   for (const [request, code] of [
@@ -142,6 +161,31 @@ test("accepts bounded regional provider pages and release windows", async () => 
       assert.equal(calls.at(-1).url.searchParams.get(key), value);
     }
   }
+});
+test("permits only bounded regional movie discovery and preserves legacy queries", async () => {
+  const { calls, handler } = fixture();
+  for (const path of ["/movie/now_playing", "/movie/upcoming"]) {
+    for (const query of ["", "?region=US", "?region=GB"]) {
+      assert.equal((await handler(req("/tmdb/3" + path + query), env)).status, 200);
+    }
+    for (const query of ["?region=usa", "?region=US&page=501", "?region=US&region=GB", "?api_key=example"]) {
+      assert.equal((await handler(req("/tmdb/3" + path + query), env)).status, 400);
+    }
+  }
+  const filters = "include_adult=false&watch_region=US&with_watch_providers=8&with_watch_monetization_types=buy";
+  const regional = "sort_by=primary_release_date.desc&region=US&with_release_type=2%7C3%7C4%7C5%7C6&release_date.gte=2026-12-01&release_date.lte=2026-12-24";
+  assert.equal((await handler(req("/tmdb/3/discover/movie?" + filters + "&" + regional), env)).status, 200);
+  assert.equal(calls.at(-1).url.searchParams.get("region"), "US");
+  for (const invalid of [
+    regional.replace("region=US", "region=GB"),
+    regional.replace("2%7C3%7C4%7C5%7C6", "1"),
+    regional.replace("2026-12-24", "2027-01-01"),
+    regional + "&page=2",
+  ]) {
+    assert.equal((await handler(req("/tmdb/3/discover/movie?" + filters + "&" + invalid), env)).status, 400, invalid);
+  }
+  assert.equal((await handler(req("/tmdb/3/discover/tv?" + filters + "&" + regional), env)).status, 400);
+  assert.equal(calls.length, 7);
 });
 test("rejects unknown, unbounded or invalid provider discovery parameters", async () => {
   const { calls, handler } = fixture();

@@ -79,7 +79,9 @@ struct ProviderReleaseWindow: Equatable, Sendable {
         return .init(start: formatter.string(from: start), end: formatter.string(from: today))
     }
 
-    func contains(_ date: String) -> Bool { start <= date && date <= end }
+    func contains(_ date: String) -> Bool {
+        MovieCatalogCalendar.dayPrefix(date) == date && start <= date && date <= end
+    }
 }
 
 struct ProviderDatedItem: Sendable {
@@ -95,7 +97,7 @@ struct ProviderDiscoveryPage: Sendable {
 
 struct ProviderPagingState {
     private(set) var items: [SearchItem] = []
-    private var ids: Set<MediaID> = []
+    private var ids: Set<String> = []
     private var moviePage: Int? = 1
     private var showPage: Int? = 1
 
@@ -119,6 +121,6 @@ struct ProviderPagingState {
     }
 
     private mutating func append(_ item: SearchItem) {
-        if ids.insert(item.mediaID).inserted { items.append(item) }
+        if ids.insert(item.mediaID.stableKey).inserted { items.append(item) }
     }
 }
