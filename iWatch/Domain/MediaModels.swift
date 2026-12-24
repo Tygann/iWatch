@@ -27,6 +27,16 @@ enum MovieCreditScenes: Equatable, Sendable {
         case .both: "Mid- and Post-Credits Scenes"
         }
     }
+
+    var metadataValue: String {
+        switch self {
+        case .midCredits: "Mid"
+        case .postCredits: "Post"
+        case .both: "Mid & Post"
+        }
+    }
+
+    static let metadataCaption = "Scenes"
 }
 
 struct MediaSupplementaryDetails: Equatable, Sendable {

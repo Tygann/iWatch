@@ -1236,16 +1236,6 @@ private struct MediaDetailBody: View {
     ) -> some View {
         metadataSection(details, rail: rail, onCollectionTap: onCollectionTap)
             .modifier(detailEntranceAppearance)
-        if details.mediaID.kind == .movie, let creditScenes = model.supplementaryDetails?.creditScenes {
-            Label(creditScenes.label, systemImage: "film")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(creditScenes.label)
-                .accessibilityIdentifier("movie-credit-scenes")
-                .modifier(detailEntranceAppearance)
-        }
         if includeOverview {
             detailOverview(details)
         }
@@ -1616,11 +1606,13 @@ private struct MediaDetailBody: View {
     private enum DetailMetric: Identifiable {
         case audienceRating(value: Double, count: Int?)
         case text(title: String, value: String, caption: String?)
+        case creditScenes(MovieCreditScenes)
 
         var id: String {
             switch self {
             case .audienceRating: "AUDIENCE"
             case let .text(title, _, _): title
+            case .creditScenes: "CREDITS"
             }
         }
     }
@@ -1676,8 +1668,21 @@ private struct MediaDetailBody: View {
         let certification = rating.flatMap {
             $0.isEmpty ? nil : DetailMetric.text(title: "RATING", value: $0, caption: "Content")
         }
-        let metrics = primaryMetrics + (certification.map { [$0] } ?? [])
-        // The optional rating stays at the end and never changes existing column widths.
+        // Supplementary metadata may arrive after the primary row. Insert the
+        // optional credit column at Runtime's canonical slot (even if runtime
+        // is unknown); compute existing widths from the unchanged primary list.
+        let metrics: [DetailMetric] = {
+            var result = primaryMetrics
+            if details.mediaID.kind == .movie, let scenes = model.supplementaryDetails?.creditScenes {
+                let insertionIndex = result.firstIndex(where: { $0.id == "RUNTIME" }).map { $0 + 1 }
+                    ?? result.firstIndex(where: { !["AUDIENCE", "RELEASE"].contains($0.id) })
+                    ?? result.endIndex
+                result.insert(.creditScenes(scenes), at: insertionIndex)
+            }
+            if let certification { result.append(certification) }
+            return result
+        }()
+        // Optional credit and rating columns must not change existing widths.
         let dividerWidth: CGFloat = 25
         let availableWidth = metadataWidth - CGFloat(max(0, primaryMetrics.count - 1)) * dividerWidth
         let columnWidth = primaryMetrics.count < 3 && !dynamicTypeSize.isAccessibilitySize
@@ -1687,8 +1692,8 @@ private struct MediaDetailBody: View {
         if !metrics.isEmpty {
             DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                 HStack(alignment: .center, spacing: 0) {
-                    ForEach(primaryMetrics) { metric in
-                        if metric.id != primaryMetrics.first?.id { metricDivider }
+                    ForEach(metrics) { metric in
+                        if metric.id != metrics.first?.id { metricDivider }
                         if case let .text(title, count, _) = metric, title == "COLLECTION" {
                             Button(action: onCollectionTap) {
                                 detailMetric(metric)
@@ -1704,17 +1709,13 @@ private struct MediaDetailBody: View {
                                 .frame(minWidth: columnWidth)
                         }
                     }
-                    if let certification {
-                        if !primaryMetrics.isEmpty { metricDivider }
-                        detailMetric(certification)
-                            .frame(minWidth: columnWidth)
-                    }
                 }
                 .padding(.vertical, 12)
                 // The rules belong to the moving content, not the scroll viewport.
                 .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
                 .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
             }
+            .accessibilityIdentifier("detail-metadata-strip")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataWidth = $0 }
         }
     }
@@ -1747,6 +1748,12 @@ private struct MediaDetailBody: View {
 
         case let .text(title, value, caption):
             metric(title: title, value: value, caption: caption)
+
+        case let .creditScenes(scenes):
+            metric(title: "CREDITS", value: scenes.metadataValue, caption: MovieCreditScenes.metadataCaption)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(scenes.label)
+                .accessibilityIdentifier("movie-credit-scenes")
         }
     }
 

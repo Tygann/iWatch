@@ -1413,19 +1413,35 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown() {
+        for (theme, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
+            verifyMovieCreditScenes(theme: theme, accessibility: accessibility)
+        }
+    }
+
+    @MainActor
+    private func verifyMovieCreditScenes(theme: String, accessibility: Bool) {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_CREDIT_SCENES"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_CREDIT_SCENES", "-appTheme", theme == "dark" ? "2" : "1"]
+        if accessibility { app.launchArguments.append("UITEST_ACCESSIBILITY_TEXT") }
+        XCUIDevice.shared.orientation = .portrait
         app.launch()
+        defer { app.terminate() }
 
         let movie = app.buttons["UI Test Movie"]
         XCTAssertTrue(movie.waitForExistence(timeout: 8))
         movie.tap()
+        let metadata = app.scrollViews["detail-metadata-strip"]
         let indicator = app.descendants(matching: .any).matching(identifier: "movie-credit-scenes").firstMatch
-        for _ in 0 ..< 4 where !indicator.isHittable { app.swipeUp() }
+        for _ in 0..<5 where !metadata.isHittable { app.swipeUp() }
+        XCTAssertTrue(metadata.waitForExistence(timeout: 8))
+        XCTAssertTrue(metadata.isHittable)
+        // The new metric is part of the horizontal rail, not a separate row.
+        for _ in 0..<6 where !indicator.isHittable { metadata.swipeLeft() }
         XCTAssertTrue(indicator.waitForExistence(timeout: 8))
         XCTAssertTrue(indicator.isHittable)
         XCTAssertEqual(indicator.label, "Mid- and Post-Credits Scenes")
-        capture(app, "Spoiler-free movie credit scenes")
+        XCTAssertTrue(metadata.frame.contains(CGPoint(x: indicator.frame.midX, y: indicator.frame.midY)))
+        capture(app, "Credit scenes metadata rail - \(theme) - \(accessibility)")
         dismissCatalogDetail(in: app, legacyBackTitle: "Movies")
         let watched = app.buttons["Watched"]
         if !watched.isHittable { app.swipeUp() }
@@ -1439,10 +1455,25 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory() {
+        for (theme, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
+            verifyDiscoveryWatchedPosterBadges(theme: theme, accessibility: accessibility)
+        }
+    }
+
+    @MainActor
+    private func verifyDiscoveryWatchedPosterBadges(theme: String, accessibility: Bool) {
         let app = XCUIApplication()
-        app.launchArguments = ["UITEST_MODE", "UITEST_WATCHED_POSTERS"]
+        app.launchArguments = ["UITEST_MODE", "UITEST_WATCHED_POSTERS", "-appTheme", theme == "dark" ? "2" : "1"]
+        if accessibility {
+            app.launchArguments += ["UITEST_ACCESSIBILITY_TEXT", "UITEST_POSTER_BADGE_ACCESSIBILITY"]
+        }
+        XCUIDevice.shared.orientation = .portrait
         app.launch()
-        let search = app.tabBars.buttons["Search"]
+        defer { app.terminate() }
+        let native = app.tabBars.buttons["Search"]
+        let search = native.exists ? native : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         search.tap()
 
@@ -1458,7 +1489,11 @@ final class iWatchUITests: XCTestCase {
         waitForExpectations(timeout: 8)
         XCTAssertTrue(unwatched.exists)
         XCTAssertNotEqual(unwatched.value as? String, "Watched")
-        capture(app, "Browse watched poster badge")
+        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(watched.screenshot().image) ?? 0, 3,
+                                    "The green watched symbol must contrast over bright artwork")
+        XCTAssertNil(watchedGlyphContrast(unwatched.screenshot().image),
+                     "An unwatched poster must not gain a green badge")
+        capture(app, "Browse watched poster badge - \(theme) - \(accessibility)")
 
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -1469,7 +1504,8 @@ final class iWatchUITests: XCTestCase {
         waitForExpectations(timeout: 5)
         XCTAssertNotEqual(partialShow.value as? String, "Completed")
         XCTAssertNotEqual(unwatched.value as? String, "Watched")
-        capture(app, "Search watched poster badge")
+        capture(app, "Search watched poster badge - \(theme) - \(accessibility)")
+        reveal(unwatched, in: app)
         unwatched.tap()
         let status = app.buttons["Viewing status: Watchlist"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
@@ -1482,6 +1518,52 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(unwatched.waitForExistence(timeout: 8))
         expectation(for: hasWatchedValue, evaluatedWith: unwatched)
         waitForExpectations(timeout: 8)
+        reveal(unwatched, in: app)
+        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(unwatched.screenshot().image) ?? 0, 3,
+                                    "The green watched symbol must contrast over dark artwork")
+        capture(app, "Watched history updated - \(theme) - \(accessibility)")
+    }
+
+    /// Crop the existing bottom-right badge within the poster, excluding the
+    /// caption and rim. The synthetic poster has no green artwork. Compare
+    /// saturated green symbol pixels to the surrounding neutral badge pixels.
+    private func watchedGlyphContrast(_ image: UIImage) -> Double? {
+        guard let cg = image.cgImage, image.size.width > 0 else { return nil }
+        let scale = CGFloat(cg.width) / image.size.width
+        let posterHeight = min(CGFloat(cg.height), CGFloat(cg.width) * 1.5)
+        let bounds = CGRect(x: CGFloat(cg.width) - 21 * scale, y: posterHeight - 21 * scale,
+                            width: 18 * scale, height: 18 * scale).integral
+        guard let crop = cg.cropping(to: bounds) else { return nil }
+        let size = 36
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        return pixels.withUnsafeMutableBytes { buffer -> Double? in
+            guard let context = CGContext(data: buffer.baseAddress, width: size, height: size,
+                                          bitsPerComponent: 8, bytesPerRow: size * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size)))
+            func linear(_ value: Double) -> Double {
+                let component = value / 255
+                return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+            }
+            var glyph: [Double] = [], neutral: [Double] = []
+            for y in 0..<size {
+                for x in 0..<size {
+                    let i = (y * size + x) * 4
+                    let r = Double(buffer[i]), g = Double(buffer[i + 1]), b = Double(buffer[i + 2])
+                    let distance = hypot(Double(x) - 17.5, Double(y) - 17.5)
+                    let luma = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+                    if distance < 13, g - r > 22, g - b > 16 {
+                        glyph.append(luma)
+                    } else if distance >= 10 && distance <= 15 && g - r < 16 && g - b < 16 {
+                        neutral.append(luma)
+                    }
+                }
+            }
+            guard glyph.count >= 12, neutral.count >= 20 else { return nil }
+            let fg = glyph.sorted()[glyph.count / 2], bg = neutral.sorted()[neutral.count / 2]
+            return (max(fg, bg) + 0.05) / (min(fg, bg) + 0.05)
+        }
     }
 
     @MainActor

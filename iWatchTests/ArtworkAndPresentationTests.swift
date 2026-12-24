@@ -799,6 +799,38 @@ struct ArtworkAndPresentationTests {
         #expect(MovieCreditScenes.midCredits.label == "Mid-Credits Scene")
         #expect(MovieCreditScenes.postCredits.label == "Post-Credits Scene")
         #expect(MovieCreditScenes.both.label == "Mid- and Post-Credits Scenes")
+        #expect(MovieCreditScenes.midCredits.metadataValue == "Mid")
+        #expect(MovieCreditScenes.postCredits.metadataValue == "Post")
+        #expect(MovieCreditScenes.both.metadataValue == "Mid & Post")
+        #expect(MovieCreditScenes.metadataCaption == "Scenes")
+
+    }
+
+    @Test @MainActor
+    func watchedPosterSymbolUsesAdaptiveSemanticGreenAndNeutralAccessibleFallback() throws {
+        #expect(!PosterBadgeAppearance.usesOpaqueBackground(reduceTransparency: false, increasedContrast: false))
+        #expect(PosterBadgeAppearance.usesOpaqueBackground(reduceTransparency: true, increasedContrast: false))
+        #expect(PosterBadgeAppearance.usesOpaqueBackground(reduceTransparency: false, increasedContrast: true))
+        func luminance(_ color: UIColor) throws -> Double {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            try #require(color.getRed(&r, green: &g, blue: &b, alpha: &a))
+            func linear(_ component: CGFloat) -> Double {
+                let value = Double(component)
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let green = PosterBadgeAppearance.watchedSymbolColor(for: traits)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            try #require(green.getRed(&r, green: &g, blue: &b, alpha: &a))
+            #expect(g > r && g > b, "The glyph, not the glass, must be semantic green")
+            let foreground = try luminance(green)
+            let background = try luminance(UIColor.systemBackground.resolvedColor(with: traits))
+            #expect((max(foreground, background) + 0.05) / (min(foreground, background) + 0.05) >= 3,
+                    "The small glyph must contrast against the opaque neutral fallback")
+        }
     }
 
     @Test

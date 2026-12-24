@@ -84,8 +84,8 @@ final class LibraryRepository {
         guard ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
               ProcessInfo.processInfo.arguments.contains("UITEST_WATCHED_POSTERS") else { return nil }
         return [
-            .init(id: 101, kind: .movie, title: "Fixture Unwatched Movie", posterPath: nil, year: "2024"),
-            .init(id: 102, kind: .movie, title: "Fixture Watched Movie", posterPath: nil, year: "2022"),
+            .init(id: 101, kind: .movie, title: "Fixture Unwatched Movie", posterPath: "/ui-test-badge-dark.jpg", year: "2024"),
+            .init(id: 102, kind: .movie, title: "Fixture Watched Movie", posterPath: "/ui-test-badge-bright.jpg", year: "2022"),
             .init(id: 202, kind: .show, title: "Fixture Partial Show", posterPath: nil, year: "2023")
         ]
     }
@@ -345,6 +345,10 @@ final class LibraryRepository {
                 : #"{"keywords":{"keywords":[]}}"#
             let dto = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data(payload.utf8))
             return TMDbMappers.supplementary(dto, kind: .movie, regionCode: regionCode)
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_WATCHED_POSTERS") {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
         }
         if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id.kind == .movie, id.tmdbID == 101 {
             return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
