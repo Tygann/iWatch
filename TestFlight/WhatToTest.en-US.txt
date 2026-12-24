@@ -1,4 +1,1 @@
-• Account → My Watch History now shows recent watches in a horizontal row and a grid for each day. Check episode numbers and titles at larger text sizes.
-• Account now shows your Friends username below your name. In Edit Account, check that both fields line up and that a saved username appears on Account.
-• Open … on a movie or show to play a trailer. When several are available, close the player to choose another.
-• After opening a movie, go to Settings → About → Contact Support to copy the latest movie catalog lookup details.
+• Fixed the Settings icon disappearing during search on iPhone Duo, including after switching apps. Preserved the original profile placeholder.

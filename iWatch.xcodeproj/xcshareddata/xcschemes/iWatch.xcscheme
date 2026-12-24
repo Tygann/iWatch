@@ -23,19 +23,36 @@
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
-   <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="" selectedLauncherIdentifier="Xcode.IDEFoundation.Launcher.PosixSpawn" shouldUseLaunchSchemeArgsEnv="NO" shouldAutocreateTestPlan="YES">
+   <TestAction
+      buildConfiguration = "Debug"
+      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+      shouldUseLaunchSchemeArgsEnv = "YES"
+      shouldAutocreateTestPlan = "YES">
       <Testables>
-         <TestableReference skipped="NO" parallelizable="NO">
-            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="2F5CA32A2E4F9E73005780E0" BuildableName="iWatchUITests.xctest" BlueprintName="iWatchUITests" ReferencedContainer="container:iWatch.xcodeproj">
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "2F5CA3202E4F9E73005780E0"
+               BuildableName = "iWatchTests.xctest"
+               BlueprintName = "iWatchTests"
+               ReferencedContainer = "container:iWatch.xcodeproj">
             </BuildableReference>
-            <SelectedTests>
-               <Test identifier="MarketingCaptureUITests/testCaptureThreeScreens()" />
-            </SelectedTests>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "2F5CA32A2E4F9E73005780E0"
+               BuildableName = "iWatchUITests.xctest"
+               BlueprintName = "iWatchUITests"
+               ReferencedContainer = "container:iWatch.xcodeproj">
+            </BuildableReference>
          </TestableReference>
       </Testables>
-      <EnvironmentVariables>
-         <EnvironmentVariable key="IWATCH_MARKETING_CAPTURE" value="1" isEnabled="YES" />
-      </EnvironmentVariables>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"

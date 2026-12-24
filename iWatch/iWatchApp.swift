@@ -16,6 +16,9 @@ struct iWatchApp: App {
     @AppStorage("appTheme") private var appTheme: AppTheme = .system
 
     init() {
+        #if DEBUG
+        ArtworkNavigationStyle.resetForUITestLaunch(arguments: ProcessInfo.processInfo.arguments)
+        #endif
         ReleaseNotificationPreferences.migrateLegacyPreferences()
     }
 

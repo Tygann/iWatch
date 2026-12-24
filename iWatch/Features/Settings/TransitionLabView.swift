@@ -12,6 +12,17 @@ enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
     }
 
     static let slideKey = "transitionLabSlidesArtwork"
+
+    #if DEBUG
+    /// XCTest launches a fresh app process but may reuse its defaults domain.
+    /// Start every UI fixture in the normal navigation style; preserve changes
+    /// within that launch so Transition Lab can exercise real settings.
+    static func resetForUITestLaunch(arguments: [String], defaults: UserDefaults = .standard) {
+        guard arguments.contains("UITEST_MODE") else { return }
+        defaults.set(Self.automatic.rawValue, forKey: storageKey)
+        defaults.set(true, forKey: slideKey)
+    }
+    #endif
     var id: String { rawValue }
 
     var title: String {

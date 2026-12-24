@@ -23,7 +23,10 @@ SELECTOR_FILES = {
     "scripts/test-ios-verification-reuse.py",
 }
 LAYOUT_WORKFLOW = ".github/workflows/iphone-layout.yml"
-LAYOUT_SMOKE_METHODS = ("testQuickWatchStandard", "testQuickWatchAccessibility")
+LAYOUT_SMOKE_METHODS = (
+    "testQuickWatchStandard", "testQuickWatchAccessibility",
+    "testLaunchTabsSearchAccountVisibilityStandard", "testLaunchTabsSearchAccountVisibilityAccessibility",
+)
 QUICK_WATCH_HELPER = re.compile(
     r"^    private func verifyQuickWatch\(accessibility: Bool\) \{\n(?:(?!^    \}).*\n)+^    \}\n",
     re.MULTILINE,

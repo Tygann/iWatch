@@ -38,7 +38,7 @@ if [[ -n "${IWATCH_CAPTURE_DERIVED:-}" ]]; then
     action=test-without-building
 fi
 TEST_RUNNER_IWATCH_MARKETING_CAPTURE=1 xcodebuild "$action" \
-    -project iWatch.xcodeproj -scheme iWatch -configuration Debug \
+    -project iWatch.xcodeproj -scheme iWatch-LegacyThreeScreenCapture -configuration Debug \
     -destination "platform=iOS Simulator,id=$sim" -derivedDataPath "$derived" \
     -resultBundlePath "$work/capture.xcresult" \
     -parallel-testing-enabled NO -only-testing:iWatchUITests/MarketingCaptureUITests/testCaptureThreeScreens \
