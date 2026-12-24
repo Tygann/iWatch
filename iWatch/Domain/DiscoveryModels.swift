@@ -84,6 +84,13 @@ struct ProviderReleaseWindow: Equatable, Sendable {
     }
 }
 
+/// A discovery rail can show already verified results while some release
+/// evidence is unavailable. Never classify unknown dates as released/upcoming.
+struct DiscoveryRailResult: Sendable {
+    let items: [SearchItem]
+    let unresolvedCount: Int
+}
+
 struct ProviderDatedItem: Sendable {
     let item: SearchItem
     let date: String

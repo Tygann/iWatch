@@ -532,6 +532,49 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsBrowseDiscoveryRowsRecoverIndependently() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_DISCOVERY_CROSSFADE",
+                               "UITEST_BROWSE_DISCOVERY_RECOVERY"]
+        app.launch()
+        let tab = app.tabBars.buttons["Search"]
+        let search = tab.exists ? tab : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let movies = app.scrollViews.firstMatch.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", "Movies")
+        ).firstMatch
+        reveal(movies, in: app)
+        movies.tap()
+        let trending = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture trending")).firstMatch
+        XCTAssertTrue(trending.waitForExistence(timeout: 8))
+        let slowRetry = app.buttons["discovery-retry-nowPlaying"]
+        reveal(slowRetry, in: app)
+        XCTAssertTrue(slowRetry.isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["discovery-loading-nowPlaying"].exists)
+        let verified = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture nowPlaying")).firstMatch
+        XCTAssertTrue(verified.exists, "Timeout should retain already verified titles")
+        slowRetry.tap()
+        XCTAssertTrue(slowRetry.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(verified.exists)
+
+        let failedRetry = app.buttons["discovery-retry-upcoming"]
+        reveal(failedRetry, in: app)
+        failedRetry.tap()
+        XCTAssertTrue(failedRetry.waitForNonExistence(timeout: 8))
+        let upcoming = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture upcoming")).firstMatch
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 8))
+        for collection in ["popular", "topRated"] {
+            let available = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture " + collection)).firstMatch
+            reveal(available, in: app)
+            XCTAssertTrue(available.isHittable)
+        }
+        capture(app, "Browse rows independently recovered")
+    }
+
+    @MainActor
     func testLaunchTabsProviderHeaderKeepsTitleWhileScrolled() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]

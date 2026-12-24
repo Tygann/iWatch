@@ -67,6 +67,19 @@ test("existing movie detail append gains only optional keywords, without changin
   }
   assert.equal(calls.length, 3);
 });
+test("accepts only the exact movie release-evidence append without fetching unrelated metadata", async () => {
+  const { calls, handler } = fixture();
+  const path = "/tmdb/3/movie/11?append_to_response=release_dates";
+  assert.equal((await handler(req(path), env)).status, 200);
+  assert.equal(calls[0].url.searchParams.get("append_to_response"), "release_dates");
+  for (const invalid of [
+    "/tmdb/3/tv/11?append_to_response=release_dates",
+    "/tmdb/3/movie/11?append_to_response=release_dates%2Ckeywords",
+    "/tmdb/3/movie/11?append_to_response=release_dates&region=US",
+    "/tmdb/3/movie/11?append_to_response=release_dates&append_to_response=release_dates",
+  ]) assert.equal((await handler(req(invalid), env)).status, 400);
+  assert.equal(calls.length, 1);
+});
 test("recommendations allow only the first page for a single numeric movie ID", async () => {
   const { calls, handler } = fixture();
   for (const [request, code] of [

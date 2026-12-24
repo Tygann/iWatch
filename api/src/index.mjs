@@ -79,7 +79,8 @@ function rules(path, q) {
   if (/^\/movie\/[1-9][0-9]{0,9}\/recommendations$/.test(path)) return q.size === 0;
   if (episodePath.test(path)) return optionalAppend(q, "credits,images,videos,external_ids");
   const kind = path.match(detailPath)?.[1];
-  if (kind) return optionalAppend(q, { movie: movieAppend, tv: showAppend, person: "combined_credits,external_ids" }[kind]);
+  if (kind === "movie") return optionalAppend(q, movieAppend) || optionalAppend(q, "release_dates");
+  if (kind) return optionalAppend(q, { tv: showAppend, person: "combined_credits,external_ids" }[kind]);
   if (/^\/watch\/providers\/(movie|tv)$/.test(path)) return exactly(q, { watch_region: (v) => region.test(v) });
   if (path === "/discover/movie" || path === "/discover/tv") return providerDiscover(path, q);
   return null;

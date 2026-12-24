@@ -19,6 +19,7 @@ final class TMDbService {
     private var discoveryMovieCache: [Int: (value: DiscoveryMovieEvidence, expires: Date)] = [:]
     private static let discoveryLookupLimit = 20
     private static let discoveryLookupBatch = 4
+    private static let discoveryRequestTimeout: TimeInterval = 15
     private let base = URL(string: "https://iwatch-api.tylerkeegan.com/tmdb/3")!
 
     init(apiClient: APIClient) {
@@ -26,8 +27,8 @@ final class TMDbService {
     }
 
     // MARK: - Routes
-    private func route(_ path: String, query: [URLQueryItem] = []) -> APIRoute {
-        APIRoute(baseURL: base, path: path, query: query)
+    private func route(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval? = nil) -> APIRoute {
+        APIRoute(baseURL: base, path: path, query: query, timeoutInterval: timeout)
     }
 
     // MARK: - Movie
@@ -35,32 +36,72 @@ final class TMDbService {
         // The existing detail and supplementary paths can share this exact request.
         let dto = try await api.fetch(route("/movie/\(id)", query: [.init(name: "append_to_response", value: Self.movieAppend)]),
                                      as: TMDbMovieDetailsDTO.self)
-        if dto.id == id {
-            let value = DiscoveryMovieEvidence(calendar: TMDbMappers.movieCalendar(dto),
-                                               status: MovieReleaseStatus(catalogStatus: dto.status))
-            if discoveryMovieCache.count >= 128,
-               let oldest = discoveryMovieCache.min(by: { $0.value.expires < $1.value.expires })?.key {
-                discoveryMovieCache.removeValue(forKey: oldest)
-            }
-            discoveryMovieCache[id] = (value, Date.now.addingTimeInterval(600))
-        }
+        if dto.id == id { rememberDiscoveryEvidence(dto, id: id) }
         return dto
+    }
+
+    @discardableResult
+    private func rememberDiscoveryEvidence(_ dto: TMDbMovieDetailsDTO, id: Int) -> DiscoveryMovieEvidence {
+        let value = DiscoveryMovieEvidence(calendar: TMDbMappers.movieCalendar(dto),
+                                           status: MovieReleaseStatus(catalogStatus: dto.status))
+        if discoveryMovieCache.count >= 128,
+           let oldest = discoveryMovieCache.min(by: { $0.value.expires < $1.value.expires })?.key {
+            discoveryMovieCache.removeValue(forKey: oldest)
+        }
+        discoveryMovieCache[id] = (value, Date.now.addingTimeInterval(600))
+        return value
     }
 
     private func movieDiscoveryEvidence(id: Int) async throws -> DiscoveryMovieEvidence {
         if let cached = discoveryMovieCache[id], cached.expires > .now { return cached.value }
-        let dto = try await movieDetails(id: id)
+        let path = "/movie/\(id)"
+        let dto: TMDbMovieDetailsDTO
+        do {
+            // The release calendar and status are sufficient: no credits,
+            // trailers, provider lists or community keywords needed here.
+            dto = try await api.fetch(route(path, query: [.init(name: "append_to_response", value: "release_dates")],
+                                            timeout: Self.discoveryRequestTimeout), as: TMDbMovieDetailsDTO.self)
+        } catch let error as AppError {
+            // Older relay releases reject the new exact read shape. Do not
+            // broaden requests or retry transient/network/authorization errors.
+            guard case let .httpStatus(code, message) = error, code == 400,
+                  message == #"{"error":"invalid_request"}"# else { throw error }
+            try Task.checkCancellation()
+            dto = try await api.fetch(route(path, query: [.init(name: "append_to_response", value: Self.movieAppend)],
+                                            timeout: Self.discoveryRequestTimeout), as: TMDbMovieDetailsDTO.self)
+        }
         guard dto.id == id else { throw AppError.unknown("Catalog response used a different movie ID.") }
-        return .init(calendar: TMDbMappers.movieCalendar(dto), status: MovieReleaseStatus(catalogStatus: dto.status))
+        return rememberDiscoveryEvidence(dto, id: id)
     }
 
-    /// Verify first public release using the existing coalesced detail request
-    /// only for date-sensitive rails. Preserve result order and bound network
-    /// work, cache evidence (not today's classification), and never guess on failure.
-    private func verifiedMovieDates(_ items: [TMDbTrendingItemDTO], region: String, today: String) async throws -> [ProviderDatedItem] {
+    private struct VerifiedMovieDates {
+        let dated: [ProviderDatedItem]
+        let unresolvedCount: Int
+    }
+
+    /// Verify first public release with bounded, lightweight lookups. Publish
+    /// verified results in catalog order as batches finish, while retaining
+    /// explicit uncertainty rather than showing guessed dates.
+    private func verifiedMovieDates(
+        _ items: [TMDbTrendingItemDTO], region: String, today: String,
+        onProgress: (@MainActor ([ProviderDatedItem]) -> Void)? = nil
+    ) async throws -> VerifiedMovieDates {
         var seen = Set<Int>()
         let candidates = Array(items.filter { $0.id > 0 && seen.insert($0.id).inserted }.prefix(Self.discoveryLookupLimit))
         var evidence: [Int: DiscoveryMovieEvidence] = [:]
+        func snapshot() -> VerifiedMovieDates {
+            var unresolved = 0
+            let dated = candidates.compactMap { item -> ProviderDatedItem? in
+                guard let value = evidence[item.id] else { unresolved += 1; return nil }
+                if value.status == .cancelled { return nil }
+                guard let day = value.confirmedDay(region: region, today: today) else {
+                    unresolved += 1
+                    return nil
+                }
+                return ProviderDatedItem(item: TMDbMappers.trendingItem(item, kind: .movie), date: day)
+            }
+            return .init(dated: dated, unresolvedCount: unresolved)
+        }
         for start in stride(from: 0, to: candidates.count, by: Self.discoveryLookupBatch) {
             try Task.checkCancellation()
             let ids = candidates[start..<min(start + Self.discoveryLookupBatch, candidates.count)].map(\.id)
@@ -78,14 +119,15 @@ final class TMDbService {
                         }
                     }
                 }
-                for try await (id, value) in group { evidence[id] = value }
+                for try await (id, value) in group {
+                    try Task.checkCancellation()
+                    evidence[id] = value
+                }
             }
+            onProgress?(snapshot().dated)
         }
         if !candidates.isEmpty, evidence.isEmpty { throw AppError.unknown("Unable to verify movie releases.") }
-        return candidates.compactMap { item in
-            guard let day = evidence[item.id]?.confirmedDay(region: region, today: today) else { return nil }
-            return ProviderDatedItem(item: TMDbMappers.trendingItem(item, kind: .movie), date: day)
-        }
+        return snapshot()
     }
 
     private func normalizedRegion(_ region: String) -> String {
@@ -94,13 +136,14 @@ final class TMDbService {
     }
 
     private func discoveryPage(path: String, query: [URLQueryItem], legacyQuery: [URLQueryItem]? = nil) async throws -> TMDbTrendingPageDTO {
-        do { return try await api.fetch(route(path, query: query), as: TMDbTrendingPageDTO.self) }
+        do { return try await api.fetch(route(path, query: query, timeout: Self.discoveryRequestTimeout), as: TMDbTrendingPageDTO.self) }
         catch let error as AppError {
             // Older deployed relay versions reject the newer regional shape.
             // Keep old clients/server compatible without weakening our filtering.
             if case let .httpStatus(code, message) = error, code == 400,
                message == #"{"error":"invalid_request"}"#, let legacyQuery {
-                return try await api.fetch(route(path, query: legacyQuery), as: TMDbTrendingPageDTO.self)
+                try Task.checkCancellation()
+                return try await api.fetch(route(path, query: legacyQuery, timeout: Self.discoveryRequestTimeout), as: TMDbTrendingPageDTO.self)
             }
             throw error
         }
@@ -215,12 +258,18 @@ final class TMDbService {
     func discovery(kind: MediaKind, collection: DiscoveryCollection,
                    regionCode: String = MovieCatalogCalendar.currentRegion, now: Date = .now,
                    timeZone: TimeZone = .current) async throws -> [SearchItem] {
-        if collection == .trending {
-            return try await trending(kind: kind)
-        }
+        try await discoveryRail(kind: kind, collection: collection, regionCode: regionCode,
+                                now: now, timeZone: timeZone).items
+    }
 
+    func discoveryRail(kind: MediaKind, collection: DiscoveryCollection,
+                       regionCode: String = MovieCatalogCalendar.currentRegion, now: Date = .now,
+                       timeZone: TimeZone = .current,
+                       onProgress: (@MainActor ([SearchItem]) -> Void)? = nil) async throws -> DiscoveryRailResult {
         let path: String
         switch (kind, collection) {
+        case (.movie, .trending): path = "/trending/movie/day"
+        case (.show, .trending): path = "/trending/tv/day"
         case (.movie, .popular): path = "/movie/popular"
         case (.movie, .topRated): path = "/movie/top_rated"
         case (.movie, .nowPlaying): path = "/movie/now_playing"
@@ -228,18 +277,23 @@ final class TMDbService {
         case (.show, .popular): path = "/tv/popular"
         case (.show, .topRated): path = "/tv/top_rated"
         case (.show, .airingThisWeek): path = "/tv/on_the_air"
-        default: return []
+        default: return .init(items: [], unresolvedCount: 0)
         }
 
         if kind == .movie, collection == .upcoming || collection == .nowPlaying {
             let region = normalizedRegion(regionCode)
             let page = try await discoveryPage(path: path, query: [.init(name: "region", value: region)], legacyQuery: [])
             let today = ProviderReleaseWindow.last30Days(now: now, timeZone: timeZone).end
-            let dated = try await verifiedMovieDates(page.results, region: region, today: today)
-            return dated.filter { collection == .upcoming ? $0.date > today : $0.date <= today }.map(\.item)
+            func matching(_ dated: [ProviderDatedItem]) -> [SearchItem] {
+                dated.filter { collection == .upcoming ? $0.date > today : $0.date <= today }.map(\.item)
+            }
+            let result = try await verifiedMovieDates(page.results, region: region, today: today) { verified in
+                onProgress?(matching(verified))
+            }
+            return .init(items: matching(result.dated), unresolvedCount: result.unresolvedCount)
         }
-        let page = try await api.fetch(route(path), as: TMDbTrendingPageDTO.self)
-        return page.results.map { TMDbMappers.trendingItem($0, kind: kind) }
+        let page = try await api.fetch(route(path, timeout: Self.discoveryRequestTimeout), as: TMDbTrendingPageDTO.self)
+        return .init(items: page.results.map { TMDbMappers.trendingItem($0, kind: kind) }, unresolvedCount: 0)
     }
 
     func watchProviders(kind: MediaKind, regionCode: String) async throws -> [DiscoveryProvider] {
@@ -323,7 +377,7 @@ final class TMDbService {
                 .init(name: "release_date.lte", value: recent.end)
             ]
             let page = try await discoveryPage(path: "/discover/movie", query: regionalQuery, legacyQuery: query)
-            let dated = try await verifiedMovieDates(page.results, region: region, today: recent.end)
+            let dated = try await verifiedMovieDates(page.results, region: region, today: recent.end).dated
                 .filter { recent.contains($0.date) }
             return .init(items: dated.map(\.item), nextPage: nil, datedItems: dated)
         }

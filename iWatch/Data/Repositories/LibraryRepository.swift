@@ -121,6 +121,14 @@ final class LibraryRepository {
         return items
     }
 
+    func discoveryRail(kind: MediaKind, collection: DiscoveryCollection,
+                       onProgress: @escaping @MainActor ([SearchItem]) -> Void) async throws -> DiscoveryRailResult {
+        let result = try await tmdb.discoveryRail(kind: kind, collection: collection, onProgress: onProgress)
+        try Task.checkCancellation()
+        try cacheSearchItems(result.items)
+        return result
+    }
+
     func watchProviders(kind: MediaKind, regionCode: String) async throws -> [DiscoveryProvider] {
         try await tmdb.watchProviders(kind: kind, regionCode: regionCode)
     }
