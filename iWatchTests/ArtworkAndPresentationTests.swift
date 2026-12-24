@@ -728,6 +728,35 @@ struct ArtworkAndPresentationTests {
 
     @Test
     @MainActor
+    func movieCreditScenesUseOnlyExplicitMovieKeywordsAndNeverInferAbsence() throws {
+        let cases: [(String, MovieCreditScenes?)] = [
+            (#"{"keywords":[{"id":1,"name":"duringcreditsstinger"}]}"#, .midCredits),
+            (#"{"keywords":[{"id":2,"name":"aftercreditsstinger"}]}"#, .postCredits),
+            (#"{"keywords":[{"id":1,"name":"duringcreditsstinger"},{"id":2,"name":"AFTERCREDITSSTINGER"},{"id":2,"name":"aftercreditsstinger"}]}"#, .both),
+            (#"{"keywords":[{"id":3,"name":"credits"},{"id":4,"name":"no aftercreditsstinger"}]}"#, nil),
+            (#"{"keywords":[]}"#, nil),
+            ("null", nil),
+            ("{}", nil),
+            (#""unreadable""#, nil),
+            (#"{"keywords":[{"id":1}]}"#, nil)
+        ]
+        for (keywords, expected) in cases {
+            let json = "{\"keywords\":" + keywords + ",\"number_of_seasons\":2,\"number_of_episodes\":12}"
+            let dto = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data(json.utf8))
+            #expect(TMDbMappers.supplementary(dto, kind: .movie, regionCode: "US").creditScenes == expected)
+            let show = TMDbMappers.supplementary(dto, kind: .show, regionCode: "US")
+            #expect(show.creditScenes == nil)
+            #expect(show.seriesCounts?.episodes == 12)
+        }
+        let legacy = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data("{}".utf8))
+        #expect(TMDbMappers.supplementary(legacy, kind: .movie, regionCode: "US").creditScenes == nil)
+        #expect(MovieCreditScenes.midCredits.label == "Mid-Credits Scene")
+        #expect(MovieCreditScenes.postCredits.label == "Post-Credits Scene")
+        #expect(MovieCreditScenes.both.label == "Mid- and Post-Credits Scenes")
+    }
+
+    @Test
+    @MainActor
     func supplementaryShowDetailsPreferCreatorAndRegionalContentRating() throws {
         let json = #"""
         {

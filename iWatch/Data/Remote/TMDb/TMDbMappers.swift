@@ -107,8 +107,19 @@ enum TMDbMappers {
             certification: certification?.isEmpty == false ? certification : nil,
             videos: videos,
             collectionID: kind == .movie ? dto.belongsToCollection?.id : nil,
-            seriesCounts: kind == .show ? .init(seasons: dto.numberOfSeasons, episodes: dto.numberOfEpisodes) : nil
+            seriesCounts: kind == .show ? .init(seasons: dto.numberOfSeasons, episodes: dto.numberOfEpisodes) : nil,
+            creditScenes: kind == .movie ? movieCreditScenes(dto.keywords) : nil
         )
+    }
+
+    private static func movieCreditScenes(_ dto: TMDbMediaSupplementaryDTO.MovieKeywords?) -> MovieCreditScenes? {
+        let names = Set((dto?.names ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        switch (names.contains("duringcreditsstinger"), names.contains("aftercreditsstinger")) {
+        case (true, true): return .both
+        case (true, false): return .midCredits
+        case (false, true): return .postCredits
+        case (false, false): return nil
+        }
     }
 
     static func movieRecommendations(

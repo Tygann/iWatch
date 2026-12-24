@@ -16,6 +16,19 @@ struct MediaCommon: Equatable, Sendable {
     let releaseDate: Date?
 }
 
+/// Positive community catalog evidence only; a missing value means unknown.
+enum MovieCreditScenes: Equatable, Sendable {
+    case midCredits, postCredits, both
+
+    var label: String {
+        switch self {
+        case .midCredits: "Mid-Credits Scene"
+        case .postCredits: "Post-Credits Scene"
+        case .both: "Mid- and Post-Credits Scenes"
+        }
+    }
+}
+
 struct MediaSupplementaryDetails: Equatable, Sendable {
     struct Credit: Equatable, Identifiable, Sendable {
         let id: Int
@@ -60,6 +73,7 @@ struct MediaSupplementaryDetails: Equatable, Sendable {
     let videos: [Video]
     var collectionID: Int? = nil
     var seriesCounts: SeriesCounts? = nil
+    var creditScenes: MovieCreditScenes? = nil
 
     struct SeriesCounts: Equatable, Sendable {
         let seasons: Int

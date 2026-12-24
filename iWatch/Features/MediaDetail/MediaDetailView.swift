@@ -1236,6 +1236,16 @@ private struct MediaDetailBody: View {
     ) -> some View {
         metadataSection(details, rail: rail, onCollectionTap: onCollectionTap)
             .modifier(detailEntranceAppearance)
+        if details.mediaID.kind == .movie, let creditScenes = model.supplementaryDetails?.creditScenes {
+            Label(creditScenes.label, systemImage: "film")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(creditScenes.label)
+                .accessibilityIdentifier("movie-credit-scenes")
+                .modifier(detailEntranceAppearance)
+        }
         if includeOverview {
             detailOverview(details)
         }

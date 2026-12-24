@@ -124,6 +124,12 @@ export function createHandler(upstreamFetch = fetch, animeScheduleCache, now = D
     if (!allowed) return reject(429, { "retry-after": "60" });
     const out = new URL("/3" + path, UPSTREAM);
     for (const [k, v] of input) out.searchParams.set(k, v);
+    // Keep the existing client contract and strict allowlist. Only enrich the
+    // already-approved movie detail request with optional community keywords.
+    // Old app versions ignore the added response field; no extra API call.
+    if (path.match(detailPath)?.[1] === "movie" && input.get("append_to_response") === movieAppend) {
+      out.searchParams.set("append_to_response", movieAppend + ",keywords");
+    }
     out.searchParams.set("api_key", key);
     try {
       return forwardResponse(await upstreamFetch(out, {

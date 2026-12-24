@@ -48,6 +48,25 @@ test("proxies only iWatch read shapes, preserving queries and JSON", async () =>
   assert.deepEqual(first.init.headers, { accept: "application/json" });
   assert.equal(first.init.redirect, "manual");
 });
+test("existing movie detail append gains only optional keywords, without changing the client contract", async () => {
+  const { calls, handler } = fixture();
+  const movieAppend = "credits,videos,watch/providers,release_dates";
+  const showAppend = "credits,videos,watch/providers,content_ratings";
+  for (const [path, expected] of [
+    ["/movie/11?append_to_response=" + encodeURIComponent(movieAppend), movieAppend + ",keywords"],
+    ["/movie/11", null],
+    ["/tv/11?append_to_response=" + encodeURIComponent(showAppend), showAppend],
+  ]) {
+    const response = await handler(req("/tmdb/3" + path), env);
+    assert.equal(response.status, 200);
+    assert.equal(calls.at(-1).url.searchParams.get("append_to_response"), expected);
+    assert.deepEqual(await response.json(), { results: [] });
+  }
+  for (const query of ["keywords", movieAppend + ",images", movieAppend + ",keywords"]) {
+    assert.equal((await handler(req("/tmdb/3/movie/11?append_to_response=" + encodeURIComponent(query)), env)).status, 400);
+  }
+  assert.equal(calls.length, 3);
+});
 test("recommendations allow only the first page for a single numeric movie ID", async () => {
   const { calls, handler } = fixture();
   for (const [request, code] of [
