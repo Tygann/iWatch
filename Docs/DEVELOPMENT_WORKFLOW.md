@@ -31,7 +31,7 @@ CI checks the actual before-and-after source for cosmetic changes. The allowlist
 
 The focused sync route covers dedicated Trakt remote code, the sync repository and link store, and explicitly listed Library Sync and Trakt Settings files. It selects named unit suites and relevant simulator flows. It does not skip the passing macOS pre-merge check for high-impact changes. If a sync diff also touches shared app/session startup, a persistence schema, or an unrelated test, use the broad route. Deletions and renames cannot use the focused shortcut.
 
-The `xcode-27` runner uses Xcode 27.1 and an iPhone 17 simulator running iOS 27.2. It builds the app and test bundles once. Selected test steps reuse that build, and the workflow uploads available result bundles on failure.
+The `xcode-27` runner uses Xcode 27.1 and an iPhone 17 simulator running iOS 27.2. It builds the app and test bundles once. Selected test steps reuse that build, and the workflow uploads available result bundles on failure. The native job has an 80-minute cap, with a separate 8-minute simulator boot cap. A measured full verification reached 65m35s and was canceled at the former 65-minute limit even though XCTest finished. The extra headroom lets the result guard and cleanup complete; it does not shorten or skip any selected tests, and timeouts or cancellations still fail required verification.
 
 An update limited to the optional iPhone/Duo layout workflow or its named
 Quick Watch fixture runs the standard and accessibility Quick Watch smoke
