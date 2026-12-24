@@ -1,0 +1,27 @@
+{
+  "configurations": [
+    {
+      "id": "9875BE05-BFBF-5920-A7B6-75845EBF063A",
+      "name": "iWatchLayoutVerification",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "parallelizable": false,
+      "target": {
+        "containerPath": "container:iWatch.xcodeproj",
+        "identifier": "2F5CA32A2E4F9E73005780E0",
+        "name": "iWatchUITests"
+      },
+      "selectedTests": [
+        "iWatchUITests/testQuickWatchStandard()",
+        "iWatchUITests/testQuickWatchAccessibility()",
+        "iWatchUITests/testLaunchTabsSearchAccountVisibilityStandard()",
+        "iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility()"
+      ]
+    }
+  ],
+  "version": 1
+}

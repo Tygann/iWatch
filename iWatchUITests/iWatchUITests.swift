@@ -1188,6 +1188,33 @@ final class iWatchUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["unavailable-movie-410032"].firstMatch.exists)
     }
 
+    /// iOS 27.3 can expose the native control as BackButton/Back
+    /// instead of its destination title; unfolded Duo can put it outside
+    /// a navigation bar entirely. Never tap an arbitrary toolbar button.
+    @MainActor
+    private func tapNativeBack(in app: XCUIApplication, to title: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let titled = app.navigationBars.buttons[title]
+        let native = app.buttons.matching(identifier: "BackButton")
+        let existing = native.allElementsBoundByIndex.first(where: { $0.isHittable && $0.isEnabled })
+        let candidate: XCUIElement
+        if let existing {
+            candidate = existing
+        } else if titled.exists && titled.isHittable && titled.isEnabled {
+            candidate = titled
+        } else {
+            XCTAssertTrue(native.firstMatch.waitForExistence(timeout: 5), "Missing native back control for \(title)",
+                          file: file, line: line)
+            guard let visible = native.allElementsBoundByIndex.first(where: { $0.isHittable && $0.isEnabled }) else {
+                XCTFail("Native back control for \(title) is not actionable", file: file, line: line)
+                return
+            }
+            candidate = visible
+        }
+        XCTAssertTrue(candidate.isHittable && candidate.isEnabled, file: file, line: line)
+        candidate.tap()
+    }
+
     @MainActor
     private func dismissCatalogDetail(in app: XCUIApplication, legacyBackTitle: String) {
         if #available(iOS 27.0, *) {
@@ -1391,7 +1418,8 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 5))
         dismissCatalogDetail(in: app, legacyBackTitle: "Watched")
         XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
-        app.navigationBars.buttons["Movies"].tap()
+        tapNativeBack(in: app, to: "Movies")
+        XCTAssertTrue(movieTile.waitForExistence(timeout: 5), "Back must return from Watched to the Movies library")
 
         showsTab.tap()
         let continueWatching = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
@@ -1818,14 +1846,11 @@ final class iWatchUITests: XCTestCase {
             navigation.tap()
             app.buttons[style].tap()
         }
-        func back() {
-            let item = app.navigationBars.buttons["BackButton"]
-            let button = item.exists ? item : app.navigationBars.buttons.firstMatch
-            XCTAssertTrue(button.exists)
-            button.tap()
+        func back(to title: String) {
+            tapNativeBack(in: app, to: title)
         }
         func exitLab() {
-            back()
+            back(to: "Settings")
             let close = app.buttons["Close Settings"]
             XCTAssertTrue(close.waitForExistence(timeout: 5))
             close.tap()
@@ -1836,6 +1861,7 @@ final class iWatchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["transition-lab-sample-poster"].exists)
         let slide = app.switches["transition-lab-slide"]
         XCTAssertTrue(slide.isEnabled)
+        XCTAssertEqual(slide.value as? String, "1", "A fresh UI fixture must start with the default artwork slide")
         setSettingsSwitch(slide, on: true)
         setSettingsSwitch(slide, on: false)
         choose("Zoom")
@@ -1846,7 +1872,7 @@ final class iWatchUITests: XCTestCase {
         movie.tap()
         let movieDetail = app.buttons["Viewing status: Watchlist"]
         XCTAssertTrue(movieDetail.waitForExistence(timeout: 5))
-        back()
+        back(to: "Movies")
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
         XCTAssertTrue(movieDetail.waitForNonExistence(timeout: 5))
 
@@ -1874,7 +1900,7 @@ final class iWatchUITests: XCTestCase {
         service.tap()
         let providerHeader = app.staticTexts["provider-header-name"]
         XCTAssertTrue(providerHeader.waitForExistence(timeout: 5))
-        back()
+        back(to: "Search")
         XCTAssertTrue(service.waitForExistence(timeout: 5))
         XCTAssertTrue(providerHeader.waitForNonExistence(timeout: 5))
 
@@ -1891,7 +1917,15 @@ final class iWatchUITests: XCTestCase {
         banner.tap()
         let markWatched = app.buttons["Mark Watched"]
         XCTAssertTrue(markWatched.waitForExistence(timeout: 5))
-        back()
+        // Restoring Automatic should restore the normal presentation, too.
+        if #available(iOS 27.0, *) {
+            let close = app.buttons["episode-detail-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            XCTAssertTrue(close.isHittable && close.isEnabled)
+            close.tap()
+        } else {
+            back(to: "Shows")
+        }
         XCTAssertTrue(banner.waitForExistence(timeout: 5))
         XCTAssertTrue(markWatched.waitForNonExistence(timeout: 5))
     }
