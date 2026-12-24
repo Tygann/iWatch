@@ -1,1 +1,1 @@
-• Fixed the Settings icon disappearing during search on iPhone Duo. The account button stays visible and accessible while typing.
+• Fixed the Settings icon disappearing during search on iPhone Duo, including after switching apps. Preserved the original profile placeholder.

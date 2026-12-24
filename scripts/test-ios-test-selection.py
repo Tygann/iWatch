@@ -115,6 +115,15 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
         })
 
+    def test_search_account_layout_checks_exercise_foreground_resume(self):
+        source = (ROOT / UI / "iWatchUITests.swift").read_text()
+        helper = source.split("private func verifySearchAccountVisibility(accessibility: Bool)", 1)[1]
+        self.assertIn('XCUIApplication(bundleIdentifier: "com.apple.Preferences")', helper)
+        self.assertIn("otherApp.activate()", helper)
+        self.assertIn("app.activate()", helper)
+        self.assertIn("Returning must preserve the active search", helper)
+        self.assertIn("Settings must open after returning to active Duo search", helper)
+
     def test_layout_and_only_quick_watch_fixture_run_relevant_pair(self):
         self.update(".github/workflows/iphone-layout.yml")
         source = Path(f"{UI}/{UI}.swift")

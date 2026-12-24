@@ -442,10 +442,28 @@ final class iWatchUITests: XCTestCase {
         }
         capture(app, "Search account on populated results - \(accessibility)")
 
+        // Reproduce the reported real app-switch lifecycle, not just changing
+        // content inside the search tab. Keep the app and its search alive.
+        let otherApp = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        XCUIDevice.shared.press(.home)
+        otherApp.activate()
+        XCTAssertTrue(otherApp.wait(for: .runningForeground, timeout: 10))
+        XCTAssertNotEqual(app.state, .runningForeground)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Fixture", "Returning must preserve the active search")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture")).firstMatch.waitForExistence(timeout: 8))
+        capture(app, "Search account after switching apps - \(accessibility)")
+
         if isDuo {
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            XCTAssertTrue(settings.isHittable, "Account must remain tappable after returning to active search")
+            XCTAssertTrue(accountGlyphHasContrast(settings.screenshot().image),
+                          "Original account glyph must stay visible after app switch")
             settings.tap()
             let close = app.buttons["Close Settings"]
-            XCTAssertTrue(close.waitForExistence(timeout: 5), "Settings must open during active Duo search")
+            XCTAssertTrue(close.waitForExistence(timeout: 5), "Settings must open after returning to active Duo search")
             close.tap()
         }
         if app.keyboards.firstMatch.exists || !settings.exists || (field.value as? String) == "Fixture" {
@@ -474,7 +492,7 @@ final class iWatchUITests: XCTestCase {
     }
 
     /// Inspect the central portion, excluding the glass rim and highlights.
-    /// A solid monochrome person glyph creates both light and dark pixels.
+    /// The original person glyph creates contrasting pixels within the glass.
     private func accountGlyphHasContrast(_ image: UIImage) -> Bool {
         guard let cgImage = image.cgImage else { return false }
         let size = 32

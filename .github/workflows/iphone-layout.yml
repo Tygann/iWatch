@@ -66,6 +66,7 @@ jobs:
       - name: Boot simulator
         timeout-minutes: 8
         run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
+      # Search regression exercises active query, background/foreground, and Settings tap.
       - name: Run layout smoke checks
         run: |
           mkdir -p work/layout-screenshots
