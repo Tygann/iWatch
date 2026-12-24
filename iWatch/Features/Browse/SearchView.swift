@@ -43,6 +43,15 @@ final class SearchScreenModel {
          search: (@MainActor (String) async throws -> [SearchItem])? = nil) {
         self.repository = repository
         self.regionCode = regionCode
+        #if DEBUG
+        if search == nil, ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_SEARCH_ACCOUNT") {
+            self.search = { query in
+                query == "Fixture" ? [SearchItem(id: 101, kind: .movie, title: "Search Fixture", posterPath: nil, year: "2024")] : []
+            }
+            return
+        }
+        #endif
         self.search = search ?? { try await repository.search(query: $0) }
     }
 
@@ -153,6 +162,7 @@ struct SearchView: View {
 
 private struct SearchViewBody: View {
     @Bindable var model: SearchScreenModel
+    @Environment(\.isSearching) private var isSearching
 
     private let featuredStreamingProviderIDs: [Int] = [
         8,    // Netflix
@@ -170,7 +180,7 @@ private struct SearchViewBody: View {
     ]
 
     var body: some View {
-        Group {
+        ZStack {
             if model.query.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
@@ -197,11 +207,15 @@ private struct SearchViewBody: View {
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            if #available(iOS 27.1, *) {
-                AxisAwareAccountToolbar()
-            } else {
-                ToolbarItem(placement: .primaryAction) {
-                    AccountSettingsToolbarButton()
+            // Native search owns the navigation chrome while active. Remove the
+            // entire item, not just its label, so Duo cannot retain empty glass.
+            if !isSearching {
+                if #available(iOS 27.1, *) {
+                    AxisAwareAccountToolbar()
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        AccountSettingsToolbarButton()
+                    }
                 }
             }
         }

@@ -72,6 +72,8 @@ jobs:
           tests=(
             iWatchUITests/iWatchUITests/testQuickWatchStandard
             iWatchUITests/iWatchUITests/testQuickWatchAccessibility
+            iWatchUITests/iWatchUITests/testLaunchTabsSearchAccountVisibilityStandard
+            iWatchUITests/iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility
           )
           arguments=()
           for test in "${tests[@]}"; do arguments+=("-only-testing:$test"); done

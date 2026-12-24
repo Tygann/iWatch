@@ -111,6 +111,8 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.unit_selection, set())
         self.assertEqual(ui, {
             f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
         })
 
     def test_layout_and_only_quick_watch_fixture_run_relevant_pair(self):
@@ -123,6 +125,8 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.unit_selection, set())
         self.assertEqual(ui, {
             f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
         })
 
     def test_layout_with_an_unrelated_ui_fixture_change_remains_full(self):

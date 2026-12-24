@@ -387,6 +387,56 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsSearchAccountVisibilityStandard() {
+        verifySearchAccountVisibility(accessibility: false)
+    }
+
+    @MainActor
+    func testLaunchTabsSearchAccountVisibilityAccessibility() {
+        verifySearchAccountVisibility(accessibility: true)
+    }
+
+    @MainActor
+    private func verifySearchAccountVisibility(accessibility: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_SEARCH_ACCOUNT"]
+        if accessibility { app.launchArguments.append("UITEST_ACCESSIBILITY_TEXT") }
+        app.launch()
+
+        let nativeSearch = app.tabBars.buttons["Search"]
+        let search = nativeSearch.exists ? nativeSearch : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        XCTAssertTrue(settings.isHittable)
+        capture(app, "Search account before activation - \(accessibility)")
+
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5),
+                      "An active native search must not leave an empty account control in the rail")
+        field.typeText("Fixture")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture")).firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(settings.exists, "Results must not recreate the toolbar item during search")
+        capture(app, "Search results without account control - \(accessibility)")
+
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.isHittable)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        capture(app, "Search account restored - \(accessibility)")
+        settings.tap()
+        XCTAssertTrue(app.buttons["Close Settings"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testLaunchTabsProviderHeaderKeepsTitleWhileScrolled() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]
