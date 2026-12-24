@@ -43,6 +43,15 @@ final class SearchScreenModel {
          search: (@MainActor (String) async throws -> [SearchItem])? = nil) {
         self.repository = repository
         self.regionCode = regionCode
+        #if DEBUG
+        if search == nil, ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_SEARCH_ACCOUNT") {
+            self.search = { query in
+                query == "Fixture" ? [SearchItem(id: 101, kind: .movie, title: "Search Fixture", posterPath: nil, year: "2024")] : []
+            }
+            return
+        }
+        #endif
         self.search = search ?? { try await repository.search(query: $0) }
     }
 
@@ -129,14 +138,6 @@ struct SearchView: View {
             }
             .artworkDetailNavigation()
         }
-        .searchable(
-            text: Binding(
-                get: { model?.query ?? "" },
-                set: { model?.updateQuery($0) }
-            ),
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Movies and TV Shows"
-        )
         .task {
             if model == nil {
                 model = SearchScreenModel(
@@ -153,6 +154,9 @@ struct SearchView: View {
 
 private struct SearchViewBody: View {
     @Bindable var model: SearchScreenModel
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var wasAwayFromActiveScene = false
+    @State private var accountToolbarGeneration = 0
 
     private let featuredStreamingProviderIDs: [Int] = [
         8,    // Netflix
@@ -170,7 +174,7 @@ private struct SearchViewBody: View {
     ]
 
     var body: some View {
-        Group {
+        ZStack {
             if model.query.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
@@ -196,15 +200,57 @@ private struct SearchViewBody: View {
         }
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
+        // The searchable view and its toolbar belong to the same stable
+        // navigation destination, rather than different owning containers.
+        .searchable(text: Binding(
+            get: { model.query },
+            set: { model.updateQuery($0) }
+        ), placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Movies and TV Shows")
+        .modifier(SearchAccountToolbarPresentation())
         .toolbar {
             if #available(iOS 27.1, *) {
-                AxisAwareAccountToolbar()
+                // Keep one standard item in the same placement as search
+                // changes state. The system moves it to the vertical rail.
+                ToolbarItem(placement: .topBarTrailing) {
+                    searchAccountButton
+                }
+                .axisBehavior(.verticalPreferred)
             } else {
                 ToolbarItem(placement: .primaryAction) {
-                    AccountSettingsToolbarButton()
+                    searchAccountButton
                 }
             }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .inactive || phase == .background {
+                wasAwayFromActiveScene = true
+            } else if phase == .active, wasAwayFromActiveScene {
+                wasAwayFromActiveScene = false
+                // A Duo scene may merely become inactive as another app takes
+                // focus. Reattach just the account item on return in either
+                // case, preserving the query, field and navigation stack.
+                if !model.query.isEmpty { accountToolbarGeneration += 1 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var searchAccountButton: some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_SEARCH_ACCOUNT") {
+            // Expose the real reattachment generation to XCUITest, not a
+            // synthesized lifecycle event. The production button is unchanged.
+            AccountSettingsToolbarButton()
+                .id(accountToolbarGeneration)
+                .accessibilityValue("Search resume \(accountToolbarGeneration)")
+        } else {
+            AccountSettingsToolbarButton().id(accountToolbarGeneration)
+        }
+        #else
+        AccountSettingsToolbarButton().id(accountToolbarGeneration)
+        #endif
     }
 
     // MARK: Trending
@@ -522,6 +568,28 @@ private enum SearchPreviewFixtures {
     ]
 }
 
+/// Keep native search's normal toolbar adaptation on horizontal layouts.
+/// On a vertical rail, avoid hiding the navigation toolbar in the first
+/// place: its independent region can host the account control during search.
+private struct SearchAccountToolbarPresentation: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.modifier(VerticalSearchAccountToolbarPresentation())
+        } else {
+            content
+        }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct VerticalSearchAccountToolbarPresentation: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var edge
+
+    func body(content: Content) -> some View {
+        content.searchPresentationToolbarBehavior(edge == nil ? .automatic : .avoidHidingContent)
+    }
+}
+
 private struct SearchPreview: View {
     enum Mode {
         case browse
@@ -553,10 +621,6 @@ private struct SearchPreview: View {
         NavigationStack {
             SearchViewBody(model: model)
         }
-        .searchable(text: Binding(
-            get: { model.query },
-            set: { model.query = $0 }
-        ), prompt: "Movies and TV Shows")
         .environment(container)
         .environment(container.session)
         .environment(container.router)

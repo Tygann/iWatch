@@ -48,6 +48,31 @@ prove that two independently provisioned runners use an identical toolchain.
 
 The full unit and UI suites run weekly. To run both on demand, open **Actions → iOS verification → Run workflow** and select the branch or ref you want to verify.
 
+### Apple-native verification
+
+For a verification-only Xcode Cloud workflow, choose the shared
+`iWatch Cloud Verification` scheme and assign these required Test actions:
+
+| Test plan | Destinations | Scope |
+| --- | --- | --- |
+| `iWatchFullVerification` | iPhone 17 | Every unit and UI test, including newly added tests |
+| `iWatchLayoutVerification` | iPhone 17 and iPhone Duo | The exact four cases in the GitHub iPhone layout workflow |
+
+Both plans disable test-target parallelization and use the Debug fixture build;
+the full plan is the default for this additional scheme. The existing
+`iWatch` scheme and GitHub test selections remain unchanged. Do not point the
+full plan at Duo until broad tests are independently verified for that device;
+the layout plan deliberately runs both standard and accessibility-text Quick
+Watch and Search account visibility cases on both devices. The plans do not
+exclude any full-suite tests or configure retries. Confirm the actual Apple
+results report the requested source revision, destination, plan, and complete
+selected coverage. Use Test actions only, without Archive, signing for
+distribution, or a TestFlight post-action, and do not count a failed or
+incomplete action as verification. Apple's
+[workflow action documentation](https://developer.apple.com/documentation/xcode/configuring-your-xcode-cloud-workflow-s-actions)
+describes selecting a specific test plan.
+
+
 The Actions run summary shows the selected tier, its reason, the test list, and elapsed times for Linux preflight, build, simulator startup, and test stages. Test timings include app launch and XCTest overhead. Share the run link when waiting for CI.
 
 ## Release handoff

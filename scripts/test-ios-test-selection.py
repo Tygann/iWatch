@@ -2,12 +2,15 @@
 """Regression tests for iOS verification routing and workflow outputs."""
 
 from pathlib import Path
+import json
 import os
 import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+import uuid
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,7 +114,21 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.unit_selection, set())
         self.assertEqual(ui, {
             f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
         })
+
+    def test_search_account_layout_checks_exercise_foreground_resume(self):
+        source = (ROOT / UI / "iWatchUITests.swift").read_text()
+        helper = source.split("private func verifySearchAccountVisibility(accessibility: Bool)", 1)[1]
+        self.assertIn('XCUIApplication(bundleIdentifier: "com.apple.Preferences")', helper)
+        self.assertIn("otherApp.activate()", helper)
+        self.assertIn("app.activate()", helper)
+        self.assertIn("Returning must preserve the active search", helper)
+        self.assertIn("previousGeneration", helper)
+        self.assertIn('value BEGINSWITH %@ AND value != %@', helper)
+        self.assertIn("waitForExpectations(timeout: 8)", helper)
+        self.assertIn("Settings must open after returning to active Duo search", helper)
 
     def test_layout_and_only_quick_watch_fixture_run_relevant_pair(self):
         self.update(".github/workflows/iphone-layout.yml")
@@ -123,6 +140,8 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.unit_selection, set())
         self.assertEqual(ui, {
             f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
+            f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
         })
 
     def test_layout_with_an_unrelated_ui_fixture_change_remains_full(self):
@@ -288,6 +307,84 @@ class RoutingTests(unittest.TestCase):
         self.update(SYNC_SOURCE)
         self.assertEqual(self.route("--full-ui"), ("true", "true", {UI}))
         self.assertEqual(self.unit_selection, {"iWatchTests"})
+
+
+class AppleVerificationPlanTests(unittest.TestCase):
+    """Keep Apple test actions explicit and equivalent to existing required coverage."""
+
+    SCHEMES = ROOT / "iWatch.xcodeproj/xcshareddata/xcschemes"
+    FULL_PLAN = "iWatchFullVerification.xctestplan"
+    LAYOUT_PLAN = "iWatchLayoutVerification.xctestplan"
+
+    def test_cloud_scheme_references_both_plans_without_replacing_main_scheme(self):
+        existing = ET.parse(self.SCHEMES / "iWatch.xcscheme").getroot()
+        self.assertEqual(
+            {ref.attrib["BlueprintName"] for ref in existing.findall("./TestAction/Testables/TestableReference/BuildableReference")},
+            {"iWatchTests", "iWatchUITests"},
+        )
+        cloud = ET.parse(self.SCHEMES / "iWatch Cloud Verification.xcscheme").getroot()
+        action = cloud.find("./TestAction")
+        self.assertEqual(action.attrib["buildConfiguration"], "Debug")
+        self.assertIsNone(action.find("./Testables"))
+        plans = action.findall("./TestPlans/TestPlanReference")
+        self.assertEqual(
+            {ref.attrib["reference"] for ref in plans},
+            {f"container:{self.FULL_PLAN}", f"container:{self.LAYOUT_PLAN}"},
+        )
+        self.assertEqual(
+            [ref.attrib["reference"] for ref in plans if ref.attrib.get("default") == "YES"],
+            [f"container:{self.FULL_PLAN}"],
+        )
+        entry = cloud.find("./BuildAction/BuildActionEntries/BuildActionEntry")
+        self.assertEqual(entry.attrib["buildForTesting"], "YES")
+        self.assertEqual(entry.attrib["buildForArchiving"], "NO")
+        self.assertEqual(entry.find("./BuildableReference").attrib["BlueprintName"], "iWatch")
+
+    def plan_targets(self, name):
+        plan = json.loads((ROOT / name).read_text())
+        self.assertEqual(plan["version"], 1)
+        self.assertEqual(len(plan["configurations"]), 1)
+        uuid.UUID(plan["configurations"][0]["id"])
+        self.assertEqual(plan["configurations"][0]["options"], {})
+        self.assertEqual(plan["defaultOptions"], {})
+        existing = ET.parse(self.SCHEMES / "iWatch.xcscheme").getroot()
+        refs = {ref.attrib["BlueprintName"]: ref.attrib
+                for ref in existing.findall("./TestAction/Testables/TestableReference/BuildableReference")}
+        project = (ROOT / "iWatch.xcodeproj/project.pbxproj").read_text()
+        targets = {}
+        for test in plan["testTargets"]:
+            target = test["target"]
+            name = target["name"]
+            self.assertNotIn(name, targets)
+            self.assertEqual(target["identifier"], refs[name]["BlueprintIdentifier"])
+            self.assertEqual(target["containerPath"], refs[name]["ReferencedContainer"])
+            self.assertIn(f"{target['identifier']} /* {name} */ = {{", project)
+            # No parallel clones, exclusions, disabled targets or retry policy.
+            self.assertIs(test.get("parallelizable", False), False)
+            self.assertNotIn("skippedTests", test)
+            self.assertNotIn("enabled", test)
+            targets[name] = test
+        return targets
+
+    def test_full_plan_runs_every_test_from_both_targets(self):
+        targets = self.plan_targets(self.FULL_PLAN)
+        self.assertEqual(set(targets), {"iWatchTests", "iWatchUITests"})
+        for entry in targets.values():
+            self.assertNotIn("selectedTests", entry)
+
+    def test_layout_plan_matches_exact_workflow_cases(self):
+        targets = self.plan_targets(self.LAYOUT_PLAN)
+        self.assertEqual(set(targets), {"iWatchUITests"})
+        workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
+        array = workflow.split("tests=(\n", 1)[1].split(")", 1)[0]
+        selectors = [line.strip().split("/") for line in array.splitlines() if line.strip()]
+        self.assertTrue(all(len(parts) == 3 and parts[0] == UI for parts in selectors))
+        expected = {f"{suite}/{method}()" for _, suite, method in selectors}
+        actual = targets[UI]["selectedTests"]
+        self.assertEqual(len(actual), len(set(actual)))
+        self.assertEqual(set(actual), expected)
+        for _, suite, method in selectors:
+            self.assertIn(f"func {method}(", (ROOT / UI / f"{suite}.swift").read_text())
 
 
 if __name__ == "__main__":

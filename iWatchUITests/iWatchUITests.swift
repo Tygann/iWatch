@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import UIKit
 
 final class iWatchUITests: XCTestCase {
 
@@ -384,6 +385,150 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Not Started"].waitForExistence(timeout: 5))
         XCTAssertTrue(after.isHittable)
         XCTAssertFalse(removed.exists)
+    }
+
+    @MainActor
+    func testLaunchTabsSearchAccountVisibilityStandard() {
+        verifySearchAccountVisibility(accessibility: false)
+    }
+
+    @MainActor
+    func testLaunchTabsSearchAccountVisibilityAccessibility() {
+        verifySearchAccountVisibility(accessibility: true)
+    }
+
+    @MainActor
+    private func verifySearchAccountVisibility(accessibility: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_SEARCH_ACCOUNT"]
+        if accessibility { app.launchArguments.append("UITEST_ACCESSIBILITY_TEXT") }
+        app.launch()
+
+        let nativeSearch = app.tabBars.buttons["Search"]
+        let search = nativeSearch.exists ? nativeSearch : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        XCTAssertTrue(settings.isHittable)
+        // Duo uses a side rail well below the regular iPhone's navigation bar.
+        // The simulator identifier also catches a misplaced initial toolbar.
+        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+            || settings.frame.midY > app.frame.minY + app.frame.height * 0.18
+        capture(app, "Search account before activation - \(accessibility)")
+
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("F")
+        XCTAssertTrue(app.staticTexts["No Results"].waitForExistence(timeout: 8))
+        if isDuo {
+            XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            XCTAssertTrue(settings.isHittable, "The pinned account control must remain available while typing")
+            // The original regression left the accessible glass control but
+            // removed its glyph. Verify central contrast, not just existence.
+            XCTAssertTrue(accountGlyphHasContrast(settings.screenshot().image),
+                          "The account control must contain a visible person glyph")
+        }
+        capture(app, "Search account on empty results - \(accessibility)")
+        field.typeText("ixture")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture")).firstMatch.waitForExistence(timeout: 8))
+        if isDuo {
+            XCTAssertTrue(settings.exists)
+            XCTAssertTrue(settings.isHittable, "The account control must survive results replacing the browse view")
+        }
+        capture(app, "Search account on populated results - \(accessibility)")
+
+        // Reproduce the reported real app-switch lifecycle, not just changing
+        // content inside the search tab. Keep the app and its search alive.
+        let otherApp = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        // Duo can report multiple apps as runningForeground. Read the app's
+        // own toolbar reattachment generation, rather than inferring a scene
+        // transition from a process-level foreground state.
+        let previousGeneration = isDuo ? settings.value as? String : nil
+        if isDuo {
+            XCTAssertTrue(previousGeneration?.hasPrefix("Search resume ") == true)
+        }
+        XCUIDevice.shared.press(.home)
+        otherApp.activate()
+        XCTAssertTrue(otherApp.wait(for: .runningForeground, timeout: 10))
+        if !isDuo {
+            XCTAssertNotEqual(app.state, .runningForeground)
+        }
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "Fixture", "Returning must preserve the active search")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture")).firstMatch.waitForExistence(timeout: 8))
+        capture(app, "Search account after switching apps - \(accessibility)")
+
+        if isDuo {
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            let resumed = NSPredicate(format: "value BEGINSWITH %@ AND value != %@",
+                                      "Search resume ", previousGeneration ?? "")
+            expectation(for: resumed, evaluatedWith: settings)
+            waitForExpectations(timeout: 8)
+            XCTAssertTrue(settings.isHittable, "Account must remain tappable after returning to active search")
+            XCTAssertTrue(accountGlyphHasContrast(settings.screenshot().image),
+                          "Original account glyph must stay visible after app switch")
+            settings.tap()
+            let close = app.buttons["Close Settings"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5), "Settings must open after returning to active Duo search")
+            close.tap()
+        }
+        if app.keyboards.firstMatch.exists || !settings.exists || (field.value as? String) == "Fixture" {
+            // iOS 27's native X can be unlabeled in the accessibility tree.
+            // The captured regular and Duo layouts both put it immediately
+            // after the search field, sized to the field's own height.
+            let cancel = app.buttons.matching(NSPredicate(
+                format: "label IN %@", ["Cancel", "Cancel Search", "Close", "Dismiss Search"]
+            )).firstMatch
+            if cancel.exists && cancel.isHittable {
+                cancel.tap()
+            } else {
+                XCTAssertTrue(field.exists && field.isHittable)
+                field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                    .withOffset(CGVector(dx: field.frame.height / 2 + 8, dy: 0)).tap()
+            }
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture"))
+                .firstMatch.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.isHittable)
+        capture(app, "Search account after dismissal - \(accessibility)")
+        settings.tap()
+        XCTAssertTrue(app.buttons["Close Settings"].waitForExistence(timeout: 5))
+    }
+
+    /// Inspect the central portion, excluding the glass rim and highlights.
+    /// The original person glyph creates contrasting pixels within the glass.
+    private func accountGlyphHasContrast(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        let size = 32
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        return pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: size, height: size,
+                                          bitsPerComponent: 8, bytesPerRow: size * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size)))
+            var luminances: [Double] = []
+            for y in 9..<23 {
+                for x in 9..<23 {
+                    let index = (y * size + x) * 4
+                    let red = Double(buffer[index])
+                    let green = Double(buffer[index + 1])
+                    let blue = Double(buffer[index + 2])
+                    luminances.append(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+                }
+            }
+            let sorted = luminances.sorted()
+            return sorted[sorted.count * 9 / 10] - sorted[sorted.count / 10] > 70
+        }
     }
 
     @MainActor
@@ -1043,6 +1188,33 @@ final class iWatchUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["unavailable-movie-410032"].firstMatch.exists)
     }
 
+    /// iOS 27.3 can expose the native control as BackButton/Back
+    /// instead of its destination title; unfolded Duo can put it outside
+    /// a navigation bar entirely. Never tap an arbitrary toolbar button.
+    @MainActor
+    private func tapNativeBack(in app: XCUIApplication, to title: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let titled = app.navigationBars.buttons[title]
+        let native = app.buttons.matching(identifier: "BackButton")
+        let existing = native.allElementsBoundByIndex.first(where: { $0.isHittable && $0.isEnabled })
+        let candidate: XCUIElement
+        if let existing {
+            candidate = existing
+        } else if titled.exists && titled.isHittable && titled.isEnabled {
+            candidate = titled
+        } else {
+            XCTAssertTrue(native.firstMatch.waitForExistence(timeout: 5), "Missing native back control for \(title)",
+                          file: file, line: line)
+            guard let visible = native.allElementsBoundByIndex.first(where: { $0.isHittable && $0.isEnabled }) else {
+                XCTFail("Native back control for \(title) is not actionable", file: file, line: line)
+                return
+            }
+            candidate = visible
+        }
+        XCTAssertTrue(candidate.isHittable && candidate.isEnabled, file: file, line: line)
+        candidate.tap()
+    }
+
     @MainActor
     private func dismissCatalogDetail(in app: XCUIApplication, legacyBackTitle: String) {
         if #available(iOS 27.0, *) {
@@ -1246,7 +1418,8 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 5))
         dismissCatalogDetail(in: app, legacyBackTitle: "Watched")
         XCTAssertTrue(collectionPoster.waitForExistence(timeout: 5))
-        app.navigationBars.buttons["Movies"].tap()
+        tapNativeBack(in: app, to: "Movies")
+        XCTAssertTrue(movieTile.waitForExistence(timeout: 5), "Back must return from Watched to the Movies library")
 
         showsTab.tap()
         let continueWatching = app.buttons["UI Test Show, Season 1 Episode 2, Continue Watching"]
@@ -1673,14 +1846,11 @@ final class iWatchUITests: XCTestCase {
             navigation.tap()
             app.buttons[style].tap()
         }
-        func back() {
-            let item = app.navigationBars.buttons["BackButton"]
-            let button = item.exists ? item : app.navigationBars.buttons.firstMatch
-            XCTAssertTrue(button.exists)
-            button.tap()
+        func back(to title: String) {
+            tapNativeBack(in: app, to: title)
         }
         func exitLab() {
-            back()
+            back(to: "Settings")
             let close = app.buttons["Close Settings"]
             XCTAssertTrue(close.waitForExistence(timeout: 5))
             close.tap()
@@ -1691,6 +1861,7 @@ final class iWatchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["transition-lab-sample-poster"].exists)
         let slide = app.switches["transition-lab-slide"]
         XCTAssertTrue(slide.isEnabled)
+        XCTAssertEqual(slide.value as? String, "1", "A fresh UI fixture must start with the default artwork slide")
         setSettingsSwitch(slide, on: true)
         setSettingsSwitch(slide, on: false)
         choose("Zoom")
@@ -1701,7 +1872,7 @@ final class iWatchUITests: XCTestCase {
         movie.tap()
         let movieDetail = app.buttons["Viewing status: Watchlist"]
         XCTAssertTrue(movieDetail.waitForExistence(timeout: 5))
-        back()
+        back(to: "Movies")
         XCTAssertTrue(movie.waitForExistence(timeout: 5))
         XCTAssertTrue(movieDetail.waitForNonExistence(timeout: 5))
 
@@ -1729,7 +1900,7 @@ final class iWatchUITests: XCTestCase {
         service.tap()
         let providerHeader = app.staticTexts["provider-header-name"]
         XCTAssertTrue(providerHeader.waitForExistence(timeout: 5))
-        back()
+        back(to: "Search")
         XCTAssertTrue(service.waitForExistence(timeout: 5))
         XCTAssertTrue(providerHeader.waitForNonExistence(timeout: 5))
 
@@ -1746,7 +1917,15 @@ final class iWatchUITests: XCTestCase {
         banner.tap()
         let markWatched = app.buttons["Mark Watched"]
         XCTAssertTrue(markWatched.waitForExistence(timeout: 5))
-        back()
+        // Restoring Automatic should restore the normal presentation, too.
+        if #available(iOS 27.0, *) {
+            let close = app.buttons["episode-detail-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            XCTAssertTrue(close.isHittable && close.isEnabled)
+            close.tap()
+        } else {
+            back(to: "Shows")
+        }
         XCTAssertTrue(banner.waitForExistence(timeout: 5))
         XCTAssertTrue(markWatched.waitForNonExistence(timeout: 5))
     }

@@ -66,12 +66,15 @@ jobs:
       - name: Boot simulator
         timeout-minutes: 8
         run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
+      # Search regression exercises active query, background/foreground, and Settings tap.
       - name: Run layout smoke checks
         run: |
           mkdir -p work/layout-screenshots
           tests=(
             iWatchUITests/iWatchUITests/testQuickWatchStandard
             iWatchUITests/iWatchUITests/testQuickWatchAccessibility
+            iWatchUITests/iWatchUITests/testLaunchTabsSearchAccountVisibilityStandard
+            iWatchUITests/iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility
           )
           arguments=()
           for test in "${tests[@]}"; do arguments+=("-only-testing:$test"); done

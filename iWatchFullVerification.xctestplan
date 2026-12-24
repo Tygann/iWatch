@@ -1,0 +1,29 @@
+{
+  "configurations": [
+    {
+      "id": "3990BDD8-4D8C-59EA-8BA5-BA3DC5CDA78B",
+      "name": "iWatchFullVerification",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "parallelizable": false,
+      "target": {
+        "containerPath": "container:iWatch.xcodeproj",
+        "identifier": "2F5CA3202E4F9E73005780E0",
+        "name": "iWatchTests"
+      }
+    },
+    {
+      "parallelizable": false,
+      "target": {
+        "containerPath": "container:iWatch.xcodeproj",
+        "identifier": "2F5CA32A2E4F9E73005780E0",
+        "name": "iWatchUITests"
+      }
+    }
+  ],
+  "version": 1
+}
