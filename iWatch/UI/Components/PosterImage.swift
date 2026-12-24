@@ -75,6 +75,23 @@ struct PosterImage: View {
 }
 
 extension View {
+    /// The same glass checkmark everywhere, anchored to the artwork rather than
+    /// the surrounding tile (which can include a caption).
+    func posterWatchedBadge(_ visible: Bool) -> some View {
+        overlay(alignment: .bottomTrailing) {
+            if visible {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .padding(4)
+                    .glassEffect(.regular, in: .circle)
+                    .padding(3)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
     func artworkGlassBorder(cornerRadius: CGFloat) -> some View {
         glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
     }

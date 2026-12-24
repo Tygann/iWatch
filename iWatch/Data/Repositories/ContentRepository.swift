@@ -1,10 +1,84 @@
 import Foundation
+import Observation
+
+/// A small, local-only projection keyed by canonical TMDB identity, not a
+/// poster's title or a Trakt ID. An unknown or incomplete status is unbadged.
+struct PosterWatchSnapshot: Equatable, Sendable {
+    let watchedMovieIDs: Set<Int>
+    let completedShowIDs: Set<Int>
+
+    static let empty = PosterWatchSnapshot(watchedMovieIDs: [], completedShowIDs: [])
+
+    init(watchedMovieIDs: Set<Int>, completedShowIDs: Set<Int>) {
+        self.watchedMovieIDs = watchedMovieIDs
+        self.completedShowIDs = completedShowIDs
+    }
+
+    init(movies: [LibraryMovieItem], shows: [LibraryShowItem]) {
+        watchedMovieIDs = Set(movies.filter(\.isWatched).map(\.id))
+        completedShowIDs = Set(shows.filter {
+            $0.lifecycle == .completed && !$0.needsProgressEnrichment
+        }.map(\.id))
+    }
+
+    func label(for ref: MediaID) -> String? {
+        switch ref.kind {
+        case .movie: watchedMovieIDs.contains(ref.tmdbID) ? "Watched" : nil
+        case .show: completedShowIDs.contains(ref.tmdbID) ? "Completed" : nil
+        default: nil
+        }
+    }
+}
+
+/// All discovery surfaces share a single library snapshot per revision.
+/// A tile that scrolls away cannot cancel another tile's in-flight read.
+@MainActor
+@Observable
+final class PosterWatchState {
+    private var snapshot: (revision: Int, value: PosterWatchSnapshot)?
+    @ObservationIgnored private var request: (revision: Int, task: Task<Void, Never>)?
+
+    func label(for ref: MediaID, revision: Int) -> String? {
+        guard let snapshot, snapshot.revision == revision else { return nil }
+        return snapshot.value.label(for: ref)
+    }
+
+    func refresh(revision: Int, load: @escaping @MainActor () async throws -> PosterWatchSnapshot) async {
+        guard !Task.isCancelled, (snapshot?.revision ?? -1) < revision else { return }
+        if let request {
+            if request.revision == revision {
+                await request.task.value
+                return
+            }
+            guard request.revision < revision else { return }
+            request.task.cancel()
+        }
+        let task = Task<Void, Never> { [weak self] in
+            let value = (try? await load()) ?? .empty
+            guard let self, self.request?.revision == revision, !Task.isCancelled else { return }
+            self.snapshot = (revision, value)
+            self.request = nil
+        }
+        request = (revision, task)
+        await task.value
+    }
+}
+
 
 @MainActor
 final class ContentRepository {
     typealias SupplementaryLoader = @MainActor (MediaID, String) async throws -> MediaSupplementaryDetails
 
     private let library: LibraryRepository
+    let posterWatchState = PosterWatchState()
+
+    func refreshPosterWatchState(revision: Int) async {
+        await posterWatchState.refresh(revision: revision) { [library] in
+            async let movies = library.movieLibraryItems(revision: revision)
+            async let shows = library.showLibrarySnapshot(revision: revision)
+            return try await PosterWatchSnapshot(movies: movies, shows: shows.all)
+        }
+    }
     private let loadSupplementary: SupplementaryLoader
     private static let supplementaryLifetime: TimeInterval = 600
     private static let supplementaryLimit = 24
