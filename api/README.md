@@ -1,5 +1,5 @@
 # iWatch metadata relay
-The iOS client uses `https://iwatch-api.tylerkeegan.com/tmdb/3`. Artwork URLs still go to TMDB's image CDN. Only the exact read-only routes and query combinations used by iWatch are forwarded. Adding a new route to iOS also requires adding it here and testing it.
+The iOS client uses `https://iwatch-api.tylerkeegan.com/tmdb/3`. Artwork URLs still go to TMDB's image CDN. Only the exact read-only routes and query combinations used by iWatch are forwarded. Adding a new route to iOS also requires adding it here and testing it. The existing appended movie-detail request is enriched upstream with movie keywords to identify credit scenes; the client query, access scope, limits, and all other routes are unchanged.
 
 - Validate with `node --test api/src/index.test.mjs`, `git diff --check`, and `wrangler deploy --dry-run --config api/wrangler.jsonc` using Wrangler 4.36 or later.
 - Store the TMDB v3 key only in the Cloudflare `TMDB_API_KEY` secret. Never put it in Git, an app bundle, a CLI argument, or chat. A re-usable provider credential is never required on the new client.

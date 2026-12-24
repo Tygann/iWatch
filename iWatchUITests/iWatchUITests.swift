@@ -1192,6 +1192,32 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_CREDIT_SCENES"]
+        app.launch()
+
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+        let indicator = app.descendants(matching: .any).matching(identifier: "movie-credit-scenes").firstMatch
+        for _ in 0 ..< 4 where !indicator.isHittable { app.swipeUp() }
+        XCTAssertTrue(indicator.waitForExistence(timeout: 8))
+        XCTAssertTrue(indicator.isHittable)
+        XCTAssertEqual(indicator.label, "Mid- and Post-Credits Scenes")
+        capture(app, "Spoiler-free movie credit scenes")
+        dismissCatalogDetail(in: app, legacyBackTitle: "Movies")
+        let watched = app.buttons["Watched"]
+        if !watched.isHittable { app.swipeUp() }
+        watched.tap()
+        let unknownMovie = app.buttons["UI Test Watched Movie"]
+        XCTAssertTrue(unknownMovie.waitForExistence(timeout: 8))
+        unknownMovie.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 8))
+        XCTAssertFalse(indicator.exists)
+    }
+
+    @MainActor
     func testLaunchTabsAndMovieDetail() throws {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_SEEDED_EPISODE_DETAILS"]

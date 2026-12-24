@@ -307,6 +307,16 @@ final class LibraryRepository {
 
     func supplementaryDetails(for id: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_CREDIT_SCENES"), id.kind == .movie,
+           id.tmdbID == 101 || id.tmdbID == 102 {
+            // Exercise the real decoder and mapper without depending on live catalog data.
+            let payload = id.tmdbID == 101
+                ? #"{"keywords":{"keywords":[{"name":"duringcreditsstinger"},{"name":"aftercreditsstinger"}]}}"#
+                : #"{"keywords":{"keywords":[]}}"#
+            let dto = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data(payload.utf8))
+            return TMDbMappers.supplementary(dto, kind: .movie, regionCode: regionCode)
+        }
         if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id.kind == .movie, id.tmdbID == 101 {
             return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
         }
