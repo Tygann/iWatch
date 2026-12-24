@@ -155,7 +155,7 @@ struct SearchView: View {
 private struct SearchViewBody: View {
     @Bindable var model: SearchScreenModel
     @Environment(\.scenePhase) private var scenePhase
-    @State private var wasInBackground = false
+    @State private var wasAwayFromActiveScene = false
     @State private var accountToolbarGeneration = 0
 
     private let featuredStreamingProviderIDs: [Int] = [
@@ -213,27 +213,44 @@ private struct SearchViewBody: View {
                 // Keep one standard item in the same placement as search
                 // changes state. The system moves it to the vertical rail.
                 ToolbarItem(placement: .topBarTrailing) {
-                    AccountSettingsToolbarButton()
-                        .id(accountToolbarGeneration)
+                    searchAccountButton
                 }
                 .axisBehavior(.verticalPreferred)
             } else {
                 ToolbarItem(placement: .primaryAction) {
-                    AccountSettingsToolbarButton()
-                        .id(accountToolbarGeneration)
+                    searchAccountButton
                 }
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                wasInBackground = true
-            } else if phase == .active, wasInBackground {
-                wasInBackground = false
-                // Reattach only the toolbar label/button after a real app
-                // switch. Do not recreate the search model, field or stack.
+            if phase == .inactive || phase == .background {
+                wasAwayFromActiveScene = true
+            } else if phase == .active, wasAwayFromActiveScene {
+                wasAwayFromActiveScene = false
+                // A Duo scene may merely become inactive as another app takes
+                // focus. Reattach just the account item on return in either
+                // case, preserving the query, field and navigation stack.
                 if !model.query.isEmpty { accountToolbarGeneration += 1 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var searchAccountButton: some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_SEARCH_ACCOUNT") {
+            // Expose the real reattachment generation to XCUITest, not a
+            // synthesized lifecycle event. The production button is unchanged.
+            AccountSettingsToolbarButton()
+                .id(accountToolbarGeneration)
+                .accessibilityValue("Search resume \(accountToolbarGeneration)")
+        } else {
+            AccountSettingsToolbarButton().id(accountToolbarGeneration)
+        }
+        #else
+        AccountSettingsToolbarButton().id(accountToolbarGeneration)
+        #endif
     }
 
     // MARK: Trending

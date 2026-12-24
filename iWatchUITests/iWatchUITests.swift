@@ -445,10 +445,19 @@ final class iWatchUITests: XCTestCase {
         // Reproduce the reported real app-switch lifecycle, not just changing
         // content inside the search tab. Keep the app and its search alive.
         let otherApp = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        // Duo can report multiple apps as runningForeground. Read the app's
+        // own toolbar reattachment generation, rather than inferring a scene
+        // transition from a process-level foreground state.
+        let previousGeneration = isDuo ? settings.value as? String : nil
+        if isDuo {
+            XCTAssertTrue(previousGeneration?.hasPrefix("Search resume ") == true)
+        }
         XCUIDevice.shared.press(.home)
         otherApp.activate()
         XCTAssertTrue(otherApp.wait(for: .runningForeground, timeout: 10))
-        XCTAssertNotEqual(app.state, .runningForeground)
+        if !isDuo {
+            XCTAssertNotEqual(app.state, .runningForeground)
+        }
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         XCTAssertTrue(field.waitForExistence(timeout: 8))
@@ -458,6 +467,10 @@ final class iWatchUITests: XCTestCase {
 
         if isDuo {
             XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            let resumed = NSPredicate(format: "value BEGINSWITH %@ AND value != %@",
+                                      "Search resume ", previousGeneration ?? "")
+            expectation(for: resumed, evaluatedWith: settings)
+            waitForExpectations(timeout: 8)
             XCTAssertTrue(settings.isHittable, "Account must remain tappable after returning to active search")
             XCTAssertTrue(accountGlyphHasContrast(settings.screenshot().image),
                           "Original account glyph must stay visible after app switch")

@@ -122,6 +122,9 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("otherApp.activate()", helper)
         self.assertIn("app.activate()", helper)
         self.assertIn("Returning must preserve the active search", helper)
+        self.assertIn("previousGeneration", helper)
+        self.assertIn('value BEGINSWITH %@ AND value != %@', helper)
+        self.assertIn("waitForExpectations(timeout: 8)", helper)
         self.assertIn("Settings must open after returning to active Duo search", helper)
 
     def test_layout_and_only_quick_watch_fixture_run_relevant_pair(self):
