@@ -162,7 +162,6 @@ struct SearchView: View {
 
 private struct SearchViewBody: View {
     @Bindable var model: SearchScreenModel
-    @Environment(\.isSearching) private var isSearching
 
     private let featuredStreamingProviderIDs: [Int] = [
         8,    // Netflix
@@ -207,15 +206,13 @@ private struct SearchViewBody: View {
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
-            // Native search owns the navigation chrome while active. Remove the
-            // entire item, not just its label, so Duo cannot retain empty glass.
-            if !isSearching {
-                if #available(iOS 27.1, *) {
-                    AxisAwareAccountToolbar()
-                } else {
-                    ToolbarItem(placement: .primaryAction) {
-                        AccountSettingsToolbarButton()
-                    }
+            // The stable ZStack keeps the pinned toolbar item's identity
+            // unchanged when browse, empty results, and result grids swap.
+            if #available(iOS 27.1, *) {
+                AxisAwareAccountToolbar()
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    AccountSettingsToolbarButton()
                 }
             }
         }

@@ -54,10 +54,12 @@ struct AccountSettingsToolbarButton: View {
             .buttonStyle(.plain)
         } else {
             settingsButton {
-                Image(systemName: "person.crop.circle.fill")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.primary, .clear)
-                    .scaleEffect(1.5)
+                // The native toolbar already supplies the glass circle.
+                // A single opaque symbol avoids transparent palette layers
+                // disappearing when the pinned toolbar enters search mode.
+                Image(systemName: "person.fill")
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(.primary)
                     .accessibilityHidden(true)
             }
         }

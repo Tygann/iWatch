@@ -1,1 +1,1 @@
-• Fixed the empty Settings button while searching on iPhone Duo. The button returns when you dismiss search.
+• Fixed the Settings icon disappearing during search on iPhone Duo. The account button stays visible and accessible while typing.

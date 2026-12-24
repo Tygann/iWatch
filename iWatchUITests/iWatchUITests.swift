@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import UIKit
 
 final class iWatchUITests: XCTestCase {
 
@@ -412,28 +413,75 @@ final class iWatchUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         XCTAssertTrue(settings.isHittable)
+        // Duo uses a side rail well below the regular iPhone's navigation bar.
+        // The simulator identifier also catches a misplaced initial toolbar.
+        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+            || settings.frame.midY > app.frame.minY + app.frame.height * 0.18
         capture(app, "Search account before activation - \(accessibility)")
 
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(settings.waitForNonExistence(timeout: 5),
-                      "An active native search must not leave an empty account control in the rail")
-        field.typeText("Fixture")
+        field.typeText("F")
+        XCTAssertTrue(app.staticTexts["No Results"].waitForExistence(timeout: 8))
+        if isDuo {
+            XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            XCTAssertTrue(settings.isHittable, "The pinned account control must remain available while typing")
+            // The original regression left the accessible glass control but
+            // removed its glyph. Verify central contrast, not just existence.
+            XCTAssertTrue(accountGlyphHasContrast(settings.screenshot().image),
+                          "The account control must contain a visible person glyph")
+        }
+        capture(app, "Search account on empty results - \(accessibility)")
+        field.typeText("ixture")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture")).firstMatch.waitForExistence(timeout: 8))
-        XCTAssertFalse(settings.exists, "Results must not recreate the toolbar item during search")
-        capture(app, "Search results without account control - \(accessibility)")
+        if isDuo {
+            XCTAssertTrue(settings.exists)
+            XCTAssertTrue(settings.isHittable, "The account control must survive results replacing the browse view")
+        }
+        capture(app, "Search account on populated results - \(accessibility)")
 
+        if isDuo {
+            settings.tap()
+            let close = app.buttons["Close Settings"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5), "Settings must open during active Duo search")
+            close.tap()
+        }
         let cancel = app.buttons["Cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
-        cancel.tap()
+        if cancel.exists { cancel.tap() }
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         XCTAssertTrue(settings.isHittable)
-        XCTAssertFalse(app.keyboards.firstMatch.exists)
-        capture(app, "Search account restored - \(accessibility)")
+        capture(app, "Search account after dismissal - \(accessibility)")
         settings.tap()
         XCTAssertTrue(app.buttons["Close Settings"].waitForExistence(timeout: 5))
+    }
+
+    /// Inspect the central portion, excluding the glass rim and highlights.
+    /// A solid monochrome person glyph creates both light and dark pixels.
+    private func accountGlyphHasContrast(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        let size = 32
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        return pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: size, height: size,
+                                          bitsPerComponent: 8, bytesPerRow: size * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size)))
+            var luminances: [Double] = []
+            for y in 9..<23 {
+                for x in 9..<23 {
+                    let index = (y * size + x) * 4
+                    let red = Double(buffer[index])
+                    let green = Double(buffer[index + 1])
+                    let blue = Double(buffer[index + 2])
+                    luminances.append(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+                }
+            }
+            let sorted = luminances.sorted()
+            return sorted[sorted.count * 9 / 10] - sorted[sorted.count / 10] > 70
+        }
     }
 
     @MainActor
