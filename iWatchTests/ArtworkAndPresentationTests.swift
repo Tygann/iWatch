@@ -830,6 +830,25 @@ struct ArtworkAndPresentationTests {
             let background = try luminance(UIColor.systemBackground.resolvedColor(with: traits))
             #expect((max(foreground, background) + 0.05) / (min(foreground, background) + 0.05) >= 3,
                     "The small glyph must contrast against the opaque neutral fallback")
+            // Check both extremes of the neutral backstop over artwork. The
+            // renderer may blend in linear light or encoded color space; the
+            // visual test separately verifies actual glass-composited pixels.
+            let opacity = PosterBadgeAppearance.watchedBackingOpacity
+            let surface = UIColor.systemBackground.resolvedColor(with: traits)
+            var sr: CGFloat = 0, sg: CGFloat = 0, sb: CGFloat = 0, sa: CGFloat = 0
+            try #require(surface.getRed(&sr, green: &sg, blue: &sb, alpha: &sa))
+            for artwork in [0.0, 1.0] {
+                let linearBlend = background * opacity + artwork * (1 - opacity)
+                let blend = CGFloat(opacity)
+                let underlying = CGFloat(artwork)
+                let encodedBlend = UIColor(red: sr * blend + underlying * (1 - blend),
+                                           green: sg * blend + underlying * (1 - blend),
+                                           blue: sb * blend + underlying * (1 - blend), alpha: 1)
+                for blended in [linearBlend, try luminance(encodedBlend)] {
+                    #expect((max(foreground, blended) + 0.05) / (min(foreground, blended) + 0.05) >= 3,
+                            "The neutral backstop must preserve glyph contrast over extreme artwork")
+                }
+            }
         }
     }
 

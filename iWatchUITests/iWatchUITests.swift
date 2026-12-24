@@ -1489,11 +1489,15 @@ final class iWatchUITests: XCTestCase {
         waitForExpectations(timeout: 8)
         XCTAssertTrue(unwatched.exists)
         XCTAssertNotEqual(unwatched.value as? String, "Watched")
-        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(watched.screenshot().image) ?? 0, 3,
-                                    "The green watched symbol must contrast over bright artwork")
-        XCTAssertNil(watchedGlyphContrast(unwatched.screenshot().image),
-                     "An unwatched poster must not gain a green badge")
         capture(app, "Browse watched poster badge - \(theme) - \(accessibility)")
+        let brightScreenshot = watched.screenshot()
+        let darkUnwatchedScreenshot = unwatched.screenshot()
+        attachPosterContrastProof(brightScreenshot, name: "Bright watched - \(theme) - \(accessibility)")
+        attachPosterContrastProof(darkUnwatchedScreenshot, name: "Dark unwatched - \(theme) - \(accessibility)")
+        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(brightScreenshot.image) ?? 0, 3,
+                                    "The green watched symbol must contrast over bright artwork")
+        XCTAssertNil(watchedGlyphContrast(darkUnwatchedScreenshot.image),
+                     "An unwatched poster must not gain a green badge")
 
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -1519,9 +1523,20 @@ final class iWatchUITests: XCTestCase {
         expectation(for: hasWatchedValue, evaluatedWith: unwatched)
         waitForExpectations(timeout: 8)
         reveal(unwatched, in: app)
-        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(unwatched.screenshot().image) ?? 0, 3,
-                                    "The green watched symbol must contrast over dark artwork")
         capture(app, "Watched history updated - \(theme) - \(accessibility)")
+        let darkWatchedScreenshot = unwatched.screenshot()
+        attachPosterContrastProof(darkWatchedScreenshot, name: "Dark watched - \(theme) - \(accessibility)")
+        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(darkWatchedScreenshot.image) ?? 0, 3,
+                                    "The green watched symbol must contrast over dark artwork")
+    }
+
+    /// Preserve the exact sampled element before asserting, including failures,
+    /// so the rendered material and sample geometry can be independently audited.
+    private func attachPosterContrastProof(_ screenshot: XCUIScreenshot, name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// Crop the existing bottom-right badge within the poster, excluding the

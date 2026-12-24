@@ -102,6 +102,11 @@ struct PosterImage: View {
 /// system semantic green with Apple's higher-contrast trait so the small
 /// status glyph remains readable in both appearances.
 enum PosterBadgeAppearance {
+    /// The glass can follow the local poster’s luminance rather than the app
+    /// appearance. A nearly opaque neutral backstop inside the watched badge
+    /// limits that variation without coloring the glass or sampling artwork.
+    static let watchedBackingOpacity: Double = 0.92
+
     static func usesOpaqueBackground(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
         reduceTransparency || increasedContrast
     }
@@ -113,6 +118,7 @@ enum PosterBadgeAppearance {
 }
 
 private struct PosterBadgeBackground: ViewModifier {
+    var requiresStableSymbolContrast = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -133,6 +139,12 @@ private struct PosterBadgeBackground: ViewModifier {
             content
                 .background { Circle().fill(Color(uiColor: .systemBackground)) }
                 .overlay { Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 1) }
+        } else if requiresStableSymbolContrast {
+            content
+                .background {
+                    Circle().fill(Color(uiColor: .systemBackground).opacity(PosterBadgeAppearance.watchedBackingOpacity))
+                }
+                .glassEffect(.regular, in: .circle)
         } else {
             content.glassEffect(.regular, in: .circle)
         }
@@ -148,7 +160,7 @@ private struct PosterWatchedSymbol: View {
             .font(.system(size: 10, weight: .bold))
             .foregroundStyle(Color(uiColor: PosterBadgeAppearance.watchedSymbolColor(for: traits)))
             .padding(4)
-            .posterBadgeGlass()
+            .posterBadgeGlass(requiresStableSymbolContrast: true)
             .padding(3)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -157,8 +169,8 @@ private struct PosterWatchedSymbol: View {
 
 extension View {
     /// Neutral glass shared by the poster type and watched badges.
-    func posterBadgeGlass() -> some View {
-        modifier(PosterBadgeBackground())
+    func posterBadgeGlass(requiresStableSymbolContrast: Bool = false) -> some View {
+        modifier(PosterBadgeBackground(requiresStableSymbolContrast: requiresStableSymbolContrast))
     }
 
     /// The same green checkmark everywhere, anchored to the artwork rather
