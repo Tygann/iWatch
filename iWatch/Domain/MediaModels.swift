@@ -302,6 +302,11 @@ struct ShowStatusSnapshot: Codable, Equatable, Sendable {
 
     let bucket: Bucket
     let nextAirDate: Date?
+
+    static func isEnded(catalogStatus: String?) -> Bool {
+        let status = (catalogStatus ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ["ended", "canceled", "cancelled"].contains(status)
+    }
 }
 
 struct ShowProgress: Codable, Equatable, Sendable {
@@ -345,9 +350,13 @@ struct ShowProgress: Codable, Equatable, Sendable {
     let mostRecentWatchedSeason: Int?
 
     var watchedReleasedCount: Int? = nil
+    // Older snapshots omit this optional evidence. Fresh readers distinguish
+    // a known provider total from the number of locally cached episodes.
+    var hasVerifiedTotal: Bool? = nil
 
     var isComplete: Bool {
-        remainingReleased == 0 && (totalEpisodes.map { watchedCount >= $0 } ?? false)
+        hasVerifiedTotal != false && remainingReleased == 0
+            && (totalEpisodes.map { $0 > 0 && watchedCount >= $0 } ?? false)
     }
 }
 
@@ -371,6 +380,16 @@ enum ShowLifecycle: Equatable, Sendable {
     case caughtUp
     case completed
     case stopped
+
+    static func resolve(disposition: ShowDisposition, isInWatchlist: Bool,
+                        ended: Bool, progress: ShowProgress?) -> Self {
+        if disposition == .stopped { return .stopped }
+        guard let progress, progress.watchedCount > 0 else {
+            return isInWatchlist ? .watchlisted : .available
+        }
+        if ended && progress.isComplete { return .completed }
+        return progress.remainingReleased == 0 ? .caughtUp : .watching
+    }
 }
 
 // MARK: - Library Items
@@ -425,9 +444,12 @@ nonisolated struct MovieCatalogCalendar: Codable, Equatable, Sendable {
         return checked.year == year && checked.month == month && checked.day == number ? date : nil
     }
 
+    func releaseDay(regionCode: String = Self.currentRegion) -> String? {
+        Self.dayPrefix(publicDaysByRegion[regionCode.uppercased()]) ?? Self.dayPrefix(catalogDay)
+    }
+
     func releaseDate(regionCode: String = Self.currentRegion, timeZone: TimeZone = .current) -> Date? {
-        let local = publicDaysByRegion[regionCode.uppercased()].flatMap { Self.date(for: $0, timeZone: timeZone) }
-        return local ?? catalogDay.flatMap { Self.date(for: $0, timeZone: timeZone) }
+        releaseDay(regionCode: regionCode).flatMap { Self.date(for: $0, timeZone: timeZone) }
     }
 }
 
@@ -477,6 +499,13 @@ nonisolated struct MovieCatalogReleaseEvidence: Codable, Equatable {
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         let parts = utc.dateComponents([.month, .day], from: date)
         return !((parts.month == 12 && parts.day == 31) || (parts.month == 1 && parts.day == 1))
+    }
+
+    /// Library, detail and reminders use the same regional civil day. A
+    /// legacy year is not a confirmed date.
+    func verifiedDate(cachedDate: Date?, stored: String?) -> Date? {
+        releaseCalendar?.releaseDate()
+            ?? (Self.hasUsableDay(date: cachedDate, stored: stored) ? cachedDate : nil)
     }
 
     static func preservingDay(_ cached: Date?, fromTraktYear year: Int?, calendar: Calendar = .current) -> Date? {
@@ -636,13 +665,8 @@ struct LibraryShowItem: Codable, Identifiable, Equatable, Sendable {
     var id: Int { mediaID.id }
 
     var lifecycle: ShowLifecycle {
-        if disposition == .stopped { return .stopped }
-        if progress.watchedCount == 0 {
-            return isInWatchlist ? .watchlisted : .available
-        }
-        if status.bucket == .ended && progress.isComplete { return .completed }
-        if progress.remainingReleased == 0 { return .caughtUp }
-        return .watching
+        ShowLifecycle.resolve(disposition: disposition, isInWatchlist: isInWatchlist,
+                              ended: status.bucket == .ended, progress: progress)
     }
 }
 
@@ -666,7 +690,7 @@ struct ShowLibrarySnapshot: Equatable, Sendable {
         let startOfToday = calendar.startOfDay(for: referenceDate)
         comingUp = items
             .filter {
-                guard $0.disposition == .active else { return false }
+                guard $0.disposition == .active, $0.status.bucket != .ended else { return false }
                 guard let nextAirDate = $0.status.nextAirDate else { return false }
                 return calendar.startOfDay(for: nextAirDate) >= startOfToday
             }

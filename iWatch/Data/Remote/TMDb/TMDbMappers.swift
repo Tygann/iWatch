@@ -173,8 +173,12 @@ enum TMDbMappers {
 //            releaseYear: dto.releaseDate.flatMap { String($0.prefix(4)) }
         )
         return MovieDetails(common: common, runtimeMinutes: dto.runtime, statusRaw: dto.status,
-                            releaseCalendar: .init(catalogDay: MovieCatalogCalendar.dayPrefix(dto.releaseDate),
-                                                   publicDaysByRegion: moviePublicReleaseDays(dto.releaseDates)))
+                            releaseCalendar: movieCalendar(dto))
+    }
+
+    static func movieCalendar(_ dto: TMDbMovieDetailsDTO) -> MovieCatalogCalendar {
+        .init(catalogDay: MovieCatalogCalendar.dayPrefix(dto.releaseDate),
+              publicDaysByRegion: moviePublicReleaseDays(dto.releaseDates))
     }
 
     /// A premiere is type 1, not necessarily open for public viewing.

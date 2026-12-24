@@ -205,6 +205,12 @@ struct ReleaseNotificationPolicyTests {
             name: "Upcoming",
             airDate: future
         ))
+        context.insert(EpisodeRecord(showTMDbID: 7, tmdbID: 703, seasonNumber: 1, episodeNumber: 3,
+                                     name: "Exact time only", airedAt: future))
+        context.insert(WatchlistRecord(mediaID: .init(kind: .show, id: 9), isInWatchlist: true))
+        context.insert(MediaRecord(kind: .show, tmdbID: 9, title: "Canceled Show", statusRaw: "Canceled"))
+        context.insert(EpisodeRecord(showTMDbID: 9, tmdbID: 901, seasonNumber: 1, episodeNumber: 1,
+                                     name: "Stale canceled schedule", airDate: future))
         context.insert(EpisodeRecord(
             showTMDbID: 7,
             tmdbID: 702,
@@ -236,7 +242,46 @@ struct ReleaseNotificationPolicyTests {
             .releaseNotificationSnapshot()
 
         #expect(snapshot.movies.map(\.mediaID) == [movieID])
-        #expect(snapshot.episodes.map(\.episode.tmdbID) == [701])
+        #expect(Set(snapshot.episodes.map(\.episode.tmdbID)) == [701, 703])
+    }
+
+    @Test
+    func movieRemindersUseRegionalDayAndExcludeCancelledAndYearOnlyItems() async throws {
+        let persistence = try Persistence(inMemory: true, cloudKitDatabase: ModelConfiguration.CloudKitDatabase.none)
+        let context = persistence.makeContext()
+        let calendar = utcCalendar
+        let reference = date(2026, 12, 24, 12, 0, calendar: calendar)
+        let future = date(2027, 1, 1, 12, 0, calendar: calendar)
+        let staleLater = date(2027, 2, 10, 12, 0, calendar: calendar)
+        let regional = MovieCatalogCalendar(catalogDay: "2027-02-10", publicDaysByRegion: [MovieCatalogCalendar.currentRegion: "2026-12-18"])
+        let upcoming = MovieCatalogCalendar(catalogDay: "2026-12-01", publicDaysByRegion: [MovieCatalogCalendar.currentRegion: "2026-12-25"])
+        let cases: [(Int, Date, MovieCatalogReleaseEvidence)] = [
+            (1, staleLater, .init(hasVerifiedDay: true, providerStatus: "Released", releaseCalendar: regional)),
+            (2, future, .init(hasVerifiedDay: false, providerStatus: "Planned")),
+            (3, staleLater, .init(hasVerifiedDay: true, providerStatus: "Canceled")),
+            (4, date(2026, 12, 1, 12, 0, calendar: calendar), .init(hasVerifiedDay: true, providerStatus: "Released", releaseCalendar: upcoming))
+        ]
+        for (id, date, evidence) in cases {
+            context.insert(WatchlistRecord(mediaID: .init(kind: .movie, id: id), isInWatchlist: true))
+            context.insert(MediaRecord(kind: .movie, tmdbID: id, title: "Fixture", releaseDate: date, statusRaw: evidence.stored))
+        }
+        try context.save()
+        let snapshot = try await LibrarySnapshotReader(persistence: persistence).releaseNotificationSnapshot(referenceDate: reference)
+        #expect(snapshot.movies.map(\.mediaID.tmdbID) == [4])
+        let release = try #require(snapshot.movies.first?.releaseDate)
+        let expected = try #require(upcoming.releaseDate())
+        #expect(Calendar.current.isDate(release, inSameDayAs: expected))
+    }
+
+    @Test
+    func morningOfEpisodeUsesLocalExactAirtimeRatherThanNominalDate() {
+        let calendar = utcCalendar
+        let nominal = date(2026, 8, 12, 0, 0, calendar: calendar)
+        let actual = date(2026, 8, 11, 20, 0, calendar: calendar)
+        let snapshot = ReleaseNotificationSnapshot(movies: [], episodes: [episode(airDate: nominal, airedAt: actual)])
+        let result = ReleaseNotificationPolicy.notifications(from: snapshot, episodesEnabled: true, moviesEnabled: false,
+            timing: .morningOf, now: date(2026, 8, 10, 12, 0, calendar: calendar), calendar: calendar)
+        #expect(result.first?.fireDate == date(2026, 8, 11, 9, 0, calendar: calendar))
     }
 
     private var utcCalendar: Calendar {

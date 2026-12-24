@@ -47,10 +47,16 @@ function providerDiscover(path, q) {
       ...(q.has("page") ? { page: (v) => page.test(v) } : {}),
     });
   }
-  const gte = dateKey + ".gte";
-  const lte = dateKey + ".lte";
+  const regionalMovie = path === "/discover/movie" && q.has("region");
+  const rangeKey = regionalMovie ? "release_date" : dateKey;
+  const gte = rangeKey + ".gte";
+  const lte = rangeKey + ".lte";
   if (!exactly(q, {
     ...provider, sort_by: exact(dateKey + ".desc"),
+    ...(regionalMovie ? {
+      region: (v) => region.test(v) && v === q.get("watch_region"),
+      with_release_type: exact("2|3|4|5|6"),
+    } : {}),
     [gte]: (v) => dateValue(v) !== null,
     [lte]: (v) => dateValue(v) !== null,
   })) return false;
@@ -63,8 +69,11 @@ function rules(path, q) {
     page: (v) => page.test(v),
     include_adult: exact("false"),
   });
+  if (/^\/movie\/(now_playing|upcoming)$/.test(path)) {
+    return q.size === 0 || exactly(q, { region: (v) => region.test(v) });
+  }
   if (/^\/trending\/(movie|tv|all)\/(day|week)$/.test(path) ||
-      /^\/(movie\/(popular|top_rated|now_playing|upcoming)|tv\/(popular|top_rated|on_the_air))$/.test(path) ||
+      /^\/(movie\/(popular|top_rated)|tv\/(popular|top_rated|on_the_air))$/.test(path) ||
       seasonPath.test(path)) return q.size === 0;
   if (/^\/collection\/[1-9][0-9]{0,9}$/.test(path)) return q.size === 0;
   if (/^\/movie\/[1-9][0-9]{0,9}\/recommendations$/.test(path)) return q.size === 0;

@@ -1030,7 +1030,7 @@ final class LibraryRepository {
                 )
             }
             .sorted {
-                ($0.airDate ?? .distantFuture) < ($1.airDate ?? .distantFuture)
+                ($0.airedAt ?? $0.airDate ?? .distantFuture) < ($1.airedAt ?? $1.airDate ?? .distantFuture)
             }
             .first
             .map {
@@ -1058,7 +1058,8 @@ final class LibraryRepository {
             nextEpisode: next,
             nextUpcomingEpisode: nextUpcoming,
             mostRecentWatchedSeason: mostRecentWatchedSeason,
-            watchedReleasedCount: released.count - remaining.count
+            watchedReleasedCount: released.count - remaining.count,
+            hasVerifiedTotal: media?.totalEpisodes.map { $0 > 0 } ?? false
         )
     }
 
@@ -1539,13 +1540,11 @@ final class LibraryRepository {
     }
 
     private func mapShowStatus(_ record: MediaRecord?) -> ShowStatusSnapshot {
-        let status = (record?.statusRaw ?? "").lowercased().replacingOccurrences(of: " ", with: "")
+        let ended = ShowStatusSnapshot.isEnded(catalogStatus: record?.statusRaw)
+        if ended { return .init(bucket: .ended, nextAirDate: nil) }
         let nextAirDate = record?.nextAirDate
 
         let bucket: ShowStatusSnapshot.Bucket = {
-            if status.contains("ended") || status.contains("canceled") || status.contains("cancelled") {
-                return .ended
-            }
             if let nextAirDate,
                Calendar.current.startOfDay(for: nextAirDate) >= Calendar.current.startOfDay(for: Date()) {
                 return .airing
