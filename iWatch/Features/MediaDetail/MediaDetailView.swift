@@ -55,6 +55,7 @@ final class MediaDetailScreenModel {
     var watchedEpisodeKeys: Set<String> = []
     var showDisposition: ShowDisposition = .active
     var remainingReleasedEpisodes = 0
+    private var showProgressSnapshot: ShowProgress?
     var nextEpisode: ShowProgress.NextEpisode?
     var nextUpcomingEpisode: ShowProgress.NextEpisode?
     var mostRecentWatchedSeason: Int?
@@ -259,6 +260,7 @@ final class MediaDetailScreenModel {
             do {
                 let progress = try await libraryRepository.showProgress(for: ref)
                 guard !Task.isCancelled else { return }
+                showProgressSnapshot = progress
                 watchedEpisodeKeys = progress.watchedEpisodeKeys
                 remainingReleasedEpisodes = progress.remainingReleased
                 nextEpisode = progress.nextEpisode
@@ -266,6 +268,7 @@ final class MediaDetailScreenModel {
                 mostRecentWatchedSeason = progress.mostRecentWatchedSeason
             } catch {
                 guard !Task.isCancelled, !error.isCancelled else { return }
+                showProgressSnapshot = nil
                 watchedEpisodeKeys = []
                 remainingReleasedEpisodes = 0
                 nextEpisode = nil
@@ -382,17 +385,20 @@ final class MediaDetailScreenModel {
             if isMovieWatched { return "Watched" }
             return "Watchlist"
         case .show:
-            if showDisposition == .stopped { return "Stopped" }
-            if watchedEpisodeKeys.isEmpty {
-                return "Watchlist"
+            let ended: Bool
+            if case let .loaded(.show(show)) = loadState {
+                ended = ShowStatusSnapshot.isEnded(catalogStatus: show.status)
+            } else {
+                ended = false
             }
-            if case let .loaded(.show(show)) = loadState,
-               show.status?.localizedCaseInsensitiveContains("ended") == true,
-               remainingReleasedEpisodes == 0,
-               show.totalEpisodes.map({ watchedEpisodeKeys.count >= $0 }) == true {
-                return "Completed"
+            switch ShowLifecycle.resolve(disposition: showDisposition, isInWatchlist: isInWatchlist,
+                                         ended: ended, progress: showProgressSnapshot) {
+            case .available, .watchlisted: return "Watchlist"
+            case .watching: return "Watching"
+            case .caughtUp: return "Caught Up"
+            case .completed: return "Completed"
+            case .stopped: return "Stopped"
             }
-            return remainingReleasedEpisodes == 0 ? "Caught Up" : "Watching"
         default:
             return "Watchlist"
         }

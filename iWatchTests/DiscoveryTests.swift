@@ -52,6 +52,92 @@ struct DiscoveryTests {
 
         #expect(items.map(\.title) == ["First Show", "Second Movie"])
         #expect(items.map(\.kind) == [.show, .movie])
+        // TMDB IDs overlap across media types; same-kind duplicates must not.
+        let movie = SearchItem(id: 1, kind: .movie, title: "Movie", posterPath: nil, year: nil)
+        let show = SearchItem(id: 1, kind: .show, title: "Show", posterPath: nil, year: nil)
+        let duplicate = SearchItem(id: 1, kind: .movie, traktID: 100, title: "Movie duplicate", posterPath: nil, year: nil)
+        #expect(SearchItem.unique([movie, show, duplicate]) == [movie, show])
+    }
+
+    @Test @MainActor
+    func regionalMovieListsCheckFirstPublicReleaseInsteadOfLaterDates() async throws {
+        let today = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!
+        let utc = TimeZone(secondsFromGMT: 0)!
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            let body: String
+            switch url.path {
+            case "/tmdb/3/movie/upcoming", "/tmdb/3/movie/now_playing":
+                #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [.init(name: "region", value: "US")])
+                body = #"{"results":[{"id":1,"title":"Already released","release_date":"2027-01-01"},{"id":2,"title":"Earlier abroad","release_date":"2026-12-01"},{"id":3,"title":"Today"},{"id":4,"title":"Unknown"},{"id":5,"title":"Cancelled"},{"id":6,"title":"Worldwide fallback"},{"id":1,"title":"Duplicate"}]}"#
+            default:
+                let id = try #require(Int(url.lastPathComponent))
+                let status = id == 5 ? "Canceled" : "Released"
+                let global = id == 6 ? "2027-01-02" : ""
+                let dates: String
+                switch id {
+                case 1: dates = #"[{"type":3,"release_date":"2026-12-18"},{"type":4,"release_date":"2027-01-01"}]"#
+                case 2: dates = #"[{"type":1,"release_date":"2026-12-01"},{"type":2,"release_date":"2026-12-05","note":"Film Festival"},{"type":3,"release_date":"2026-12-25"}]"#
+                case 3: dates = #"[{"type":3,"release_date":"2026-12-24"}]"#
+                case 5: dates = #"[{"type":3,"release_date":"2027-01-01"}]"#
+                default: dates = "[]"
+                }
+                body = "{\"id\":\(id),\"title\":\"Fixture\",\"genres\":[],\"status\":\"\(status)\",\"release_date\":\"\(global)\",\"release_dates\":{\"results\":[{\"iso_3166_1\":\"US\",\"release_dates\":\(dates)}]}}"
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        let service = makeDiscoveryService()
+        let upcoming = try await service.discovery(kind: .movie, collection: .upcoming, regionCode: "us", now: today, timeZone: utc)
+        let playing = try await service.discovery(kind: .movie, collection: .nowPlaying, regionCode: "US", now: today, timeZone: utc)
+        #expect(upcoming.map(\.id) == [2, 6])
+        #expect(playing.map(\.id) == [1, 3])
+    }
+
+    @Test @MainActor
+    func discoveryFallbackOnlyForOldRelayAndUsesCanonicalDates() async throws {
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            if url.path == "/tmdb/3/movie/upcoming" && url.query != nil {
+                return (HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil)!,
+                        Data(#"{"error":"invalid_request"}"#.utf8))
+            }
+            let body = url.path == "/tmdb/3/movie/upcoming"
+                ? #"{"results":[{"id":7,"title":"Out Already","release_date":"2027-01-01"}]}"#
+                : #"{"id":7,"title":"Out Already","genres":[],"status":"Released","release_date":"2026-07-31"}"#
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        let now = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!
+        let items = try await makeDiscoveryService().discovery(kind: .movie, collection: .upcoming,
+            regionCode: "US", now: now, timeZone: TimeZone(secondsFromGMT: 0)!)
+        #expect(items.isEmpty)
+    }
+
+    @Test @MainActor
+    func regionalRecentMovieDiscoveryExcludesRereleasesAndFutureDates() async throws {
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            let body: String
+            if url.path == "/tmdb/3/discover/movie" {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                #expect(query.contains(.init(name: "region", value: "GB")))
+                #expect(query.contains(.init(name: "release_date.gte", value: "2026-12-01")))
+                #expect(query.contains(.init(name: "with_release_type", value: "2|3|4|5|6")))
+                body = #"{"results":[{"id":1,"title":"Rerelease"},{"id":2,"title":"First local release"},{"id":3,"title":"Future"}]}"#
+            } else {
+                let id = try #require(Int(url.lastPathComponent))
+                let day = id == 1 ? "2025-01-01" : id == 2 ? "2026-12-02" : "2026-12-25"
+                body = "{\"id\":\(id),\"title\":\"Fixture\",\"genres\":[],\"status\":\"Released\",\"release_date\":\"2025-01-01\",\"release_dates\":{\"results\":[{\"iso_3166_1\":\"GB\",\"release_dates\":[{\"type\":3,\"release_date\":\"\(day)\"}]}]}}"
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        let result = try await makeDiscoveryService().discoverPage(kind: .movie, providerID: 8,
+            offerType: .stream, regionCode: "GB", pageNumber: 1, recent: .init(start: "2026-12-01", end: "2026-12-24"))
+        #expect(result.items.map(\.id) == [2])
+        #expect(result.datedItems.map(\.date) == ["2026-12-02"])
+        #expect(result.nextPage == nil)
     }
 
     @Test
@@ -178,6 +264,7 @@ struct DiscoveryTests {
         let date = Date(timeIntervalSince1970: 1_767_225_600)
         let window = ProviderReleaseWindow.last30Days(now: date, timeZone: TimeZone(secondsFromGMT: 0)!)
         #expect(window == .init(start: "2025-12-03", end: "2026-01-01"))
+        #expect(!ProviderReleaseWindow(start: "2026-02-01", end: "2026-03-01").contains("2026-02-30"))
         MockDiscoveryURLProtocol.handler = { request in
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             #expect(request.url?.path == "/tmdb/3/discover/tv")

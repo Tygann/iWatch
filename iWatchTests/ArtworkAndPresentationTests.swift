@@ -567,6 +567,52 @@ struct ArtworkAndPresentationTests {
     }
 
     @Test
+    func upcomingEpisodeCountdownUsesExactAirtimeAndPreservesDateOnlyToday() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Chicago"))
+        let now = try #require(calendar.date(from: .init(year: 2026, month: 12, day: 24, hour: 12)))
+        let today = calendar.startOfDay(for: now)
+        let earlier = now.addingTimeInterval(-3600)
+        let later = now.addingTimeInterval(3600)
+        #expect(EpisodeAvailability.nextScheduledDay(catalogDay: today,
+            episodes: [(1, today, earlier)], now: now, calendar: calendar) == nil)
+        #expect(EpisodeAvailability.nextScheduledDay(catalogDay: today,
+            episodes: [(1, today, earlier), (1, today, later)], now: now, calendar: calendar) == later)
+        #expect(EpisodeAvailability.nextScheduledDay(catalogDay: today,
+            episodes: [(1, today, nil)], now: now, calendar: calendar) == today)
+        #expect(EpisodeAvailability.nextScheduledDay(catalogDay: nil,
+            episodes: [(0, today, later)], now: now, calendar: calendar) == nil)
+        #expect(EpisodeAvailability.nextScheduledDay(catalogDay: today,
+            episodes: [], now: now, calendar: calendar) == today)
+    }
+
+    @Test
+    func endedAndCancelledSeriesShareLifecycleRulesAndAreNotUpcoming() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let tomorrow = now.addingTimeInterval(86_400)
+        let finished = makeShow(id: 21, bucket: .ended, nextAirDate: tomorrow,
+            nextEpisodeAirDate: nil, watchedCount: 2, remainingReleased: 0, totalEpisodes: 2)
+        let partial = makeShow(id: 22, bucket: .ended, nextAirDate: tomorrow,
+            nextEpisodeAirDate: now, watchedCount: 1, remainingReleased: 1, totalEpisodes: 2)
+        #expect(ShowStatusSnapshot.isEnded(catalogStatus: "Ended"))
+        #expect(ShowStatusSnapshot.isEnded(catalogStatus: "Cancelled"))
+        #expect(ShowStatusSnapshot.isEnded(catalogStatus: "Canceled"))
+        #expect(!ShowStatusSnapshot.isEnded(catalogStatus: "Returning Series"))
+        #expect(ShowLifecycle.resolve(disposition: .active, isInWatchlist: false,
+                                     ended: true, progress: finished.progress) == .completed)
+        #expect(ShowLifecycle.resolve(disposition: .active, isInWatchlist: false,
+                                     ended: true, progress: partial.progress) == .watching)
+        var inferred = finished.progress
+        inferred.hasVerifiedTotal = false
+        #expect(ShowLifecycle.resolve(disposition: .active, isInWatchlist: false,
+                                     ended: true, progress: inferred) == .caughtUp)
+        let snapshot = ShowLibrarySnapshot(items: [finished, partial], referenceDate: now)
+        #expect(snapshot.comingUp.isEmpty)
+        #expect(snapshot.completed.map(\.id) == [21])
+        #expect(snapshot.continueWatching.map(\.id) == [22])
+    }
+
+    @Test
     func showSnapshotUsesPurposeDrivenOrdering() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let items = [

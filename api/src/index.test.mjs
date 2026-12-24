@@ -143,6 +143,31 @@ test("accepts bounded regional provider pages and release windows", async () => 
     }
   }
 });
+test("permits only bounded regional movie discovery and preserves legacy queries", async () => {
+  const { calls, handler } = fixture();
+  for (const path of ["/movie/now_playing", "/movie/upcoming"]) {
+    for (const query of ["", "?region=US", "?region=GB"]) {
+      assert.equal((await handler(req("/tmdb/3" + path + query), env)).status, 200);
+    }
+    for (const query of ["?region=usa", "?region=US&page=501", "?region=US&region=GB", "?api_key=example"]) {
+      assert.equal((await handler(req("/tmdb/3" + path + query), env)).status, 400);
+    }
+  }
+  const filters = "include_adult=false&watch_region=US&with_watch_providers=8&with_watch_monetization_types=buy";
+  const regional = "sort_by=primary_release_date.desc&region=US&with_release_type=2%7C3%7C4%7C5%7C6&release_date.gte=2026-12-01&release_date.lte=2026-12-24";
+  assert.equal((await handler(req("/tmdb/3/discover/movie?" + filters + "&" + regional), env)).status, 200);
+  assert.equal(calls.at(-1).url.searchParams.get("region"), "US");
+  for (const invalid of [
+    regional.replace("region=US", "region=GB"),
+    regional.replace("2%7C3%7C4%7C5%7C6", "1"),
+    regional.replace("2026-12-24", "2027-01-01"),
+    regional + "&page=2",
+  ]) {
+    assert.equal((await handler(req("/tmdb/3/discover/movie?" + filters + "&" + invalid), env)).status, 400, invalid);
+  }
+  assert.equal((await handler(req("/tmdb/3/discover/tv?" + filters + "&" + regional), env)).status, 400);
+  assert.equal(calls.length, 7);
+});
 test("rejects unknown, unbounded or invalid provider discovery parameters", async () => {
   const { calls, handler } = fixture();
   const filters = "include_adult=false&watch_region=US&with_watch_providers=8&with_watch_monetization_types=buy";
