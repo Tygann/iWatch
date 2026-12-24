@@ -79,7 +79,22 @@ final class LibraryRepository {
 
     // MARK: Discovery
 
+    #if DEBUG
+    private var watchedPosterFixture: [SearchItem]? {
+        guard ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+              ProcessInfo.processInfo.arguments.contains("UITEST_WATCHED_POSTERS") else { return nil }
+        return [
+            .init(id: 101, kind: .movie, title: "Fixture Unwatched Movie", posterPath: nil, year: "2024"),
+            .init(id: 102, kind: .movie, title: "Fixture Watched Movie", posterPath: nil, year: "2022"),
+            .init(id: 202, kind: .show, title: "Fixture Partial Show", posterPath: nil, year: "2023")
+        ]
+    }
+    #endif
+
     func search(query: String) async throws -> [SearchItem] {
+        #if DEBUG
+        if let watchedPosterFixture { return watchedPosterFixture }
+        #endif
         let items = try await tmdb.search(query: query)
         try cacheSearchItems(items)
         return items
@@ -92,6 +107,9 @@ final class LibraryRepository {
     }
 
     func mixedTrending() async throws -> [SearchItem] {
+        #if DEBUG
+        if let watchedPosterFixture { return watchedPosterFixture }
+        #endif
         let items = try await tmdb.mixedTrending()
         try cacheSearchItems(items)
         return items
@@ -108,7 +126,10 @@ final class LibraryRepository {
     }
 
     func watchProviders(regionCode: String) async throws -> [DiscoveryProvider] {
-        try await tmdb.watchProviders(regionCode: regionCode)
+        #if DEBUG
+        if watchedPosterFixture != nil { return [] }
+        #endif
+        return try await tmdb.watchProviders(regionCode: regionCode)
     }
 
     func discover(

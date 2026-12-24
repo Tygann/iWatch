@@ -1066,6 +1066,11 @@ final class iWatchUITests: XCTestCase {
         let first = app.buttons["movie-recommendation-part-102"]
         for _ in 0 ..< 6 where !first.isHittable { app.swipeUp() }
         XCTAssertTrue(first.isHittable)
+        expectation(for: NSPredicate(format: "label CONTAINS %@", ", Watched"), evaluatedWith: first)
+        waitForExpectations(timeout: 5)
+        let unwatched = app.buttons["movie-recommendation-part-103"]
+        XCTAssertTrue(unwatched.exists)
+        XCTAssertFalse(unwatched.label.contains(", Watched"))
         XCTAssertTrue(app.staticTexts["movie-recommendations-heading"].exists)
         XCTAssertFalse(app.staticTexts["movie-collection-heading"].exists)
         XCTAssertFalse(app.buttons["movie-collection-metric"].exists)
@@ -1189,6 +1194,53 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(closeButton.isHittable)
         closeButton.tap()
         XCTAssertTrue(sibling.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_WATCHED_POSTERS"]
+        app.launch()
+        let search = app.tabBars.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+
+        func poster(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        let watched = poster("Fixture Watched Movie")
+        let unwatched = poster("Fixture Unwatched Movie")
+        let partialShow = poster("Fixture Partial Show")
+        let hasWatchedValue = NSPredicate(format: "value == %@", "Watched")
+        XCTAssertTrue(watched.waitForExistence(timeout: 8))
+        expectation(for: hasWatchedValue, evaluatedWith: watched)
+        waitForExpectations(timeout: 8)
+        XCTAssertTrue(unwatched.exists)
+        XCTAssertNotEqual(unwatched.value as? String, "Watched")
+        capture(app, "Browse watched poster badge")
+
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Fixture")
+        XCTAssertTrue(partialShow.waitForExistence(timeout: 8))
+        expectation(for: hasWatchedValue, evaluatedWith: watched)
+        waitForExpectations(timeout: 5)
+        XCTAssertNotEqual(partialShow.value as? String, "Completed")
+        XCTAssertNotEqual(unwatched.value as? String, "Watched")
+        capture(app, "Search watched poster badge")
+        unwatched.tap()
+        let status = app.buttons["Viewing status: Watchlist"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        status.tap()
+        let mark = app.buttons["Mark as Watched"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 5))
+        mark.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 8))
+        dismissCatalogDetail(in: app, legacyBackTitle: "Search")
+        XCTAssertTrue(unwatched.waitForExistence(timeout: 8))
+        expectation(for: hasWatchedValue, evaluatedWith: unwatched)
+        waitForExpectations(timeout: 8)
     }
 
     @MainActor
