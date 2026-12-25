@@ -325,9 +325,9 @@ final class LibraryRepository {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id == 88 {
             return .init(name: "Fixture Collection", parts: [
-                .init(id: 102, title: "UI Test Watched Movie", posterPath: nil, releaseDay: "2022-08-12"),
+                .init(id: 102, title: "UI Test Watched Movie", posterPath: "/ui-test-badge-bright.jpg", releaseDay: "2022-08-12"),
                 .init(id: 101, title: "UI Test Movie", posterPath: nil, releaseDay: "2024-03-01"),
-                .init(id: 103, title: "Fixture Future Movie", posterPath: nil, releaseDay: nil)
+                .init(id: 103, title: "Fixture Future Movie", posterPath: "/ui-test-badge-dark.jpg", releaseDay: nil)
             ])
         }
         #endif

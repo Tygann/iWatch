@@ -830,25 +830,25 @@ struct ArtworkAndPresentationTests {
             let background = try luminance(UIColor.systemBackground.resolvedColor(with: traits))
             #expect((max(foreground, background) + 0.05) / (min(foreground, background) + 0.05) >= 3,
                     "The small glyph must contrast against the opaque neutral fallback")
-            // Check both extremes of the neutral backstop over artwork. The
-            // renderer may blend in linear light or encoded color space; the
-            // visual test separately verifies actual glass-composited pixels.
-            let opacity = PosterBadgeAppearance.watchedBackingOpacity
-            let surface = UIColor.systemBackground.resolvedColor(with: traits)
-            var sr: CGFloat = 0, sg: CGFloat = 0, sb: CGFloat = 0, sa: CGFloat = 0
-            try #require(surface.getRed(&sr, green: &sg, blue: &sb, alpha: &sa))
-            for artwork in [0.0, 1.0] {
-                let linearBlend = background * opacity + artwork * (1 - opacity)
-                let blend = CGFloat(opacity)
-                let underlying = CGFloat(artwork)
-                let encodedBlend = UIColor(red: sr * blend + underlying * (1 - blend),
-                                           green: sg * blend + underlying * (1 - blend),
-                                           blue: sb * blend + underlying * (1 - blend), alpha: 1)
-                for blended in [linearBlend, try luminance(encodedBlend)] {
-                    #expect((max(foreground, blended) + 0.05) / (min(foreground, blended) + 0.05) >= 3,
-                            "The neutral backstop must preserve glyph contrast over extreme artwork")
-                }
+            // On normal glass the only additional surface is the glyph-local
+            // black keyline. Require the green to contrast with the keyline
+            // by >= 9:1, guaranteeing at least one 3:1 visible edge over
+            // every possible artwork luminance, not just black or white.
+            let outlined = PosterBadgeAppearance.watchedSymbolColor(for: traits, outlined: true)
+            var or: CGFloat = 0, og: CGFloat = 0, ob: CGFloat = 0, oa: CGFloat = 0
+            try #require(outlined.getRed(&or, green: &og, blue: &ob, alpha: &oa))
+            #expect(og > or && og > ob)
+            let outlinedLuma = try luminance(outlined)
+            let ratio: (Double, Double) -> Double = { (max($0, $1) + 0.05) / (min($0, $1) + 0.05) }
+            #expect(ratio(outlinedLuma, 0) >= 9)
+            for step in 0...100 {
+                let artwork = Double(step) / 100
+                let direct = ratio(outlinedLuma, artwork)
+                let keyed = min(ratio(outlinedLuma, 0), ratio(0, artwork))
+                #expect(max(direct, keyed) >= 3, "A green glyph edge or its neutral keyline must remain distinguishable")
             }
+            #expect(PosterBadgeAppearance.watchedOutlineOffset <= 1)
+
         }
     }
 

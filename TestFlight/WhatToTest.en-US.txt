@@ -1,1 +1,1 @@
-• Fixed the Settings icon disappearing during search on iPhone Duo, including after switching apps. Preserved the original profile placeholder.
+• Refined the watched checkmark on posters to use the same translucent glass as other badges, with a readable green symbol.

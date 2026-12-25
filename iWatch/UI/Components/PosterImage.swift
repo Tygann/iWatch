@@ -54,7 +54,8 @@ struct PosterImage: View {
         // Do not use real posters, network, accounts or image caches in this
         // contrast fixture. Production artwork rendering is unchanged.
         if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
-           ProcessInfo.processInfo.arguments.contains("UITEST_WATCHED_POSTERS"),
+           (ProcessInfo.processInfo.arguments.contains("UITEST_WATCHED_POSTERS") ||
+            ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION")),
            let path, path.hasPrefix("/ui-test-badge-") {
             let colors: [Color] = path == "/ui-test-badge-bright.jpg"
                 ? [Color(red: 0.98, green: 0.91, blue: 0.85), .white]
@@ -102,49 +103,43 @@ struct PosterImage: View {
 /// system semantic green with Apple's higher-contrast trait so the small
 /// status glyph remains readable in both appearances.
 enum PosterBadgeAppearance {
-    /// The glass can follow the local poster’s luminance rather than the app
-    /// appearance. A nearly opaque neutral backstop inside the watched badge
-    /// limits that variation without coloring the glass or sampling artwork.
-    static let watchedBackingOpacity: Double = 0.92
+    /// Outline only the glyph, not the glass surface. One point or less keeps
+    /// the existing mark and badge geometry intact.
+    static let watchedOutlineOffset: CGFloat = 0.75
 
     static func usesOpaqueBackground(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
         reduceTransparency || increasedContrast
     }
 
-    static func watchedSymbolColor(for traits: UITraitCollection) -> UIColor {
-        let highContrast = UITraitCollection(accessibilityContrast: .high)
-        return UIColor.systemGreen.resolvedColor(with: UITraitCollection(traitsFrom: [traits, highContrast]))
-    }
-}
-
-private struct PosterBadgeBackground: ViewModifier {
-    var requiresStableSymbolContrast = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private var useOpaqueBackground: Bool {
+    static func usesOpaqueMaterial(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("UITEST_MODE"), arguments.contains("UITEST_WATCHED_POSTERS"),
            arguments.contains("UITEST_POSTER_BADGE_ACCESSIBILITY") { return true }
         #endif
-        return PosterBadgeAppearance.usesOpaqueBackground(
-            reduceTransparency: reduceTransparency, increasedContrast: contrast == .increased
-        )
+        return usesOpaqueBackground(reduceTransparency: reduceTransparency, increasedContrast: increasedContrast)
     }
+
+    static func watchedSymbolColor(for traits: UITraitCollection, outlined: Bool = false) -> UIColor {
+        // On translucent glass the underlying artwork can have any luminance.
+        // Use the bright high-contrast variant with a narrow black keyline,
+        // which remains discernible over both extremes of artwork.
+        let style = outlined ? UITraitCollection(userInterfaceStyle: .dark) : traits
+        let highContrast = UITraitCollection(accessibilityContrast: .high)
+        return UIColor.systemGreen.resolvedColor(with: UITraitCollection(traitsFrom: [style, highContrast]))
+    }
+}
+
+private struct PosterBadgeBackground: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if useOpaqueBackground {
+        if PosterBadgeAppearance.usesOpaqueMaterial(reduceTransparency: reduceTransparency, increasedContrast: contrast == .increased) {
             content
                 .background { Circle().fill(Color(uiColor: .systemBackground)) }
                 .overlay { Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 1) }
-        } else if requiresStableSymbolContrast {
-            content
-                .background {
-                    Circle().fill(Color(uiColor: .systemBackground).opacity(PosterBadgeAppearance.watchedBackingOpacity))
-                }
-                .glassEffect(.regular, in: .circle)
         } else {
             content.glassEffect(.regular, in: .circle)
         }
@@ -153,14 +148,37 @@ private struct PosterBadgeBackground: ViewModifier {
 
 private struct PosterWatchedSymbol: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var outline: Bool {
+        !PosterBadgeAppearance.usesOpaqueMaterial(reduceTransparency: reduceTransparency, increasedContrast: contrast == .increased)
+    }
+
+    private var checkmark: some View {
+        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+    }
 
     var body: some View {
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        Image(systemName: "checkmark")
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(Color(uiColor: PosterBadgeAppearance.watchedSymbolColor(for: traits)))
+        let o = PosterBadgeAppearance.watchedOutlineOffset
+        checkmark
+            .foregroundStyle(Color(uiColor: PosterBadgeAppearance.watchedSymbolColor(for: traits, outlined: outline)))
+            .background {
+                if outline {
+                    // The eight offset copies form a symmetric, glyph-local
+                    // keyline without adding a filled disk or a second pill.
+                    ZStack {
+                        ForEach(0..<8, id: \.self) { index in
+                            let angle = Double(index) * .pi / 4
+                            checkmark.foregroundStyle(.black)
+                                .offset(x: o * CGFloat(cos(angle)), y: o * CGFloat(sin(angle)))
+                        }
+                    }
+                }
+            }
             .padding(4)
-            .posterBadgeGlass(requiresStableSymbolContrast: true)
+            .posterBadgeGlass()
             .padding(3)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -169,8 +187,8 @@ private struct PosterWatchedSymbol: View {
 
 extension View {
     /// Neutral glass shared by the poster type and watched badges.
-    func posterBadgeGlass(requiresStableSymbolContrast: Bool = false) -> some View {
-        modifier(PosterBadgeBackground(requiresStableSymbolContrast: requiresStableSymbolContrast))
+    func posterBadgeGlass() -> some View {
+        modifier(PosterBadgeBackground())
     }
 
     /// The same green checkmark everywhere, anchored to the artwork rather

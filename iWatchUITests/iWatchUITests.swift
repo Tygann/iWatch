@@ -1372,10 +1372,17 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testMovieCollectionOpensSiblingAndReturnsToOriginalDetail() throws {
+        try verifyMovieCollectionWatchedPosters(navigateSibling: true)
+    }
+
+    @MainActor
+    private func verifyMovieCollectionWatchedPosters(navigateSibling: Bool) throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the shared crossfade cover") }
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_COLLECTION"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_COLLECTION", "-appTheme", "2"]
+        XCUIDevice.shared.orientation = .portrait
         app.launch()
+        defer { app.terminate() }
         let original = app.buttons["UI Test Movie"]
         XCTAssertTrue(original.waitForExistence(timeout: 8))
         original.tap()
@@ -1400,6 +1407,17 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(unwatched.label.contains("TBA"))
         XCTAssertFalse(unwatched.label.contains(", Watched"))
         capture(app, "Movie collection title and poster badges")
+        XCTAssertTrue(app.frame.contains(watchedBadgeScreenCrop(sibling)),
+                      "Collection watched crop must be fully visible before measuring it")
+        XCTAssertTrue(app.frame.contains(watchedBadgeScreenCrop(unwatched)),
+                      "Collection unwatched crop must be fully visible before measuring it")
+        let collectionWatched = sibling.screenshot()
+        attachPosterContrastProof(collectionWatched, name: "Collection bright watched poster")
+        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(collectionWatched.image) ?? 0, 3,
+                                    "The shared glass watched mark must contrast in the actual collection")
+        XCTAssertNil(watchedGlyphContrast(unwatched.screenshot().image),
+                     "Collection unwatched poster must not gain a green mark")
+        guard navigateSibling else { return }
         sibling.tap()
 
         let destination = app.staticTexts["UI Test Watched Movie"]
@@ -1454,10 +1472,11 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
-    func testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory() {
+    func testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory() throws {
         for (theme, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
             verifyDiscoveryWatchedPosterBadges(theme: theme, accessibility: accessibility)
         }
+        try verifyMovieCollectionWatchedPosters(navigateSibling: false)
     }
 
     @MainActor
@@ -1599,6 +1618,7 @@ final class iWatchUITests: XCTestCase {
                 return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
             }
             var glyph: [Double] = [], neutral: [Double] = []
+            var glyphPixels: [(Int, Int)] = [], keylineCandidates: [(Int, Int, Double)] = []
             for y in 0..<size {
                 for x in 0..<size {
                     let i = (y * size + x) * 4
@@ -1607,14 +1627,34 @@ final class iWatchUITests: XCTestCase {
                     let luma = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
                     if distance < 13, g - r > 22, g - b > 16 {
                         glyph.append(luma)
+                        glyphPixels.append((x, y))
                     } else if distance >= 10 && distance <= 15 && g - r < 16 && g - b < 16 {
                         neutral.append(luma)
+                    }
+                    if distance < 13, max(r, max(g, b)) - min(r, min(g, b)) < 32, luma < 0.08 {
+                        keylineCandidates.append((x, y, luma))
                     }
                 }
             }
             guard glyph.count >= 12, neutral.count >= 20 else { return nil }
             let fg = glyph.sorted()[glyph.count / 2], bg = neutral.sorted()[neutral.count / 2]
-            return (max(fg, bg) + 0.05) / (min(fg, bg) + 0.05)
+            func ratio(_ a: Double, _ b: Double) -> Double {
+                (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            }
+            let direct = ratio(fg, bg)
+            // The green stroke may meet a narrow neutral keyline before the
+            // glass. Prove this edge using actual adjacent pixels, not an
+            // arbitrary dark patch in the surrounding poster or badge.
+            let localKeyline = keylineCandidates.filter { candidate in
+                glyphPixels.contains { point in
+                    let dx = point.0 - candidate.0, dy = point.1 - candidate.1
+                    return dx * dx + dy * dy <= 9
+                }
+            }.map { $0.2 }.sorted()
+            guard localKeyline.count >= 12 else { return direct }
+            let key = localKeyline[localKeyline.count / 2]
+            let keyed = min(ratio(fg, key), ratio(key, bg))
+            return max(direct, keyed)
         }
     }
 
