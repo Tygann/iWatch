@@ -19,7 +19,9 @@
         "iWatchUITests/testQuickWatchStandard()",
         "iWatchUITests/testQuickWatchAccessibility()",
         "iWatchUITests/testLaunchTabsSearchAccountVisibilityStandard()",
-        "iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility()"
+        "iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility()",
+        "iWatchUITests/testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory()",
+        "iWatchUITests/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown()"
       ]
     }
   ],

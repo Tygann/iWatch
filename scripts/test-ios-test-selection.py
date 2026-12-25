@@ -394,8 +394,12 @@ class AppleVerificationPlanTests(unittest.TestCase):
         targets = self.plan_targets(self.LAYOUT_PLAN)
         self.assertEqual(set(targets), {"iWatchUITests"})
         workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
-        array = workflow.split("tests=(\n", 1)[1].split(")", 1)[0]
-        selectors = [line.strip().split("/") for line in array.splitlines() if line.strip()]
+        # Preserve the four existing layout cases AND the two independently
+        # selected visual cases. Apple may run just the Duo layout action;
+        # the regular full-suite action covers all six without duplication.
+        arrays = [workflow.split(marker, 1)[1].split(")", 1)[0]
+                  for marker in ("tests=(\n", "visual_tests=(\n")]
+        selectors = [line.strip().split("/") for array in arrays for line in array.splitlines() if line.strip()]
         self.assertTrue(all(len(parts) == 3 and parts[0] == UI for parts in selectors))
         expected = {f"{suite}/{method}()" for _, suite, method in selectors}
         actual = targets[UI]["selectedTests"]
