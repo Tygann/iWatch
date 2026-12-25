@@ -1523,11 +1523,48 @@ final class iWatchUITests: XCTestCase {
         expectation(for: hasWatchedValue, evaluatedWith: unwatched)
         waitForExpectations(timeout: 8)
         reveal(unwatched, in: app)
+        // A partially reachable tile is not necessarily an entirely visible
+        // poster. On folded Duo at accessibility text sizes, the native
+        // keyboard can cover exactly the badge region after returning from
+        // detail. Keep the search results and submit the search using the
+        // real keyboard return action before sampling any occluded pixels.
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists && keyboard.frame.intersects(watchedBadgeScreenCrop(unwatched)) {
+            capture(app, "Keyboard occludes watched crop - \(theme) - \(accessibility)")
+            let searchKey = keyboard.descendants(matching: .any).matching(NSPredicate(
+                format: "label ==[c] %@ OR identifier ==[c] %@", "Search", "Search"
+            )).firstMatch
+            if searchKey.exists && searchKey.isHittable {
+                searchKey.tap()
+            } else {
+                field.typeText("\n")
+            }
+            let keyboardDismissed = keyboard.waitForNonExistence(timeout: 5)
+            capture(app, "Search submitted after watched update - \(theme) - \(accessibility)")
+            XCTAssertTrue(keyboardDismissed,
+                          "Submit the native search to uncover the poster without clearing its query")
+        }
+        XCTAssertEqual(field.value as? String, "Fixture", "The active search must be preserved")
+        XCTAssertTrue(unwatched.waitForExistence(timeout: 5))
+        XCTAssertEqual(unwatched.value as? String, "Watched", "The updated poster must remain watched in search")
+        let badgeCrop = watchedBadgeScreenCrop(unwatched)
+        XCTAssertTrue(app.frame.contains(badgeCrop), "The full watched badge crop must be visible on screen")
+        XCTAssertFalse(keyboard.exists && keyboard.frame.intersects(badgeCrop),
+                       "Do not measure a badge through an occluding keyboard")
         capture(app, "Watched history updated - \(theme) - \(accessibility)")
         let darkWatchedScreenshot = unwatched.screenshot()
         attachPosterContrastProof(darkWatchedScreenshot, name: "Dark watched - \(theme) - \(accessibility)")
         XCTAssertGreaterThanOrEqual(watchedGlyphContrast(darkWatchedScreenshot.image) ?? 0, 3,
                                     "The green watched symbol must contrast over dark artwork")
+    }
+
+    /// The same 18pt crop used by the pixel sampler, in screen coordinates.
+    /// Captions may extend the accessibility element below the poster.
+    @MainActor
+    private func watchedBadgeScreenCrop(_ element: XCUIElement) -> CGRect {
+        let frame = element.frame
+        let posterHeight = min(frame.height, frame.width * 1.5)
+        return CGRect(x: frame.maxX - 21, y: frame.minY + posterHeight - 21, width: 18, height: 18)
     }
 
     /// Preserve the exact sampled element before asserting, including failures,
