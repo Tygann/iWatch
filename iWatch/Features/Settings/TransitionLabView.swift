@@ -42,6 +42,13 @@ enum ArtworkNavigationStyle: String, CaseIterable, Identifiable {
 
     func allowsArtworkSlide(reduceMotion: Bool) -> Bool { self == .automatic && !reduceMotion }
 
+    /// Plain Browse lists have no matched artwork source. Automatic uses the
+    /// app's crossfade where supported; an explicit Zoom still falls back to
+    /// native stack navigation, and Reduce Motion keeps system behavior.
+    func usesBrowseListCrossfade(reduceMotion: Bool, crossFadeSupported: Bool) -> Bool {
+        crossFadeSupported && !reduceMotion && (self == .automatic || self == .crossFade)
+    }
+
     static var crossFadeSupported: Bool {
         if #available(iOS 27.0, *) { return true }
         return false

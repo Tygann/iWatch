@@ -99,14 +99,9 @@ struct PosterImage: View {
     }
 }
 
-/// Keep icon tint independent of the neutral badge material. Resolve the
-/// system semantic green with Apple's higher-contrast trait so the small
-/// status glyph remains readable in both appearances.
+/// Keep semantic icon color independent of the shared neutral glass.
+/// Higher contrast is reserved for the existing accessibility fallback.
 enum PosterBadgeAppearance {
-    /// Outline only the glyph, not the glass surface. One point or less keeps
-    /// the existing mark and badge geometry intact.
-    static let watchedOutlineOffset: CGFloat = 0.75
-
     static func usesOpaqueBackground(reduceTransparency: Bool, increasedContrast: Bool) -> Bool {
         reduceTransparency || increasedContrast
     }
@@ -120,13 +115,10 @@ enum PosterBadgeAppearance {
         return usesOpaqueBackground(reduceTransparency: reduceTransparency, increasedContrast: increasedContrast)
     }
 
-    static func watchedSymbolColor(for traits: UITraitCollection, outlined: Bool = false) -> UIColor {
-        // On translucent glass the underlying artwork can have any luminance.
-        // Use the bright high-contrast variant with a narrow black keyline,
-        // which remains discernible over both extremes of artwork.
-        let style = outlined ? UITraitCollection(userInterfaceStyle: .dark) : traits
+    static func watchedSymbolColor(for traits: UITraitCollection, accessible: Bool) -> UIColor {
+        guard accessible else { return UIColor.systemGreen.resolvedColor(with: traits) }
         let highContrast = UITraitCollection(accessibilityContrast: .high)
-        return UIColor.systemGreen.resolvedColor(with: UITraitCollection(traitsFrom: [style, highContrast]))
+        return UIColor.systemGreen.resolvedColor(with: UITraitCollection(traitsFrom: [traits, highContrast]))
     }
 }
 
@@ -151,32 +143,14 @@ private struct PosterWatchedSymbol: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var outline: Bool {
-        !PosterBadgeAppearance.usesOpaqueMaterial(reduceTransparency: reduceTransparency, increasedContrast: contrast == .increased)
-    }
-
-    private var checkmark: some View {
-        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-    }
-
     var body: some View {
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        let o = PosterBadgeAppearance.watchedOutlineOffset
-        checkmark
-            .foregroundStyle(Color(uiColor: PosterBadgeAppearance.watchedSymbolColor(for: traits, outlined: outline)))
-            .background {
-                if outline {
-                    // The eight offset copies form a symmetric, glyph-local
-                    // keyline without adding a filled disk or a second pill.
-                    ZStack {
-                        ForEach(0..<8, id: \.self) { index in
-                            let angle = Double(index) * .pi / 4
-                            checkmark.foregroundStyle(.black)
-                                .offset(x: o * CGFloat(cos(angle)), y: o * CGFloat(sin(angle)))
-                        }
-                    }
-                }
-            }
+        let accessible = PosterBadgeAppearance.usesOpaqueMaterial(
+            reduceTransparency: reduceTransparency, increasedContrast: contrast == .increased
+        )
+        Image(systemName: "checkmark")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(Color(uiColor: PosterBadgeAppearance.watchedSymbolColor(for: traits, accessible: accessible)))
             .padding(4)
             .posterBadgeGlass()
             .padding(3)
