@@ -99,6 +99,118 @@ jobs:
             -derivedDataPath work/DerivedData -parallel-testing-enabled NO \
             -resultBundlePath work/Visual.xcresult "${arguments[@]}"
           python3 -B scripts/verify-xcresult-tests.py work/Visual.xcresult "${visual_tests[@]}"
+      # Record only the synthetic standard Browse transition fixture on each
+      # simulator; keep the six existing layout cases and use the same build.
+      - name: Verify and record Browse list transitions
+        timeout-minutes: 12
+        run: |
+          mkdir -p work/browse-transition-proof
+          video=work/browse-transition-proof/browse-transitions.mp4
+          limit=work/browse-transition-proof/recording-limit
+          MAX_VIDEO_BYTES=41943040
+          STOP_VIDEO_BYTES=33554432
+          MAX_VIDEO_SECONDS=240
+          # The Duo simulator has two LCDs. Its XCTest screenshots are
+          # 1398×2034, corresponding to primary LCD display 1. Recording
+          # without a display selection fails before the test even begins.
+          display=()
+          if [ "$SIMULATOR_NAME" = "iPhone Duo" ]; then display=(--display=1); fi
+          # Ensure recording starts from the same isolated synthetic fixture,
+          # rather than whatever another test last displayed on the simulator.
+          xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.tyler.iWatch \
+            UITEST_MODE UITEST_PROVIDER_HEADER UITEST_DISCOVERY_CROSSFADE \
+            UITEST_SEARCH_ACCOUNT UITEST_BROWSE_LIST_TRANSITIONS
+          printf 'BROWSE_RECORDING_START %s\n' "$(date +%s)"
+          xcrun simctl io "$SIMULATOR_ID" recordVideo --codec=h264 "${display[@]}" "$video" &
+          recorder=$!
+          (
+            started=$(date +%s)
+            while kill -0 "$recorder" 2>/dev/null; do
+              elapsed=$(( $(date +%s) - started ))
+              size=0
+              if [ -f "$video" ]; then size=$(stat -f%z "$video"); fi
+              if [ "$elapsed" -ge "$MAX_VIDEO_SECONDS" ] || [ "$size" -ge "$STOP_VIDEO_BYTES" ]; then
+                touch "$limit"
+                kill -INT "$recorder" 2>/dev/null || true
+                exit 0
+              fi
+              sleep 5
+            done
+          ) &
+          watcher=$!
+          stop_recording() {
+            kill "$watcher" 2>/dev/null || true
+            wait "$watcher" 2>/dev/null || true
+            kill -INT "$recorder" 2>/dev/null || true
+            wait "$recorder" 2>/dev/null || true
+          }
+          trap stop_recording EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          test=iWatchUITests/iWatchUITests/testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationStandard
+          set +e
+          xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath work/DerivedData -parallel-testing-enabled NO \
+            -resultBundlePath work/BrowseStandard.xcresult "-only-testing:$test"
+          result=$?
+          set -e
+          # A recorder that died before the test completed cannot prove the transitions.
+          if ! kill -0 "$recorder" 2>/dev/null; then touch "$limit"; fi
+          stop_recording
+          printf 'BROWSE_RECORDING_END %s\n' "$(date +%s)"
+          trap - EXIT INT TERM
+          if [ -s "$video" ] && [ "$(stat -f%z "$video")" -gt "$MAX_VIDEO_BYTES" ]; then
+            rm -f "$video"
+            echo "::error::Browse transition recording exceeded the hard byte limit."
+            exit 1
+          fi
+          # Keep a bounded partial clip for diagnosis, but it cannot be a
+          # passing proof if the recorder died early or reached its soft cap.
+          if [ ! -s "$video" ] || [ -f "$limit" ]; then
+            echo "::error::Browse transition recording is missing or incomplete."
+            exit 1
+          fi
+          if [ "$result" -ne 0 ]; then exit "$result"; fi
+          python3 -B scripts/verify-xcresult-tests.py work/BrowseStandard.xcresult "$test"
+      - name: Verify Browse list transitions at accessibility text size
+        timeout-minutes: 12
+        run: |
+          test=iWatchUITests/iWatchUITests/testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationAccessibility
+          xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath work/DerivedData -parallel-testing-enabled NO \
+            -resultBundlePath work/BrowseAccessibility.xcresult "-only-testing:$test"
+          python3 -B scripts/verify-xcresult-tests.py work/BrowseAccessibility.xcresult "$test"
+      - name: Upload bounded synthetic Browse transition recording
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browse-transition-${{ matrix.device }}
+          path: work/browse-transition-proof/*.mp4
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Export Browse transition test attachments
+        if: ${{ !cancelled() && hashFiles('work/BrowseStandard.xcresult/Info.plist') != '' }}
+        run: |
+          mkdir -p work/browse-transition-proof/standard
+          xcrun xcresulttool export attachments --path work/BrowseStandard.xcresult --output-path work/browse-transition-proof/standard
+          if [ -f work/BrowseAccessibility.xcresult/Info.plist ]; then
+            mkdir -p work/browse-transition-proof/accessibility
+            xcrun xcresulttool export attachments --path work/BrowseAccessibility.xcresult --output-path work/browse-transition-proof/accessibility
+          fi
+      - name: Upload Browse transition diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browse-transition-diagnostics-${{ matrix.device }}
+          path: |
+            work/browse-transition-proof/standard/*.png
+            work/browse-transition-proof/standard/manifest.json
+            work/browse-transition-proof/accessibility/*.png
+            work/browse-transition-proof/accessibility/manifest.json
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Export UI test attachments
         if: ${{ !cancelled() && hashFiles('work/Layout.xcresult/Info.plist') != '' }}
         run: |

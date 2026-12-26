@@ -28,6 +28,8 @@ LAYOUT_SMOKE_METHODS = (
     "testLaunchTabsSearchAccountVisibilityStandard", "testLaunchTabsSearchAccountVisibilityAccessibility",
     "testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
     "testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+    "testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationStandard",
+    "testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationAccessibility",
 )
 QUICK_WATCH_HELPER = re.compile(
     r"^    private func verifyQuickWatch\(accessibility: Bool\) \{\n(?:(?!^    \}).*\n)+^    \}\n",

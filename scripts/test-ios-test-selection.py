@@ -118,6 +118,8 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
             f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
             f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+            f"{UI}/{UI}/testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationStandard",
+            f"{UI}/{UI}/testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationAccessibility",
         })
 
     def test_search_account_layout_checks_exercise_foreground_resume(self):
@@ -146,6 +148,82 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("detail-metadata-strip", source)
         self.assertIn('XCTAssertFalse(indicator.exists)', source)
 
+    def test_browse_crossfade_recording_is_bounded_and_preserves_layout_cases(self):
+        workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
+        for name in (
+            "testQuickWatchStandard", "testQuickWatchAccessibility",
+            "testLaunchTabsSearchAccountVisibilityStandard", "testLaunchTabsSearchAccountVisibilityAccessibility",
+            "testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
+            "testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+            "testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationStandard",
+            "testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationAccessibility",
+        ):
+            self.assertIn(f"iWatchUITests/iWatchUITests/{name}", workflow)
+        self.assertIn("recordVideo --codec=h264", workflow)
+        self.assertIn("UITEST_SEARCH_ACCOUNT UITEST_BROWSE_LIST_TRANSITIONS", workflow)
+        self.assertIn("MAX_VIDEO_BYTES=41943040", workflow)
+        self.assertIn("STOP_VIDEO_BYTES=33554432", workflow)
+        self.assertIn("display=(--display=1)", workflow)
+        self.assertIn('recordVideo --codec=h264 "${display[@]}"', workflow)
+        self.assertIn("Export Browse transition test attachments", workflow)
+        self.assertIn("browse-transition-diagnostics-", workflow)
+        self.assertIn("work/browse-transition-proof/standard/*.png", workflow)
+        self.assertIn("work/browse-transition-proof/accessibility/*.png", workflow)
+        self.assertIn('if [ ! -s "$video" ] || [ -f "$limit" ]; then', workflow)
+        self.assertIn("MAX_VIDEO_SECONDS=240", workflow)
+        self.assertIn("retention-days: 1", workflow)
+        self.assertIn("trap stop_recording EXIT", workflow)
+        self.assertIn("work/BrowseStandard.xcresult", workflow)
+        self.assertIn("work/BrowseAccessibility.xcresult", workflow)
+        self.assertIn("BROWSE_RECORDING_START", workflow)
+        self.assertIn("BROWSE_RECORDING_END", workflow)
+        source = (ROOT / UI / "iWatchUITests.swift").read_text()
+        helper = source.split("private func verifyBrowseListNavigation(accessibility: Bool)", 1)[1]
+        for phase in ("route-start", "push-start", "push-settled", "cancel-swipe-start",
+                      "cancel-swipe-released", "cancel-swipe-settled", "complete-swipe-start",
+                      "complete-swipe-released", "complete-swipe-settled",
+                      "repeat-push-start", "repeat-push-settled", "back-start", "back-settled", "route-end"):
+            self.assertIn(f'mark("{phase}")', helper)
+        self.assertIn("BROWSE_RETURN_FAILURE", helper)
+        self.assertIn('assertReturn("complete-swipe")', helper)
+        self.assertIn('assertReturn("back")', helper)
+        self.assertIn("XCTAssertTrue(returned, title)", helper)
+        self.assertIn("XCTAssertTrue(destination.waitForNonExistence(timeout: 5), title)", helper)
+        category = (ROOT / "iWatch/Features/Browse/CategoryView.swift").read_text()
+        self.assertIn("UITEST_BROWSE_DISCOVERY_RECOVERY", category)
+        self.assertIn("UITEST_BROWSE_LIST_TRANSITIONS", category)
+        self.assertIn("self.init(kind: kind, loadCollection:", category)
+        self.assertIn("func loadPending()", category)
+        self.assertIn("func retry(_ collection:", category)
+
+    def test_browse_fade_uses_only_the_native_route_pair(self):
+        search = (ROOT / "iWatch/Features/Browse/SearchView.swift").read_text()
+        bridge = (ROOT / "iWatch/Features/Browse/BrowseListTransitionBridge.swift").read_text()
+        native_tests = (ROOT / "iWatchTests/BrowseListTransitionBridgeTests.swift").read_text()
+        self.assertIn(".navigationDestination(item: $browseRoute)", search)
+        self.assertIn("guard browseRoute == nil", search)
+        self.assertIn("browseTransition.arm(routeID: route.id)", search)
+        self.assertEqual(search.count("BrowseListTransitionReader(bridge:"), 1)
+        self.assertNotIn(".fullScreenCover", search)
+        self.assertNotIn(".navigationTransition(.crossFade)", search)
+        self.assertIn("fromVC === origin", bridge)
+        self.assertIn("fromVC === destination, toVC === origin", bridge)
+        self.assertIn("!interactivePop(navigationController)", bridge)
+        self.assertIn("navigation.interactivePopGestureRecognizer", bridge)
+        self.assertIn("navigation.interactiveContentPopGestureRecognizer", bridge)
+        self.assertIn("navigation.delegate === self", bridge)
+        self.assertIn("navigation.delegate = originalDelegate", bridge)
+        self.assertNotIn(".isEnabled =", bridge)
+        self.assertNotIn("fullScreenCover", bridge)
+        self.assertNotIn("CGAffineTransform", bridge)
+        for name in ("onlyMatchedNoninteractivePairFadesAndNativeSwipeIsForwarded",
+                     "reduceMotionAndInterruptedRouteUseOriginalDelegate",
+                     "completeNativePopAndReaderTeardownRestoreDelegateWithoutStealingReplacement",
+                     "nestedDelegateCanTemporarilyOwnStackWithoutLosingForwarding",
+                     "unusedArmExpiresAndRestoresTheOriginalDelegate",
+                     "forwardsOriginalOrientationPreference"):
+            self.assertIn(f"func {name}(", native_tests)
+
     def test_layout_and_only_quick_watch_fixture_run_relevant_pair(self):
         self.update(".github/workflows/iphone-layout.yml")
         source = Path(f"{UI}/{UI}.swift")
@@ -160,6 +238,8 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
             f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
             f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+            f"{UI}/{UI}/testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationStandard",
+            f"{UI}/{UI}/testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationAccessibility",
         })
 
     def test_layout_with_an_unrelated_ui_fixture_change_remains_full(self):

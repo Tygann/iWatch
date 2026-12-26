@@ -51,6 +51,19 @@ final class BrowseCategoryModel {
             })
             return
         }
+        if arguments.contains("UITEST_MODE"), arguments.contains("UITEST_BROWSE_LIST_TRANSITIONS") {
+            // Use the current independent rail loader, not a second state path.
+            // These fixtures never request the live catalog or mutate the library.
+            self.init(kind: kind, loadCollection: { collection, _ in
+                let first = DiscoveryCollection.collections(for: kind).first
+                let noun = kind == .movie ? "Movie" : "Show"
+                let items = collection == first
+                    ? [SearchItem(id: 101, kind: kind, title: "Browse Fixture " + noun,
+                                  posterPath: nil, year: "2024")] : []
+                return .init(items: items, unresolvedCount: 0)
+            })
+            return
+        }
         #endif
         self.init(kind: kind, loadCollection: { collection, progress in
             try await repository.discoveryRail(kind: kind, collection: collection, onProgress: progress)

@@ -157,6 +157,10 @@ private struct SearchViewBody: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var wasAwayFromActiveScene = false
     @State private var accountToolbarGeneration = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(ArtworkNavigationStyle.storageKey) private var navigationStyle: ArtworkNavigationStyle = .automatic
+    @State private var browseRoute: BrowseListRoute?
+    @State private var browseTransition = BrowseListTransitionBridge()
 
     private let featuredStreamingProviderIDs: [Int] = [
         8,    // Netflix
@@ -187,7 +191,7 @@ private struct SearchViewBody: View {
                                 .font(.title2.bold())
                                 .padding(.horizontal)
 
-                            BrowseGrid()
+                            BrowseGrid { kind in openBrowse(.category(kind)) }
                                 .padding(.horizontal)
                         }
                         .padding(.bottom, 16)
@@ -197,6 +201,24 @@ private struct SearchViewBody: View {
             } else {
                 resultsSection
             }
+        }
+        .navigationDestination(item: $browseRoute) { route in
+            switch route.destination {
+            case let .trending(items):
+                ScopedDiscoveryGrid(title: "Trending", items: items)
+            case .services:
+                ProviderBrowseView()
+            case let .category(kind):
+                BrowseCategoryView(kind: kind)
+            }
+        }
+        .background {
+            BrowseListTransitionReader(bridge: browseTransition)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .onChange(of: browseRoute?.id) { _, id in
+            browseTransition.validate(routeID: id)
         }
         .navigationTitle("Search")
         .toolbarTitleDisplayMode(.inlineLarge)
@@ -231,6 +253,7 @@ private struct SearchViewBody: View {
                 // focus. Reattach just the account item on return in either
                 // case, preserving the query, field and navigation stack.
                 if !model.query.isEmpty { accountToolbarGeneration += 1 }
+                browseTransition.validate(routeID: browseRoute?.id)
             }
         }
     }
@@ -251,6 +274,18 @@ private struct SearchViewBody: View {
         #else
         AccountSettingsToolbarButton().id(accountToolbarGeneration)
         #endif
+    }
+
+    private func openBrowse(_ destination: BrowseListRoute.Destination) {
+        guard browseRoute == nil else { return }
+        let route = BrowseListRoute(destination: destination)
+        if #available(iOS 27.0, *),
+           navigationStyle.usesBrowseListCrossfade(reduceMotion: reduceMotion, crossFadeSupported: true) {
+            browseTransition.arm(routeID: route.id)
+        }
+        // The existing SwiftUI NavigationStack still owns navigation, native
+        // toolbar Back, and the interactive swipe. Fallback is standard push.
+        browseRoute = route
     }
 
     // MARK: Trending
@@ -276,9 +311,7 @@ private struct SearchViewBody: View {
     }
 
     private func trendingLink(items: [SearchItem]) -> some View {
-        NavigationLink {
-            ScopedDiscoveryGrid(title: "Trending", items: items)
-        } label: {
+        Button { openBrowse(.trending(items)) } label: {
             HStack(spacing: 6) {
                 Text("Trending")
                     .font(.title3.bold())
@@ -289,6 +322,7 @@ private struct SearchViewBody: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("browse-list-trending")
     }
 
     // MARK: Streaming Services
@@ -298,9 +332,7 @@ private struct SearchViewBody: View {
             let previewProviders = DiscoveryProvider.featuredFirst(model.providers, featuredIDs: featuredStreamingProviderIDs)
 
             VStack(alignment: .leading, spacing: 4) {
-                NavigationLink {
-                    ProviderBrowseView()
-                } label: {
+                Button { openBrowse(.services) } label: {
                     HStack(spacing: 6) {
                         Text("Services")
                             .font(.title3.bold())
@@ -311,6 +343,7 @@ private struct SearchViewBody: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("browse-list-services")
                 .padding(.horizontal)
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -445,10 +478,23 @@ struct SearchCollectionView: View {
     }
 }
 
+/// Use one stable native navigation item for the four Browse list routes.
+private struct BrowseListRoute: Identifiable, Hashable {
+    enum Destination: Hashable {
+        case trending([SearchItem])
+        case services
+        case category(MediaKind)
+    }
+
+    let id = UUID()
+    let destination: Destination
+}
+
 // MARK: - Browse Components
 
 private struct BrowseGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let open: (MediaKind) -> Void
 
     private var columns: [GridItem] {
         if dynamicTypeSize.isAccessibilitySize {
@@ -460,20 +506,22 @@ private struct BrowseGrid: View {
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 12) {
-            NavigationLink { BrowseCategoryView(kind: .movie) } label: {
+            Button { open(.movie) } label: {
                 AppStoreCategoryButton(
                     title: "Movies",
                     symbol: "film",
                     gradient: .appStorePurple
                 )
             }
-            NavigationLink { BrowseCategoryView(kind: .show) } label: {
+            .accessibilityIdentifier("browse-list-movies")
+            Button { open(.show) } label: {
                 AppStoreCategoryButton(
                     title: "Shows",
                     symbol: "tv",
                     gradient: .appStoreBlue
                 )
             }
+            .accessibilityIdentifier("browse-list-shows")
         }
         .buttonStyle(.plain)
     }

@@ -1,1 +1,2 @@
-• Refined the watched checkmark on posters to use the same translucent glass as other badges, with a readable green symbol.
+• Simplified watched poster checkmarks to a clean green symbol with no outline on the shared glass badge.
+• Browse Trending, Services, Movies, and Shows now fade between lists while keeping native Back and swipe navigation.

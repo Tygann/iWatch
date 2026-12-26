@@ -996,8 +996,9 @@ final class iWatchUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         search.tap()
-        let trending = app.buttons["Trending"]
+        let trending = app.buttons["browse-list-trending"]
         XCTAssertTrue(trending.waitForExistence(timeout: 8))
+        XCTAssertTrue(trending.label.contains("Trending"))
         trending.tap()
         let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Trending Fixture")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 8))
@@ -1032,6 +1033,126 @@ final class iWatchUITests: XCTestCase {
         closeProvider.tap()
         XCTAssertTrue(provider.waitForExistence(timeout: 8))
         XCTAssertTrue(search.isHittable)
+    }
+
+    @MainActor
+    func testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationStandard() throws {
+        try verifyBrowseListNavigation(accessibility: false)
+    }
+
+    @MainActor
+    func testLaunchTabsBrowseListCrossfadeKeepsNativeNavigationAccessibility() throws {
+        try verifyBrowseListNavigation(accessibility: true)
+    }
+
+    @MainActor
+    private func verifyBrowseListNavigation(accessibility: Bool) throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires native crossfade support") }
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_DISCOVERY_CROSSFADE",
+                               "UITEST_SEARCH_ACCOUNT", "UITEST_BROWSE_LIST_TRANSITIONS"]
+        if accessibility { app.launchArguments.append("UITEST_ACCESSIBILITY_TEXT") }
+        app.launch()
+
+        let standardSearch = app.tabBars.buttons["Search"]
+        let search = standardSearch.exists ? standardSearch : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let rootSettings = app.buttons["Settings"]
+        XCTAssertTrue(rootSettings.waitForExistence(timeout: 8))
+        let isDuo = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+            || rootSettings.frame.midY > app.frame.minY + app.frame.height * 0.18
+        let routes = [
+            ("trending", "Trending", "Trending Fixture"),
+            ("services", "Services", "Fixture Service"),
+            ("movies", "Movies", "Browse Fixture Movie"),
+            ("shows", "Shows", "Browse Fixture Show"),
+        ]
+        for (identifier, title, fixture) in routes {
+            func mark(_ action: String) {
+                print("BROWSE_TRANSITION \(identifier) \(action) \(Date().timeIntervalSince1970)")
+            }
+            mark("route-start")
+            let source = app.buttons["browse-list-" + identifier]
+            reveal(source, in: app)
+            XCTAssertTrue(source.isHittable)
+            let sourceY = source.frame.midY
+            let destination = app.navigationBars[title]
+            let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", fixture)).firstMatch
+
+            func assertDestination() {
+                XCTAssertTrue(destination.waitForExistence(timeout: 8), title)
+                XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 8), fixture)
+                XCTAssertFalse(source.isHittable, "Only the native destination should be interactive")
+                XCTAssertFalse(app.buttons["movie-detail-close"].exists)
+                XCTAssertFalse(app.buttons["provider-detail-close"].exists)
+            }
+            func assertReturn(_ phase: String) {
+                let returned = source.wait(for: \.isHittable, toEqual: true, timeout: 8)
+                if !returned {
+                    // A failed swipe and a successful pop to an offscreen
+                    // source are distinct: record the actual post-gesture
+                    // hierarchy state and a screenshot before asserting.
+                    let sourceExists = source.exists
+                    let destinationExists = destination.exists
+                    let fixtureExists = item.exists
+                    print("BROWSE_RETURN_FAILURE \(identifier) \(phase) destination=\(destinationExists) source=\(sourceExists) fixture=\(fixtureExists) appFrame=\(app.frame)")
+                    if sourceExists {
+                        print("BROWSE_RETURN_FAILURE_SOURCE_FRAME \(identifier) \(source.frame)")
+                    }
+                    capture(app, "Browse " + title + " " + phase + " return failure")
+                }
+                XCTAssertTrue(returned, title)
+                XCTAssertTrue(destination.waitForNonExistence(timeout: 5), title)
+                XCTAssertLessThanOrEqual(abs(source.frame.midY - sourceY), 48,
+                                         "Returning from a list must preserve the Browse scroll position")
+            }
+
+            mark("push-start")
+            source.tap()
+            assertDestination()
+            mark("push-settled")
+            capture(app, "Browse " + title + " destination")
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.48))
+            let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.48))
+            mark("cancel-swipe-start")
+            edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
+            mark("cancel-swipe-released")
+            assertDestination()
+            mark("cancel-swipe-settled")
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.48))
+            mark("complete-swipe-start")
+            edge.press(forDuration: 0.04, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.05)
+            mark("complete-swipe-released")
+            assertReturn("complete-swipe")
+            mark("complete-swipe-settled")
+
+            mark("repeat-push-start")
+            source.tap()
+            assertDestination()
+            mark("repeat-push-settled")
+            mark("back-start")
+            tapNativeBack(in: app, to: "Search")
+            assertReturn("back")
+            mark("back-settled")
+            mark("route-end")
+        }
+
+        let field = app.searchFields.firstMatch
+        for _ in 0..<6 where !field.isHittable { app.swipeDown() }
+        XCTAssertTrue(field.isHittable)
+        field.tap()
+        field.typeText("Fixture")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search Fixture"))
+            .firstMatch.waitForExistence(timeout: 8))
+        // The separate Search account suite verifies the glyph, real app
+        // reactivation, native dismissal and Settings interaction; this check
+        // confirms the four list routes did not break the existing search.
+        if isDuo { XCTAssertTrue(rootSettings.isHittable) }
     }
 
     @MainActor
