@@ -1473,10 +1473,12 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory() throws {
+        // Capture the actual Collection entry point before starting the
+        // independent Browse/Search appearance cases.
+        try verifyMovieCollectionWatchedPosters(navigateSibling: false)
         for (theme, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
             verifyDiscoveryWatchedPosterBadges(theme: theme, accessibility: accessibility)
         }
-        try verifyMovieCollectionWatchedPosters(navigateSibling: false)
     }
 
     @MainActor
@@ -1523,8 +1525,17 @@ final class iWatchUITests: XCTestCase {
         field.tap()
         field.typeText("Fixture")
         XCTAssertTrue(partialShow.waitForExistence(timeout: 8))
-        expectation(for: hasWatchedValue, evaluatedWith: watched)
-        waitForExpectations(timeout: 5)
+        // The native search replaces the discovery poster hierarchy. Query
+        // the new result rather than reusing the previously resolved Browse
+        // element. On folded Duo with accessibility text, a single XCUI
+        // snapshot can take over five seconds during keyboard presentation.
+        // Keep the same exact watched-state predicate, with enough bounded
+        // time for a new snapshot and actual state publication.
+        let searchWatched = poster("Fixture Watched Movie")
+        XCTAssertTrue(searchWatched.waitForExistence(timeout: 8))
+        expectation(for: hasWatchedValue, evaluatedWith: searchWatched)
+        waitForExpectations(timeout: 15)
+        XCTAssertEqual(searchWatched.value as? String, "Watched")
         XCTAssertNotEqual(partialShow.value as? String, "Completed")
         XCTAssertNotEqual(unwatched.value as? String, "Watched")
         capture(app, "Search watched poster badge - \(theme) - \(accessibility)")
