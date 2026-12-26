@@ -278,7 +278,6 @@ private struct SearchViewBody: View {
     private func trendingLink(items: [SearchItem]) -> some View {
         NavigationLink {
             ScopedDiscoveryGrid(title: "Trending", items: items)
-                .modifier(BrowseListNavigationTransition())
         } label: {
             HStack(spacing: 6) {
                 Text("Trending")
@@ -290,7 +289,6 @@ private struct SearchViewBody: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("browse-list-trending")
     }
 
     // MARK: Streaming Services
@@ -302,7 +300,6 @@ private struct SearchViewBody: View {
             VStack(alignment: .leading, spacing: 4) {
                 NavigationLink {
                     ProviderBrowseView()
-                        .modifier(BrowseListNavigationTransition())
                 } label: {
                     HStack(spacing: 6) {
                         Text("Services")
@@ -314,7 +311,6 @@ private struct SearchViewBody: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("browse-list-services")
                 .padding(.horizontal)
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -449,24 +445,6 @@ struct SearchCollectionView: View {
     }
 }
 
-/// Keep ordinary list navigation on its original stack, including native
-/// Back and interactive swipe. Unlike artwork details, a category has no
-/// matched image to move and must not create a full-screen cover.
-private struct BrowseListNavigationTransition: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(ArtworkNavigationStyle.storageKey) private var navigationStyle: ArtworkNavigationStyle = .automatic
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 27.0, *),
-           navigationStyle.usesBrowseListCrossfade(reduceMotion: reduceMotion, crossFadeSupported: true) {
-            content.navigationTransition(.crossFade)
-        } else {
-            content
-        }
-    }
-}
-
 // MARK: - Browse Components
 
 private struct BrowseGrid: View {
@@ -482,28 +460,20 @@ private struct BrowseGrid: View {
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 12) {
-            NavigationLink {
-                BrowseCategoryView(kind: .movie)
-                    .modifier(BrowseListNavigationTransition())
-            } label: {
+            NavigationLink { BrowseCategoryView(kind: .movie) } label: {
                 AppStoreCategoryButton(
                     title: "Movies",
                     symbol: "film",
                     gradient: .appStorePurple
                 )
             }
-            .accessibilityIdentifier("browse-list-movies")
-            NavigationLink {
-                BrowseCategoryView(kind: .show)
-                    .modifier(BrowseListNavigationTransition())
-            } label: {
+            NavigationLink { BrowseCategoryView(kind: .show) } label: {
                 AppStoreCategoryButton(
                     title: "Shows",
                     symbol: "tv",
                     gradient: .appStoreBlue
                 )
             }
-            .accessibilityIdentifier("browse-list-shows")
         }
         .buttonStyle(.plain)
     }

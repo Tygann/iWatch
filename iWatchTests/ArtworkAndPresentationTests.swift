@@ -464,17 +464,6 @@ struct ArtworkAndPresentationTests {
         }
     }
 
-    @Test
-    func browseListCrossfadeRespectsPlatformMotionAndArtworkZoomPreference() {
-        #expect(ArtworkNavigationStyle.automatic.usesBrowseListCrossfade(reduceMotion: false, crossFadeSupported: true))
-        #expect(ArtworkNavigationStyle.crossFade.usesBrowseListCrossfade(reduceMotion: false, crossFadeSupported: true))
-        #expect(!ArtworkNavigationStyle.zoom.usesBrowseListCrossfade(reduceMotion: false, crossFadeSupported: true))
-        for style in ArtworkNavigationStyle.allCases {
-            #expect(!style.usesBrowseListCrossfade(reduceMotion: true, crossFadeSupported: true))
-            #expect(!style.usesBrowseListCrossfade(reduceMotion: false, crossFadeSupported: false))
-        }
-    }
-
     // MARK: Artwork Loading
 
     @Test
