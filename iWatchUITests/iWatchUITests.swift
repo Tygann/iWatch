@@ -1372,11 +1372,11 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testMovieCollectionOpensSiblingAndReturnsToOriginalDetail() throws {
-        try verifyMovieCollectionWatchedPosters(navigateSibling: true)
+        try verifyMovieCollectionWatchedPosters()
     }
 
     @MainActor
-    private func verifyMovieCollectionWatchedPosters(navigateSibling: Bool) throws {
+    private func verifyMovieCollectionWatchedPosters() throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the shared crossfade cover") }
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_COLLECTION", "-appTheme", "2"]
@@ -1416,7 +1416,6 @@ final class iWatchUITests: XCTestCase {
         assertWatchedGlyph(collectionWatched.image, accessible: false, context: "Collection bright artwork")
         XCTAssertNil(watchedGlyphContrast(unwatched.screenshot().image),
                      "Collection unwatched poster must not gain a green mark")
-        guard navigateSibling else { return }
         sibling.tap()
 
         let destination = app.staticTexts["UI Test Watched Movie"]
@@ -1470,14 +1469,21 @@ final class iWatchUITests: XCTestCase {
         XCTAssertFalse(indicator.exists)
     }
 
+    // Give each appearance its own XCTest automation session and teardown.
+    // A multi-launch method repeatedly stalled in unrelated AX queries.
     @MainActor
-    func testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory() throws {
-        // Capture the actual Collection entry point before starting the
-        // independent Browse/Search appearance cases.
-        try verifyMovieCollectionWatchedPosters(navigateSibling: false)
-        for (theme, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
-            verifyDiscoveryWatchedPosterBadges(theme: theme, accessibility: accessibility)
-        }
+    func testLaunchTabsDiscoveryWatchedPosterBadgesLight() {
+        verifyDiscoveryWatchedPosterBadges(theme: "light", accessibility: false)
+    }
+
+    @MainActor
+    func testLaunchTabsDiscoveryWatchedPosterBadgesDark() {
+        verifyDiscoveryWatchedPosterBadges(theme: "dark", accessibility: false)
+    }
+
+    @MainActor
+    func testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility() {
+        verifyDiscoveryWatchedPosterBadges(theme: "dark", accessibility: true)
     }
 
     @MainActor

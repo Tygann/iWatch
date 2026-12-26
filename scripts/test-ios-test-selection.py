@@ -117,7 +117,10 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
             f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
-            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+            f"{UI}/{UI}/testMovieCollectionOpensSiblingAndReturnsToOriginalDetail",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesLight",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesDark",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility",
         })
 
     def test_search_account_layout_checks_exercise_foreground_resume(self):
@@ -136,13 +139,28 @@ class RoutingTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
         source = (ROOT / UI / "iWatchUITests.swift").read_text()
         for name in ("testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
-                     "testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory"):
+                     "testMovieCollectionOpensSiblingAndReturnsToOriginalDetail",
+                     "testLaunchTabsDiscoveryWatchedPosterBadgesLight",
+                     "testLaunchTabsDiscoveryWatchedPosterBadgesDark",
+                     "testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility"):
             self.assertIn(f"iWatchUITests/iWatchUITests/{name}", workflow)
         self.assertIn('[("light", false), ("dark", false), ("dark", true)]', source)
         self.assertIn("work/Visual.xcresult", workflow)
         self.assertIn("visual_tests[@]", workflow)
         self.assertIn("watchedGlyphContrast", source)
         self.assertIn("UITEST_POSTER_BADGE_ACCESSIBILITY", source)
+        for method, theme, accessible in (
+            ("testLaunchTabsDiscoveryWatchedPosterBadgesLight", "light", "false"),
+            ("testLaunchTabsDiscoveryWatchedPosterBadgesDark", "dark", "false"),
+            ("testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility", "dark", "true"),
+        ):
+            body = source.split(f"func {method}() {{", 1)[1].split("\n    }", 1)[0]
+            self.assertIn(f'verifyDiscoveryWatchedPosterBadges(theme: "{theme}", accessibility: {accessible})', body)
+        self.assertIn("try verifyMovieCollectionWatchedPosters()", source)
+        self.assertIn("Collection bright watched poster", source)
+        self.assertIn("Dark watched - ", source)
+        self.assertIn('assertWatchedGlyph(darkWatchedScreenshot.image, accessible: accessibility', source)
+        self.assertIn('XCTAssertEqual(unwatched.value as? String, "Watched"', source)
         self.assertIn("detail-metadata-strip", source)
         self.assertIn('XCTAssertFalse(indicator.exists)', source)
 
@@ -159,7 +177,10 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
             f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
-            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+            f"{UI}/{UI}/testMovieCollectionOpensSiblingAndReturnsToOriginalDetail",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesLight",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesDark",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility",
         })
 
     def test_layout_with_an_unrelated_ui_fixture_change_remains_full(self):
@@ -394,9 +415,9 @@ class AppleVerificationPlanTests(unittest.TestCase):
         targets = self.plan_targets(self.LAYOUT_PLAN)
         self.assertEqual(set(targets), {"iWatchUITests"})
         workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
-        # Preserve the four existing layout cases AND the two independently
-        # selected visual cases. Apple may run just the Duo layout action;
-        # the regular full-suite action covers all six without duplication.
+        # Preserve the baseline four layout cases AND every independently
+        # selected visual case, including each watched appearance and Collection.
+        # Apple may run the Duo layout action; the regular full suite covers all.
         arrays = [workflow.split(marker, 1)[1].split(")", 1)[0]
                   for marker in ("tests=(\n", "visual_tests=(\n")]
         selectors = [line.strip().split("/") for array in arrays for line in array.splitlines() if line.strip()]
