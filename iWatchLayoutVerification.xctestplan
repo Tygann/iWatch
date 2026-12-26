@@ -19,7 +19,12 @@
         "iWatchUITests/testQuickWatchStandard()",
         "iWatchUITests/testQuickWatchAccessibility()",
         "iWatchUITests/testLaunchTabsSearchAccountVisibilityStandard()",
-        "iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility()"
+        "iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility()",
+        "iWatchUITests/testMovieCollectionOpensSiblingAndReturnsToOriginalDetail()",
+        "iWatchUITests/testLaunchTabsDiscoveryWatchedPosterBadgesLight()",
+        "iWatchUITests/testLaunchTabsDiscoveryWatchedPosterBadgesDark()",
+        "iWatchUITests/testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility()",
+        "iWatchUITests/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown()"
       ]
     }
   ],

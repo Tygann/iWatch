@@ -16,7 +16,9 @@ function fixture(status = 200) {
     CLIENT_LIMIT: limits, EDGE_LIMIT: limits,
   };
   const handler = createHandler(async (url, options) => {
-    requests.push([url.href, options.headers.Authorization]);
+    assert.equal(typeof url, "string");
+    assert.equal(options.redirect, "manual");
+    requests.push([url, options.headers.Authorization]);
     return Response.json([], { status });
   }, {
     match: async (key) => saved.get(key)?.clone(),
@@ -63,4 +65,18 @@ test("client and aggregate throttles block a provider call", async () => {
     assert.equal((await handler(req(), env)).status, 429);
     assert.deepEqual(requests, []);
   }
+});
+
+test("error diagnostics are disabled by default and opt-in only emits fixed status", async () => {
+  const { env, handler, requests, cachePuts } = fixture(500);
+  const ordinary = await handler(req(), env);
+  assert.equal(ordinary.status, 502);
+  assert.equal(ordinary.headers.get("x-iwatch-dub-stage"), null);
+  assert.deepEqual(await ordinary.json(), { error: "upstream_error" });
+  const diagnosed = await handler(req(), { ...env, ANIMESCHEDULE_DIAGNOSTICS: "1" });
+  assert.equal(diagnosed.status, 502);
+  assert.equal(diagnosed.headers.get("x-iwatch-dub-stage"), "http-500");
+  assert.deepEqual(await diagnosed.json(), { error: "upstream_error" });
+  assert.equal(requests.length, 2);
+  assert.deepEqual(cachePuts, []);
 });

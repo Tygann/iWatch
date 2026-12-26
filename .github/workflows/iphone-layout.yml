@@ -83,6 +83,25 @@ jobs:
             -derivedDataPath work/DerivedData -parallel-testing-enabled NO \
             -resultBundlePath work/Layout.xcresult "${arguments[@]}"
           python3 -B scripts/verify-xcresult-tests.py work/Layout.xcresult "${tests[@]}"
+      # Keep the prior four-case Apple-native verification scope intact.
+      # These additional appearance checks use the same simulator build.
+      - name: Verify credit and watched appearance
+        timeout-minutes: 12
+        run: |
+          visual_tests=(
+            iWatchUITests/iWatchUITests/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown
+            iWatchUITests/iWatchUITests/testMovieCollectionOpensSiblingAndReturnsToOriginalDetail
+            iWatchUITests/iWatchUITests/testLaunchTabsDiscoveryWatchedPosterBadgesLight
+            iWatchUITests/iWatchUITests/testLaunchTabsDiscoveryWatchedPosterBadgesDark
+            iWatchUITests/iWatchUITests/testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility
+          )
+          arguments=()
+          for test in "${visual_tests[@]}"; do arguments+=("-only-testing:$test"); done
+          xcodebuild test-without-building -project iWatch.xcodeproj -scheme iWatch \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath work/DerivedData -parallel-testing-enabled NO \
+            -resultBundlePath work/Visual.xcresult "${arguments[@]}"
+          python3 -B scripts/verify-xcresult-tests.py work/Visual.xcresult "${visual_tests[@]}"
       - name: Export UI test attachments
         if: ${{ !cancelled() && hashFiles('work/Layout.xcresult/Info.plist') != '' }}
         run: |
@@ -91,11 +110,22 @@ jobs:
             echo "::error::No layout screenshots were recorded."
             exit 1
           fi
+      - name: Export credit and watched appearance proof
+        if: ${{ !cancelled() && hashFiles('work/Visual.xcresult/Info.plist') != '' }}
+        run: |
+          mkdir -p work/layout-screenshots/visual
+          xcrun xcresulttool export attachments --path work/Visual.xcresult --output-path work/layout-screenshots/visual
+          if ! find work/layout-screenshots/visual -type f -iname '*.png' -print -quit | grep -q .; then
+            echo "::error::No credit/watched visual screenshots were recorded."
+            exit 1
+          fi
       - name: Upload layout screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: layout-${{ matrix.device }}
-          path: work/layout-screenshots/*.png
+          path: |
+            work/layout-screenshots/*.png
+            work/layout-screenshots/visual/*.png
           if-no-files-found: ignore
           retention-days: 7

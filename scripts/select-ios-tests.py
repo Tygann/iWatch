@@ -26,6 +26,11 @@ LAYOUT_WORKFLOW = ".github/workflows/iphone-layout.yml"
 LAYOUT_SMOKE_METHODS = (
     "testQuickWatchStandard", "testQuickWatchAccessibility",
     "testLaunchTabsSearchAccountVisibilityStandard", "testLaunchTabsSearchAccountVisibilityAccessibility",
+    "testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
+    "testMovieCollectionOpensSiblingAndReturnsToOriginalDetail",
+    "testLaunchTabsDiscoveryWatchedPosterBadgesLight",
+    "testLaunchTabsDiscoveryWatchedPosterBadgesDark",
+    "testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility",
 )
 QUICK_WATCH_HELPER = re.compile(
     r"^    private func verifyQuickWatch\(accessibility: Bool\) \{\n(?:(?!^    \}).*\n)+^    \}\n",

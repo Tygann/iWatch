@@ -79,7 +79,22 @@ final class LibraryRepository {
 
     // MARK: Discovery
 
+    #if DEBUG
+    private var watchedPosterFixture: [SearchItem]? {
+        guard ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+              ProcessInfo.processInfo.arguments.contains("UITEST_WATCHED_POSTERS") else { return nil }
+        return [
+            .init(id: 101, kind: .movie, title: "Fixture Unwatched Movie", posterPath: "/ui-test-badge-dark.jpg", year: "2024"),
+            .init(id: 102, kind: .movie, title: "Fixture Watched Movie", posterPath: "/ui-test-badge-bright.jpg", year: "2022"),
+            .init(id: 202, kind: .show, title: "Fixture Partial Show", posterPath: nil, year: "2023")
+        ]
+    }
+    #endif
+
     func search(query: String) async throws -> [SearchItem] {
+        #if DEBUG
+        if let watchedPosterFixture { return watchedPosterFixture }
+        #endif
         let items = try await tmdb.search(query: query)
         try cacheSearchItems(items)
         return items
@@ -92,6 +107,9 @@ final class LibraryRepository {
     }
 
     func mixedTrending() async throws -> [SearchItem] {
+        #if DEBUG
+        if let watchedPosterFixture { return watchedPosterFixture }
+        #endif
         let items = try await tmdb.mixedTrending()
         try cacheSearchItems(items)
         return items
@@ -103,12 +121,23 @@ final class LibraryRepository {
         return items
     }
 
+    func discoveryRail(kind: MediaKind, collection: DiscoveryCollection,
+                       onProgress: @escaping @MainActor ([SearchItem]) -> Void) async throws -> DiscoveryRailResult {
+        let result = try await tmdb.discoveryRail(kind: kind, collection: collection, onProgress: onProgress)
+        try Task.checkCancellation()
+        try cacheSearchItems(result.items)
+        return result
+    }
+
     func watchProviders(kind: MediaKind, regionCode: String) async throws -> [DiscoveryProvider] {
         try await tmdb.watchProviders(kind: kind, regionCode: regionCode)
     }
 
     func watchProviders(regionCode: String) async throws -> [DiscoveryProvider] {
-        try await tmdb.watchProviders(regionCode: regionCode)
+        #if DEBUG
+        if watchedPosterFixture != nil { return [] }
+        #endif
+        return try await tmdb.watchProviders(regionCode: regionCode)
     }
 
     func discover(
@@ -296,9 +325,9 @@ final class LibraryRepository {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("UITEST_MOVIE_COLLECTION"), id == 88 {
             return .init(name: "Fixture Collection", parts: [
-                .init(id: 102, title: "UI Test Watched Movie", posterPath: nil, releaseDay: "2022-08-12"),
+                .init(id: 102, title: "UI Test Watched Movie", posterPath: "/ui-test-badge-bright.jpg", releaseDay: "2022-08-12"),
                 .init(id: 101, title: "UI Test Movie", posterPath: nil, releaseDay: "2024-03-01"),
-                .init(id: 103, title: "Fixture Future Movie", posterPath: nil, releaseDay: nil)
+                .init(id: 103, title: "Fixture Future Movie", posterPath: "/ui-test-badge-dark.jpg", releaseDay: nil)
             ])
         }
         #endif
@@ -307,6 +336,20 @@ final class LibraryRepository {
 
     func supplementaryDetails(for id: MediaID, regionCode: String) async throws -> MediaSupplementaryDetails {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_CREDIT_SCENES"), id.kind == .movie,
+           id.tmdbID == 101 || id.tmdbID == 102 {
+            // Exercise the real decoder and mapper without depending on live catalog data.
+            let payload = id.tmdbID == 101
+                ? #"{"keywords":{"keywords":[{"name":"duringcreditsstinger"},{"name":"aftercreditsstinger"}]}}"#
+                : #"{"keywords":{"keywords":[]}}"#
+            let dto = try JSONDecoder.tmdb.decode(TMDbMediaSupplementaryDTO.self, from: Data(payload.utf8))
+            return TMDbMappers.supplementary(dto, kind: .movie, regionCode: regionCode)
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
+           ProcessInfo.processInfo.arguments.contains("UITEST_WATCHED_POSTERS") {
+            return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
+        }
         if ProcessInfo.processInfo.arguments.contains("UITEST_MORE_LIKE_THIS"), id.kind == .movie, id.tmdbID == 101 {
             return .init(credits: [], watchAvailability: nil, certification: nil, videos: [])
         }
@@ -1030,7 +1073,7 @@ final class LibraryRepository {
                 )
             }
             .sorted {
-                ($0.airDate ?? .distantFuture) < ($1.airDate ?? .distantFuture)
+                ($0.airedAt ?? $0.airDate ?? .distantFuture) < ($1.airedAt ?? $1.airDate ?? .distantFuture)
             }
             .first
             .map {
@@ -1058,7 +1101,8 @@ final class LibraryRepository {
             nextEpisode: next,
             nextUpcomingEpisode: nextUpcoming,
             mostRecentWatchedSeason: mostRecentWatchedSeason,
-            watchedReleasedCount: released.count - remaining.count
+            watchedReleasedCount: released.count - remaining.count,
+            hasVerifiedTotal: media?.totalEpisodes.map { $0 > 0 } ?? false
         )
     }
 
@@ -1539,13 +1583,11 @@ final class LibraryRepository {
     }
 
     private func mapShowStatus(_ record: MediaRecord?) -> ShowStatusSnapshot {
-        let status = (record?.statusRaw ?? "").lowercased().replacingOccurrences(of: " ", with: "")
+        let ended = ShowStatusSnapshot.isEnded(catalogStatus: record?.statusRaw)
+        if ended { return .init(bucket: .ended, nextAirDate: nil) }
         let nextAirDate = record?.nextAirDate
 
         let bucket: ShowStatusSnapshot.Bucket = {
-            if status.contains("ended") || status.contains("canceled") || status.contains("cancelled") {
-                return .ended
-            }
             if let nextAirDate,
                Calendar.current.startOfDay(for: nextAirDate) >= Calendar.current.startOfDay(for: Date()) {
                 return .airing

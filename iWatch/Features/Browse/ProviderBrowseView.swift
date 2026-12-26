@@ -285,13 +285,13 @@ private final class ProviderResultsModel {
         let (movie, show) = await (movies, shows)
         guard !Task.isCancelled, request == recentGeneration, requestedFilter == filterID else { return }
         let dated = (movie.page?.datedItems ?? []) + (show.page?.datedItems ?? [])
-        var seen = Set<MediaID>()
+        var seen = Set<String>()
         recentItems = Array(dated.sorted {
             if $0.date != $1.date { return $0.date > $1.date }
             if $0.item.title != $1.item.title { return $0.item.title < $1.item.title }
             if $0.item.kind != $1.item.kind { return $0.item.kind.rawValue < $1.item.kind.rawValue }
             return $0.item.id < $1.item.id
-        }.filter { seen.insert($0.item.mediaID).inserted }.prefix(16).map(\.item))
+        }.filter { seen.insert($0.item.mediaID.stableKey).inserted }.prefix(16).map(\.item))
     }
 
     private func loadBatch(request: UUID, initial: Bool) async {

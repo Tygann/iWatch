@@ -46,8 +46,8 @@ jobs:
             options+=(--base "$PUSH_BASE_SHA")
           fi
           python3 -B scripts/check-committed-config.py "${options[@]}"
-      - name: Test TMDB relay contract
-        run: node --test api/src/index.test.mjs
+      - name: Test metadata relay and anime timetable contracts
+        run: node --test api/src/*.test.mjs
       - name: Test simulator routing
         run: python3 scripts/test-ios-test-selection.py
       - name: Test simulator reuse and fresh-check fallback
@@ -98,7 +98,10 @@ jobs:
       !(github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
         github.run_attempt == 1 && needs.post-merge-reuse.result == 'success' && needs.post-merge-reuse.outputs.reuse == 'true')
     runs-on: xcode-27
-    timeout-minutes: 65
+    # A complete native suite reached 65m35s including result verification.
+    # Leave finite headroom for XCTest enumeration and runner cleanup without
+    # weakening any selected check or the required-verification gate.
+    timeout-minutes: 80
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       SIMULATOR_NAME: iPhone 17

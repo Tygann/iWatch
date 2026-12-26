@@ -116,6 +116,11 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
+            f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
+            f"{UI}/{UI}/testMovieCollectionOpensSiblingAndReturnsToOriginalDetail",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesLight",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesDark",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility",
         })
 
     def test_search_account_layout_checks_exercise_foreground_resume(self):
@@ -130,6 +135,35 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("waitForExpectations(timeout: 8)", helper)
         self.assertIn("Settings must open after returning to active Duo search", helper)
 
+    def test_credit_and_watched_layout_cases_keep_appearance_and_contrast_coverage(self):
+        workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
+        source = (ROOT / UI / "iWatchUITests.swift").read_text()
+        for name in ("testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
+                     "testMovieCollectionOpensSiblingAndReturnsToOriginalDetail",
+                     "testLaunchTabsDiscoveryWatchedPosterBadgesLight",
+                     "testLaunchTabsDiscoveryWatchedPosterBadgesDark",
+                     "testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility"):
+            self.assertIn(f"iWatchUITests/iWatchUITests/{name}", workflow)
+        self.assertIn('[("light", false), ("dark", false), ("dark", true)]', source)
+        self.assertIn("work/Visual.xcresult", workflow)
+        self.assertIn("visual_tests[@]", workflow)
+        self.assertIn("watchedGlyphContrast", source)
+        self.assertIn("UITEST_POSTER_BADGE_ACCESSIBILITY", source)
+        for method, theme, accessible in (
+            ("testLaunchTabsDiscoveryWatchedPosterBadgesLight", "light", "false"),
+            ("testLaunchTabsDiscoveryWatchedPosterBadgesDark", "dark", "false"),
+            ("testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility", "dark", "true"),
+        ):
+            body = source.split(f"func {method}() {{", 1)[1].split("\n    }", 1)[0]
+            self.assertIn(f'verifyDiscoveryWatchedPosterBadges(theme: "{theme}", accessibility: {accessible})', body)
+        self.assertIn("try verifyMovieCollectionWatchedPosters()", source)
+        self.assertIn("Collection bright watched poster", source)
+        self.assertIn("Dark watched - ", source)
+        self.assertIn('assertWatchedGlyph(darkWatchedScreenshot.image, accessible: accessibility', source)
+        self.assertIn('XCTAssertEqual(unwatched.value as? String, "Watched"', source)
+        self.assertIn("detail-metadata-strip", source)
+        self.assertIn('XCTAssertFalse(indicator.exists)', source)
+
     def test_layout_and_only_quick_watch_fixture_run_relevant_pair(self):
         self.update(".github/workflows/iphone-layout.yml")
         source = Path(f"{UI}/{UI}.swift")
@@ -142,6 +176,11 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testQuickWatchStandard", f"{UI}/{UI}/testQuickWatchAccessibility",
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityStandard",
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
+            f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
+            f"{UI}/{UI}/testMovieCollectionOpensSiblingAndReturnsToOriginalDetail",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesLight",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesDark",
+            f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesAccessibility",
         })
 
     def test_layout_with_an_unrelated_ui_fixture_change_remains_full(self):
@@ -376,8 +415,12 @@ class AppleVerificationPlanTests(unittest.TestCase):
         targets = self.plan_targets(self.LAYOUT_PLAN)
         self.assertEqual(set(targets), {"iWatchUITests"})
         workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
-        array = workflow.split("tests=(\n", 1)[1].split(")", 1)[0]
-        selectors = [line.strip().split("/") for line in array.splitlines() if line.strip()]
+        # Preserve the baseline four layout cases AND every independently
+        # selected visual case, including each watched appearance and Collection.
+        # Apple may run the Duo layout action; the regular full suite covers all.
+        arrays = [workflow.split(marker, 1)[1].split(")", 1)[0]
+                  for marker in ("tests=(\n", "visual_tests=(\n")]
+        selectors = [line.strip().split("/") for array in arrays for line in array.splitlines() if line.strip()]
         self.assertTrue(all(len(parts) == 3 and parts[0] == UI for parts in selectors))
         expected = {f"{suite}/{method}()" for _, suite, method in selectors}
         actual = targets[UI]["selectedTests"]

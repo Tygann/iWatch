@@ -52,6 +52,239 @@ struct DiscoveryTests {
 
         #expect(items.map(\.title) == ["First Show", "Second Movie"])
         #expect(items.map(\.kind) == [.show, .movie])
+        // TMDB IDs overlap across media types; same-kind duplicates must not.
+        let movie = SearchItem(id: 1, kind: .movie, title: "Movie", posterPath: nil, year: nil)
+        let show = SearchItem(id: 1, kind: .show, title: "Show", posterPath: nil, year: nil)
+        let duplicate = SearchItem(id: 1, kind: .movie, traktID: 100, title: "Movie duplicate", posterPath: nil, year: nil)
+        #expect(SearchItem.unique([movie, show, duplicate]) == [movie, show])
+    }
+
+    @Test @MainActor
+    func slowDiscoveryRowDoesNotBlockFastRowsAndTimesOutWithVerifiedItems() async throws {
+        let fixture = SearchItem(id: 1, kind: .movie, title: "Verified fixture", posterPath: nil, year: "2026")
+        var fireTimeout: CheckedContinuation<Void, Never>?
+        let model = BrowseCategoryModel(kind: .movie, loadCollection: { collection, progress in
+            if collection == .nowPlaying {
+                progress([fixture])
+                try await Task.sleep(for: .seconds(60))
+            }
+            if collection == .upcoming { throw AppError.unknown("Fixture failure") }
+            return .init(items: [fixture], unresolvedCount: 0)
+        }, waitForDeadline: { collection in
+            if collection == .nowPlaying {
+                await withCheckedContinuation { fireTimeout = $0 }
+            } else {
+                try await Task.sleep(for: .seconds(60))
+            }
+        })
+        model.loadPending()
+        for _ in 0..<200 {
+            if fireTimeout != nil,
+               model.sections.first(where: { $0.collection == .nowPlaying })?.items == [fixture],
+               model.sections.filter({ $0.collection != .nowPlaying }).allSatisfy({ !$0.isLoading }) { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.sections.first { $0.collection == .nowPlaying }?.isLoading == true)
+        #expect(model.sections.first { $0.collection == .trending }?.items == [fixture])
+        #expect(model.sections.first { $0.collection == .popular }?.isLoading == false)
+        let triggerTimeout = try #require(fireTimeout)
+        triggerTimeout.resume()
+        for _ in 0..<200 where model.sections.contains(where: \.isLoading) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.sections.allSatisfy { !$0.isLoading })
+        let trending = try #require(model.sections.first { $0.collection == .trending })
+        let nowPlaying = try #require(model.sections.first { $0.collection == .nowPlaying })
+        let upcoming = try #require(model.sections.first { $0.collection == .upcoming })
+        #expect(trending.items == [fixture] && trending.errorText == nil)
+        #expect(nowPlaying.items == [fixture] && nowPlaying.errorText != nil)
+        #expect(upcoming.items.isEmpty && upcoming.errorText != nil)
+        #expect(model.sections.first { $0.collection == .popular }?.items == [fixture])
+        model.cancelOutstandingLoads()
+    }
+
+    @Test @MainActor
+    func cancellationAndRetryDoNotAllowStaleRowsToOverwriteNewResults() async throws {
+        let old = SearchItem(id: 1, kind: .movie, title: "Old fixture", posterPath: nil, year: "2026")
+        let new = SearchItem(id: 2, kind: .movie, title: "New fixture", posterPath: nil, year: "2026")
+        var attempts = 0
+        var resumeOld: CheckedContinuation<Void, Never>?
+        let model = BrowseCategoryModel(kind: .movie, loadCollection: { collection, _ in
+            if collection == .trending {
+                attempts += 1
+                if attempts == 1 {
+                    await withCheckedContinuation { resumeOld = $0 }
+                    return .init(items: [old], unresolvedCount: 0)
+                }
+            }
+            return .init(items: [new], unresolvedCount: 0)
+        })
+        model.loadPending()
+        for _ in 0..<200 where resumeOld == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let releaseOld = try #require(resumeOld)
+        model.cancelOutstandingLoads()
+        model.loadPending()
+        for _ in 0..<200 where model.sections.contains(where: \.isLoading) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.sections.allSatisfy { !$0.isLoading })
+        releaseOld.resume()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(model.sections.first { $0.collection == .trending }?.items == [new])
+        #expect(attempts == 2)
+        model.cancelOutstandingLoads()
+    }
+
+    @Test @MainActor
+    func discoveryRowRetryPreservesVerifiedItemsAndDoesNotRestartOtherRows() async throws {
+        let fixture = SearchItem(id: 1, kind: .movie, title: "Verified fixture", posterPath: nil, year: "2026")
+        var counts: [DiscoveryCollection: Int] = [:]
+        let model = BrowseCategoryModel(kind: .movie, loadCollection: { collection, _ in
+            counts[collection, default: 0] += 1
+            return .init(items: [fixture], unresolvedCount: collection == .nowPlaying && counts[collection] == 1 ? 2 : 0)
+        })
+        model.loadPending()
+        for _ in 0..<200 where model.sections.contains(where: \.isLoading) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.sections.first { $0.collection == .nowPlaying }?.errorText != nil)
+        model.retry(.nowPlaying)
+        model.retry(.nowPlaying)
+        for _ in 0..<200 where model.sections.contains(where: \.isLoading) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.sections.first { $0.collection == .nowPlaying }?.items == [fixture])
+        #expect(model.sections.first { $0.collection == .nowPlaying }?.errorText == nil)
+        #expect(counts[.nowPlaying] == 2)
+        #expect(counts[.trending] == 1)
+        model.cancelOutstandingLoads()
+    }
+
+    @Test @MainActor
+    func regionalMovieListsCheckFirstPublicReleaseInsteadOfLaterDates() async throws {
+        let today = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!
+        let utc = TimeZone(secondsFromGMT: 0)!
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            let body: String
+            switch url.path {
+            case "/tmdb/3/movie/upcoming", "/tmdb/3/movie/now_playing":
+                #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [.init(name: "region", value: "US")])
+                body = #"{"results":[{"id":1,"title":"Already released","release_date":"2027-01-01"},{"id":2,"title":"Earlier abroad","release_date":"2026-12-01"},{"id":3,"title":"Today"},{"id":4,"title":"Unknown"},{"id":5,"title":"Cancelled"},{"id":6,"title":"Worldwide fallback"},{"id":1,"title":"Duplicate"}]}"#
+            default:
+                #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [.init(name: "append_to_response", value: "release_dates")])
+                let id = try #require(Int(url.lastPathComponent))
+                let status = id == 5 ? "Canceled" : "Released"
+                let global = id == 6 ? "2027-01-02" : ""
+                let dates: String
+                switch id {
+                case 1: dates = #"[{"type":3,"release_date":"2026-12-18"},{"type":4,"release_date":"2027-01-01"}]"#
+                case 2: dates = #"[{"type":1,"release_date":"2026-12-01"},{"type":2,"release_date":"2026-12-05","note":"Film Festival"},{"type":3,"release_date":"2026-12-25"}]"#
+                case 3: dates = #"[{"type":3,"release_date":"2026-12-24"}]"#
+                case 5: dates = #"[{"type":3,"release_date":"2027-01-01"}]"#
+                default: dates = "[]"
+                }
+                body = "{\"id\":\(id),\"title\":\"Fixture\",\"genres\":[],\"status\":\"\(status)\",\"release_date\":\"\(global)\",\"release_dates\":{\"results\":[{\"iso_3166_1\":\"US\",\"release_dates\":\(dates)}]}}"
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        let service = makeDiscoveryService()
+        let upcoming = try await service.discovery(kind: .movie, collection: .upcoming, regionCode: "us", now: today, timeZone: utc)
+        let playing = try await service.discovery(kind: .movie, collection: .nowPlaying, regionCode: "US", now: today, timeZone: utc)
+        #expect(upcoming.map(\.id) == [2, 6])
+        #expect(playing.map(\.id) == [1, 3])
+    }
+
+    @Test @MainActor
+    func releaseEvidenceReadFallsBackOnlyForExactLegacyRelayRejection() async throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!
+        let utc = TimeZone(secondsFromGMT: 0)!
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.timeoutInterval == 15)
+            let body: String
+            if url.path == "/tmdb/3/movie/upcoming" {
+                body = #"{"results":[{"id":11,"title":"Already released","release_date":"2027-01-01"}]}"#
+            } else {
+                let append = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value
+                if append == "release_dates" {
+                    return (HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil)!,
+                            Data(#"{"error":"invalid_request"}"#.utf8))
+                }
+                #expect(append == "credits,videos,watch/providers,release_dates")
+                body = #"{"id":11,"title":"Fixture","genres":[],"status":"Released","release_date":"2026-12-20","release_dates":{"results":[{"iso_3166_1":"US","release_dates":[{"type":3,"release_date":"2026-12-20"}]}]}}"#
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        let result = try await makeDiscoveryService().discoveryRail(kind: .movie, collection: .upcoming,
+                                                                    regionCode: "US", now: now, timeZone: utc)
+        #expect(result.items.isEmpty)
+        #expect(result.unresolvedCount == 0)
+    }
+
+    @Test @MainActor
+    func releaseEvidenceAccessFailureDoesNotRetryHeavyDetailOrGuessDates() async throws {
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            if url.path == "/tmdb/3/movie/upcoming" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                        Data(#"{"results":[{"id":11,"title":"Fixture","release_date":"2027-01-01"}]}"#.utf8))
+            }
+            #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "release_dates")
+            return (HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"error":"forbidden"}"#.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        do {
+            _ = try await makeDiscoveryService().discoveryRail(kind: .movie, collection: .upcoming, regionCode: "US")
+            Issue.record("Unverified release evidence must not become an upcoming title")
+        } catch {
+            #expect(!error.isCancelled)
+        }
+    }
+
+    @Test @MainActor
+    func discoveryFallbackOnlyForOldRelayAndUsesCanonicalDates() async throws {
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            if url.path == "/tmdb/3/movie/upcoming" && url.query != nil {
+                return (HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil)!,
+                        Data(#"{"error":"invalid_request"}"#.utf8))
+            }
+            let body = url.path == "/tmdb/3/movie/upcoming"
+                ? #"{"results":[{"id":7,"title":"Out Already","release_date":"2027-01-01"}]}"#
+                : #"{"id":7,"title":"Out Already","genres":[],"status":"Released","release_date":"2026-07-31"}"#
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        let now = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!
+        let items = try await makeDiscoveryService().discovery(kind: .movie, collection: .upcoming,
+            regionCode: "US", now: now, timeZone: TimeZone(secondsFromGMT: 0)!)
+        #expect(items.isEmpty)
+    }
+
+    @Test @MainActor
+    func regionalRecentMovieDiscoveryExcludesRereleasesAndFutureDates() async throws {
+        MockDiscoveryURLProtocol.handler = { request in
+            let url = try #require(request.url)
+            let body: String
+            if url.path == "/tmdb/3/discover/movie" {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                #expect(query.contains(.init(name: "region", value: "GB")))
+                #expect(query.contains(.init(name: "release_date.gte", value: "2026-12-01")))
+                #expect(query.contains(.init(name: "with_release_type", value: "2|3|4|5|6")))
+                body = #"{"results":[{"id":1,"title":"Rerelease"},{"id":2,"title":"First local release"},{"id":3,"title":"Future"}]}"#
+            } else {
+                let id = try #require(Int(url.lastPathComponent))
+                let day = id == 1 ? "2025-01-01" : id == 2 ? "2026-12-02" : "2026-12-25"
+                body = "{\"id\":\(id),\"title\":\"Fixture\",\"genres\":[],\"status\":\"Released\",\"release_date\":\"2025-01-01\",\"release_dates\":{\"results\":[{\"iso_3166_1\":\"GB\",\"release_dates\":[{\"type\":3,\"release_date\":\"\(day)\"}]}]}}"
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        defer { MockDiscoveryURLProtocol.handler = nil }
+        let result = try await makeDiscoveryService().discoverPage(kind: .movie, providerID: 8,
+            offerType: .stream, regionCode: "GB", pageNumber: 1, recent: .init(start: "2026-12-01", end: "2026-12-24"))
+        #expect(result.items.map(\.id) == [2])
+        #expect(result.datedItems.map(\.date) == ["2026-12-02"])
+        #expect(result.nextPage == nil)
     }
 
     @Test
@@ -178,6 +411,7 @@ struct DiscoveryTests {
         let date = Date(timeIntervalSince1970: 1_767_225_600)
         let window = ProviderReleaseWindow.last30Days(now: date, timeZone: TimeZone(secondsFromGMT: 0)!)
         #expect(window == .init(start: "2025-12-03", end: "2026-01-01"))
+        #expect(!ProviderReleaseWindow(start: "2026-02-01", end: "2026-03-01").contains("2026-02-30"))
         MockDiscoveryURLProtocol.handler = { request in
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             #expect(request.url?.path == "/tmdb/3/discover/tv")

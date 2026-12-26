@@ -37,6 +37,88 @@ struct ContentRecoveryTests {
     }
 
     @Test
+    func posterWatchedStateUsesLocalHistoryAndRefreshesAfterAddAndRemove() async throws {
+        let container = AppContainer.preview()
+        let repository = container.contentRepository
+        let watched = MediaID(kind: .movie, id: 102)
+        let unwatched = MediaID(kind: .movie, id: 101)
+        let partialShow = MediaID(kind: .show, id: 202)
+        await repository.refreshPosterWatchState(revision: 0)
+        #expect(repository.posterWatchState.label(for: watched, revision: 0) == "Watched")
+        #expect(repository.posterWatchState.label(for: unwatched, revision: 0) == nil)
+        #expect(repository.posterWatchState.label(for: .init(kind: .show, id: 102), revision: 0) == nil)
+        #expect(repository.posterWatchState.label(for: partialShow, revision: 0) == nil)
+
+        let eventID = try #require(try await container.libraryRepository.addWatchEvent(for: unwatched, watchedAt: .now))
+        container.session.markLibraryUpdated()
+        let addedRevision = container.session.libraryRevision
+        // A new revision must not display the previous snapshot.
+        #expect(repository.posterWatchState.label(for: watched, revision: addedRevision) == nil)
+        await repository.refreshPosterWatchState(revision: addedRevision)
+        #expect(repository.posterWatchState.label(for: unwatched, revision: addedRevision) == "Watched")
+        try await container.libraryRepository.removeWatchEvent(eventID: eventID)
+        container.session.markLibraryUpdated()
+        let removedRevision = container.session.libraryRevision
+        await repository.refreshPosterWatchState(revision: removedRevision)
+        #expect(repository.posterWatchState.label(for: unwatched, revision: removedRevision) == nil)
+        #expect(repository.posterWatchState.label(for: watched, revision: removedRevision) == "Watched")
+    }
+
+    @Test
+    func posterCompletionDoesNotTreatPartialCaughtUpStoppedOrUnknownSeriesAsCompleted() {
+        func show(_ id: Int, status: ShowStatusSnapshot.Bucket, count: Int,
+                  total: Int?, remaining: Int, disposition: ShowDisposition = .active,
+                  incompleteCatalog: Bool = false) -> LibraryShowItem {
+            .init(mediaID: .init(kind: .show, id: id), title: "Fixture", posterPath: nil,
+                  status: .init(bucket: status, nextAirDate: nil),
+                  progress: .init(watchedEpisodeKeys: [], watchedCount: count, totalEpisodes: total,
+                                  remainingReleased: remaining, nextEpisode: nil, nextUpcomingEpisode: nil,
+                                  mostRecentWatchedSeason: nil),
+                  isInWatchlist: false, disposition: disposition, listedAt: nil, lastWatchedAt: nil,
+                  needsProgressEnrichment: incompleteCatalog)
+        }
+        let snapshot = PosterWatchSnapshot(movies: [], shows: [
+            show(1, status: .ended, count: 2, total: 2, remaining: 0),
+            show(2, status: .ended, count: 1, total: 2, remaining: 1),
+            show(3, status: .returning, count: 2, total: 2, remaining: 0),
+            show(4, status: .ended, count: 2, total: 2, remaining: 0, disposition: .stopped),
+            show(5, status: .ended, count: 2, total: nil, remaining: 0),
+            show(6, status: .ended, count: 2, total: 2, remaining: 0, incompleteCatalog: true)
+        ])
+        #expect(snapshot.label(for: .init(kind: .show, id: 1)) == "Completed")
+        for id in 2...6 { #expect(snapshot.label(for: .init(kind: .show, id: id)) == nil) }
+        #expect(snapshot.label(for: .init(kind: .movie, id: 1)) == nil)
+    }
+
+    @Test
+    func posterWatchStateCoalescesReadersAndRejectsOutdatedRevision() async {
+        let state = PosterWatchState()
+        let calls = TestValue(0)
+        let older = TestValue<CheckedContinuation<PosterWatchSnapshot, Never>?>(nil)
+        let first = Task { await state.refresh(revision: 0) {
+            calls.value += 1
+            return await withCheckedContinuation { older.value = $0 }
+        } }
+        while older.value == nil { await Task.yield() }
+        let second = Task { await state.refresh(revision: 0) {
+            calls.value += 1
+            return .empty
+        } }
+        await Task.yield()
+        await state.refresh(revision: 1) {
+            calls.value += 1
+            return .init(watchedMovieIDs: [102], completedShowIDs: [])
+        }
+        older.value?.resume(returning: .init(watchedMovieIDs: [101], completedShowIDs: []))
+        await first.value
+        await second.value
+        #expect(calls.value == 2)
+        #expect(state.label(for: .init(kind: .movie, id: 102), revision: 1) == "Watched")
+        #expect(state.label(for: .init(kind: .movie, id: 101), revision: 1) == nil)
+        #expect(state.label(for: .init(kind: .movie, id: 101), revision: 0) == nil)
+    }
+
+    @Test
     func failuresDoNotExposeProviderBodies() {
         let error = AppError.httpStatus(code: 503, message: "private-token-and-response")
         #expect(!UserFacingError.message(for: error).contains("private"))
