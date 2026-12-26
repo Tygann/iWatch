@@ -822,33 +822,21 @@ struct ArtworkAndPresentationTests {
         }
         for style in [UIUserInterfaceStyle.light, .dark] {
             let traits = UITraitCollection(userInterfaceStyle: style)
-            let green = PosterBadgeAppearance.watchedSymbolColor(for: traits)
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            try #require(green.getRed(&r, green: &g, blue: &b, alpha: &a))
-            #expect(g > r && g > b, "The glyph, not the glass, must be semantic green")
+            let standard = PosterBadgeAppearance.watchedSymbolColor(for: traits, accessible: false)
+            let green = PosterBadgeAppearance.watchedSymbolColor(for: traits, accessible: true)
+            // Normal glass uses the same single semantic symbol treatment as
+            // the media-kind badge, not a custom outline or tinted backing.
+            #expect(standard == UIColor.systemGreen.resolvedColor(with: traits))
+            for color in [standard, green] {
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                try #require(color.getRed(&r, green: &g, blue: &b, alpha: &a))
+                #expect(g > r && g > b, "The glyph, not the glass, must be semantic green")
+                #expect(a == 1)
+            }
             let foreground = try luminance(green)
             let background = try luminance(UIColor.systemBackground.resolvedColor(with: traits))
             #expect((max(foreground, background) + 0.05) / (min(foreground, background) + 0.05) >= 3,
                     "The small glyph must contrast against the opaque neutral fallback")
-            // On normal glass the only additional surface is the glyph-local
-            // black keyline. Require the green to contrast with the keyline
-            // by >= 9:1, guaranteeing at least one 3:1 visible edge over
-            // every possible artwork luminance, not just black or white.
-            let outlined = PosterBadgeAppearance.watchedSymbolColor(for: traits, outlined: true)
-            var or: CGFloat = 0, og: CGFloat = 0, ob: CGFloat = 0, oa: CGFloat = 0
-            try #require(outlined.getRed(&or, green: &og, blue: &ob, alpha: &oa))
-            #expect(og > or && og > ob)
-            let outlinedLuma = try luminance(outlined)
-            let ratio: (Double, Double) -> Double = { (max($0, $1) + 0.05) / (min($0, $1) + 0.05) }
-            #expect(ratio(outlinedLuma, 0) >= 9)
-            for step in 0...100 {
-                let artwork = Double(step) / 100
-                let direct = ratio(outlinedLuma, artwork)
-                let keyed = min(ratio(outlinedLuma, 0), ratio(0, artwork))
-                #expect(max(direct, keyed) >= 3, "A green glyph edge or its neutral keyline must remain distinguishable")
-            }
-            #expect(PosterBadgeAppearance.watchedOutlineOffset <= 1)
-
         }
     }
 

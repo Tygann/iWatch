@@ -1413,8 +1413,7 @@ final class iWatchUITests: XCTestCase {
                       "Collection unwatched crop must be fully visible before measuring it")
         let collectionWatched = sibling.screenshot()
         attachPosterContrastProof(collectionWatched, name: "Collection bright watched poster")
-        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(collectionWatched.image) ?? 0, 3,
-                                    "The shared glass watched mark must contrast in the actual collection")
+        assertWatchedGlyph(collectionWatched.image, accessible: false, context: "Collection bright artwork")
         XCTAssertNil(watchedGlyphContrast(unwatched.screenshot().image),
                      "Collection unwatched poster must not gain a green mark")
         guard navigateSibling else { return }
@@ -1506,17 +1505,20 @@ final class iWatchUITests: XCTestCase {
         let partialShow = poster("Fixture Partial Show")
         let hasWatchedValue = NSPredicate(format: "value == %@", "Watched")
         XCTAssertTrue(watched.waitForExistence(timeout: 8))
-        expectation(for: hasWatchedValue, evaluatedWith: watched)
-        waitForExpectations(timeout: 8)
+        // A cold Browse accessibility snapshot took over seven seconds
+        // on the regular iPhone runner. Reacquire the same exact predicate.
+        let browseWatched = poster("Fixture Watched Movie")
+        expectation(for: hasWatchedValue, evaluatedWith: browseWatched)
+        waitForExpectations(timeout: 15)
+        XCTAssertEqual(browseWatched.value as? String, "Watched")
         XCTAssertTrue(unwatched.exists)
         XCTAssertNotEqual(unwatched.value as? String, "Watched")
         capture(app, "Browse watched poster badge - \(theme) - \(accessibility)")
-        let brightScreenshot = watched.screenshot()
+        let brightScreenshot = browseWatched.screenshot()
         let darkUnwatchedScreenshot = unwatched.screenshot()
         attachPosterContrastProof(brightScreenshot, name: "Bright watched - \(theme) - \(accessibility)")
         attachPosterContrastProof(darkUnwatchedScreenshot, name: "Dark unwatched - \(theme) - \(accessibility)")
-        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(brightScreenshot.image) ?? 0, 3,
-                                    "The green watched symbol must contrast over bright artwork")
+        assertWatchedGlyph(brightScreenshot.image, accessible: accessibility, context: "Browse bright artwork - \(theme)")
         XCTAssertNil(watchedGlyphContrast(darkUnwatchedScreenshot.image),
                      "An unwatched poster must not gain a green badge")
 
@@ -1584,8 +1586,7 @@ final class iWatchUITests: XCTestCase {
         capture(app, "Watched history updated - \(theme) - \(accessibility)")
         let darkWatchedScreenshot = unwatched.screenshot()
         attachPosterContrastProof(darkWatchedScreenshot, name: "Dark watched - \(theme) - \(accessibility)")
-        XCTAssertGreaterThanOrEqual(watchedGlyphContrast(darkWatchedScreenshot.image) ?? 0, 3,
-                                    "The green watched symbol must contrast over dark artwork")
+        assertWatchedGlyph(darkWatchedScreenshot.image, accessible: accessibility, context: "Search dark artwork - \(theme)")
     }
 
     /// The same 18pt crop used by the pixel sampler, in screen coordinates.
@@ -1604,6 +1605,21 @@ final class iWatchUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// Normal artwork-dependent glass intentionally has no added outline:
+    /// retain rendered samples and report actual direct contrast, without
+    /// claiming a universal ratio. Accessibility material must meet 3:1.
+    private func assertWatchedGlyph(_ image: UIImage, accessible: Bool, context: String,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let ratio = watchedGlyphContrast(image)
+        XCTAssertNotNil(ratio, "A visible saturated green glyph is required: \(context)", file: file, line: line)
+        if let ratio {
+            print("Watched glyph direct contrast (\(context), accessibility: \(accessible)): \(ratio):1")
+            if accessible {
+                XCTAssertGreaterThanOrEqual(ratio, 3, "Accessible neutral fallback must contrast", file: file, line: line)
+            }
+        }
     }
 
     /// Crop the existing bottom-right badge within the poster, excluding the
@@ -1629,7 +1645,6 @@ final class iWatchUITests: XCTestCase {
                 return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
             }
             var glyph: [Double] = [], neutral: [Double] = []
-            var glyphPixels: [(Int, Int)] = [], keylineCandidates: [(Int, Int, Double)] = []
             for y in 0..<size {
                 for x in 0..<size {
                     let i = (y * size + x) * 4
@@ -1638,12 +1653,8 @@ final class iWatchUITests: XCTestCase {
                     let luma = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
                     if distance < 13, g - r > 22, g - b > 16 {
                         glyph.append(luma)
-                        glyphPixels.append((x, y))
                     } else if distance >= 10 && distance <= 15 && g - r < 16 && g - b < 16 {
                         neutral.append(luma)
-                    }
-                    if distance < 13, max(r, max(g, b)) - min(r, min(g, b)) < 32, luma < 0.08 {
-                        keylineCandidates.append((x, y, luma))
                     }
                 }
             }
@@ -1652,20 +1663,7 @@ final class iWatchUITests: XCTestCase {
             func ratio(_ a: Double, _ b: Double) -> Double {
                 (max(a, b) + 0.05) / (min(a, b) + 0.05)
             }
-            let direct = ratio(fg, bg)
-            // The green stroke may meet a narrow neutral keyline before the
-            // glass. Prove this edge using actual adjacent pixels, not an
-            // arbitrary dark patch in the surrounding poster or badge.
-            let localKeyline = keylineCandidates.filter { candidate in
-                glyphPixels.contains { point in
-                    let dx = point.0 - candidate.0, dy = point.1 - candidate.1
-                    return dx * dx + dy * dy <= 9
-                }
-            }.map { $0.2 }.sorted()
-            guard localKeyline.count >= 12 else { return direct }
-            let key = localKeyline[localKeyline.count / 2]
-            let keyed = min(ratio(fg, key), ratio(key, bg))
-            return max(direct, keyed)
+            return ratio(fg, bg)
         }
     }
 
