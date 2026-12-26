@@ -2028,7 +2028,19 @@ final class iWatchUITests: XCTestCase {
         app.launch()
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        // A cold launch can expose the toolbar accessibility element before
+        // it has a valid hit point. Do not tap until it is actually hittable.
+        guard settings.wait(for: \.isHittable, toEqual: true, timeout: 15) else {
+            capture(app, "Settings toolbar not hittable - " + state)
+            XCTFail("Expected a hittable Settings toolbar button")
+            return app
+        }
         settings.tap()
+        // Verify the real destination before scrolling or asserting sync state.
+        // A missed tap is a failure, not a reason to retry the navigation.
+        let reachedSettings = app.navigationBars["Settings"].waitForExistence(timeout: 10)
+        if !reachedSettings { capture(app, "Settings destination not reached - " + state) }
+        XCTAssertTrue(reachedSettings, "Expected Settings after tapping the toolbar button")
         return app
     }
 
