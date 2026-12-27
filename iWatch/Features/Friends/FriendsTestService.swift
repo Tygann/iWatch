@@ -7,15 +7,18 @@ final class FriendsTestService: FriendsServing {
     let owner: UUID
     private let viewer = UUID(uuidString: "F862A33F-45A8-4D04-AA59-C39D0199BE56")!
     private let contact = UUID(uuidString: "0E00942C-D384-4769-918E-65484C82127E")!
+    private let lookupPerson = UUID(uuidString: "18C584D1-836E-40B4-B580-25CA7409BD3C")!
+    private let slowPerson = UUID(uuidString: "417F5942-6469-4807-B540-969B772EE16F")!
     private(set) var publishes: [[FriendWatch]] = []
     private var rows: [FriendConnection]
     private var card: FriendCard
+    private var failNextLoad = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_LOAD_ERROR")
     private var cardToken = "60800f5dcc454d9db879ee57ba78e032"
 
     init(owner: UUID) {
         self.owner = owner
         card = FriendCard(id: owner, handle: "sample_viewer", displayName: "Sample Viewer")
-        rows = [
+        rows = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_EMPTY") ? [] : [
             FriendConnection(id: UUID(), personID: viewer, handle: "violet_viewer",
                              displayName: "Violet Viewer", direction: .incoming),
             FriendConnection(id: UUID(), personID: contact, handle: "quiet_film",
@@ -30,7 +33,14 @@ final class FriendsTestService: FriendsServing {
         return fixture
     }
 
-    func ownCard(owner: UUID) async throws -> FriendCard? { card }
+    func ownCard(owner: UUID) async throws -> FriendCard? {
+        if failNextLoad {
+            failNextLoad = false
+            try await Task.sleep(for: .seconds(5))
+            throw CocoaError(.fileReadUnknown)
+        }
+        return card
+    }
 
     func setHandle(_ handle: String, owner: UUID) async throws -> FriendCard {
         card = FriendCard(id: owner, handle: handle, displayName: card.displayName)
@@ -38,7 +48,12 @@ final class FriendsTestService: FriendsServing {
     }
 
     func lookup(_ handle: String, owner: UUID) async throws -> FriendCard? {
-        handle == "arc_friend" ? FriendCard(id: UUID(), handle: handle, displayName: "Arc Friend") : nil
+        if handle == "lookup_error" { throw CocoaError(.fileReadUnknown) }
+        if handle == "slow_friend" {
+            try await Task.sleep(for: .seconds(5))
+            return FriendCard(id: slowPerson, handle: handle, displayName: "Slow Friend")
+        }
+        return handle == "arc_friend" ? FriendCard(id: lookupPerson, handle: handle, displayName: "Arc Friend") : nil
     }
 
     func createInvite(owner: UUID) async throws -> FriendInvite {
@@ -61,8 +76,24 @@ final class FriendsTestService: FriendsServing {
     }
 
     func sendRequest(to target: FriendsRequestTarget, expectedPerson: UUID, owner: UUID) async throws {
-        rows.append(FriendConnection(id: UUID(), personID: UUID(), handle: "arc_friend",
-                                     displayName: "Arc Friend", direction: .outgoing))
+        let person: FriendCard?
+        switch target {
+        case let .handle(handle):
+            if handle == "slow_friend" {
+                try await Task.sleep(for: .seconds(4))
+                person = FriendCard(id: slowPerson, handle: handle, displayName: "Slow Friend")
+            } else {
+                person = try await lookup(handle, owner: owner)
+            }
+        case let .invite(token): person = try await previewInvite(token, owner: owner)
+        case let .card(token): person = try await previewCard(token, owner: owner)
+        }
+        guard let person, person.id == expectedPerson,
+              !rows.contains(where: { $0.personID == person.id }) else {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        rows.append(FriendConnection(id: UUID(), personID: person.id, handle: person.handle,
+                                     displayName: person.displayName, direction: .outgoing))
     }
 
     func connections(owner: UUID) async throws -> [FriendConnection] { rows }
