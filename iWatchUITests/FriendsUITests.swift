@@ -192,6 +192,9 @@ final class FriendsUITests: XCTestCase {
         app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_LOAD_ERROR"]
         app.launch()
         showAccount(app)
+        // Account loads the same read service to show the username. Wait for
+        // that successful read so the fixture fails the actual Friends entry.
+        XCTAssertTrue(app.staticTexts["account-current-username"].waitForExistence(timeout: 8))
         app.buttons["account-friends"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["friends-loading"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["friends-empty-add"].exists)

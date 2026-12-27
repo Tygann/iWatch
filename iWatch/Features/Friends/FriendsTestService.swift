@@ -12,7 +12,8 @@ final class FriendsTestService: FriendsServing {
     private(set) var publishes: [[FriendWatch]] = []
     private var rows: [FriendConnection]
     private var card: FriendCard
-    private var failNextLoad = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_LOAD_ERROR")
+    private var ownCardReads = 0
+    private let failsFriendsEntry = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_LOAD_ERROR")
     private var cardToken = "60800f5dcc454d9db879ee57ba78e032"
 
     init(owner: UUID) {
@@ -34,8 +35,10 @@ final class FriendsTestService: FriendsServing {
     }
 
     func ownCard(owner: UUID) async throws -> FriendCard? {
-        if failNextLoad {
-            failNextLoad = false
+        ownCardReads += 1
+        // Account first reads the card for its username. The independent
+        // Friends screen reads it second; only that entry should fail.
+        if failsFriendsEntry && ownCardReads == 2 {
             try await Task.sleep(for: .seconds(5))
             throw CocoaError(.fileReadUnknown)
         }
