@@ -3,6 +3,13 @@ import Testing
 @testable import iWatch
 
 struct FriendsTests {
+    @Test func initialsUseOnlyExistingDisplayNameOrHandle() {
+        #expect(FriendIdentity.initials(displayName: " Violet Viewer ", handle: "violet_viewer") == "VV")
+        #expect(FriendIdentity.initials(displayName: "arc", handle: "arc_friend") == "A")
+        #expect(FriendIdentity.initials(displayName: " ", handle: "quiet_film") == "Q")
+        #expect(FriendIdentity.initials(displayName: "", handle: "") == "?")
+    }
+
     @Test func usernamesAreExactCaseInsensitiveASCIIHandles() {
         #expect(FriendHandle.normalized(" @PoPcOrN_8 ") == "popcorn_8")
         for invalid in ["aa", "a b", "_sam", "@@sam", "a/b", "café", "Kate", String(repeating: "b", count: 25)] {
