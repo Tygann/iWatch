@@ -49,6 +49,12 @@ final class FriendsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Violet Viewer"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Send Request"].exists)
         XCTAssertFalse(app.alerts.firstMatch.exists)
+        app.navigationBars["Add Friend"].buttons["Close"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Send Request"].exists)
     }
 
     @MainActor
@@ -144,12 +150,12 @@ final class FriendsUITests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["friends-ticket"].exists)
         add.tap()
-        let lookup = app.textFields["friends-lookup-handle"]
+        let lookup = app.searchFields.firstMatch
         XCTAssertTrue(lookup.waitForExistence(timeout: 8))
         lookup.tap()
         lookup.typeText("arc_friend")
         XCTAssertFalse(app.buttons["Send Request"].exists)
-        app.buttons["Find Username"].tap()
+        lookup.typeText("\n")
         XCTAssertTrue(app.staticTexts["Arc Friend"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Send Request"].exists)
         XCTAssertFalse(app.alerts.firstMatch.exists)
@@ -181,10 +187,158 @@ final class FriendsUITests: XCTestCase {
     }
 
     @MainActor
+    func testFriendsInitialLoadFailureIsNotAnEmptyListAndCanRecover() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_LOAD_ERROR"]
+        app.launch()
+        showAccount(app)
+        // Account loads the same read service to show the username. Wait for
+        // that successful read so the fixture fails the actual Friends entry.
+        XCTAssertTrue(app.staticTexts["account-current-username"].waitForExistence(timeout: 8))
+        app.buttons["account-friends"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["friends-loading"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["friends-empty-add"].exists)
+        let retry = app.buttons["Try Again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["friends-empty-add"].exists)
+        XCTAssertFalse(app.buttons["Accept"].exists)
+        retry.tap()
+        XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["friends-add"].exists)
+        XCTAssertFalse(retry.exists)
+    }
+
+    @MainActor
+    func testFriendsEmptyStateUsesToolbarAndClearAddAction() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_EMPTY"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let toolbar = app.buttons["friends-add"]
+        let empty = app.buttons["friends-empty-add"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 8))
+        XCTAssertTrue(toolbar.exists)
+        XCTAssertFalse(app.staticTexts["Requests"].exists)
+        XCTAssertFalse(app.staticTexts["Sent"].exists)
+        empty.tap()
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.searchFields.firstMatch.exists)
+        XCTAssertTrue(app.buttons["friends-scan-card"].exists)
+    }
+
+    @MainActor
+    func testFriendLookupFailureAndEditedQueryNeverSendStalePreview() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("lookup_error\n")
+        XCTAssertTrue(app.descendants(matching: .any)["friends-lookup-error"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["friends-no-match"].exists)
+        XCTAssertFalse(app.buttons["Send Request"].exists)
+        replaceSearch(field, with: "missing_person")
+        field.typeText("\n")
+        XCTAssertTrue(app.descendants(matching: .any)["friends-no-match"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Send Request"].exists)
+        replaceSearch(field, with: "arc_friend")
+        field.typeText("\n")
+        XCTAssertTrue(app.staticTexts["Arc Friend"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Send Request"].exists)
+        field.tap()
+        field.typeText("x")
+        XCTAssertTrue(app.buttons["Send Request"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
+    func testFriendLookupProgressAndRequestConsentUseExactFixture() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("slow_friend\n")
+        XCTAssertTrue(app.descendants(matching: .any)["friends-lookup-progress"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Send Request"].exists)
+        let send = app.buttons["Send Request"]
+        XCTAssertTrue(send.waitForExistence(timeout: 12))
+        send.tap()
+        let confirmation = app.alerts.firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "existing and future recent watches")).firstMatch.exists)
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertTrue(send.exists)
+        send.tap()
+        confirmation.buttons["Send Request"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["friends-request-progress"].waitForExistence(timeout: 5))
+        if app.buttons["Send Request"].exists {
+            XCTAssertFalse(app.buttons["Send Request"].isEnabled)
+        }
+        XCTAssertTrue(app.navigationBars["Friends"].waitForExistence(timeout: 12))
+        let sent = app.descendants(matching: .any)["friends-sent-slow_friend"]
+        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "friends-sent-slow_friend").count, 1)
+    }
+
+    @MainActor
+    func testFriendsRequestControlsRemainAccessibleAtLargeText() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_ACCESSIBILITY_TEXT",
+                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"]
+        app.launch()
+        showAccount(app)
+        let friends = app.buttons["account-friends"]
+        if !friends.isHittable { app.swipeUp() }
+        friends.tap()
+        let accept = app.buttons["Accept"]
+        XCTAssertTrue(accept.waitForExistence(timeout: 8))
+        if !accept.isHittable { app.swipeUp() }
+        XCTAssertTrue(accept.isHittable)
+        XCTAssertTrue(app.buttons["Decline"].exists)
+        XCTAssertTrue(app.buttons["friends-add"].exists)
+        accept.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts.firstMatch.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS %@", "existing and future recent watches")).firstMatch.exists)
+        app.alerts.firstMatch.buttons["Cancel"].tap()
+        XCTAssertFalse(app.navigationBars["Recent Watch History"].exists)
+    }
+
+    @MainActor
+    private func replaceSearch(_ field: XCUIElement, with value: String) {
+        field.tap()
+        let clear = field.buttons["Clear text"]
+        if clear.exists {
+            clear.tap()
+            field.tap()
+        } else if let current = field.value as? String {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        field.typeText(value)
+    }
+
+    @MainActor
     private func showAccount(_ app: XCUIApplication) {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 15))
         settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
         let account = app.buttons["settings-account"]
         XCTAssertTrue(account.waitForExistence(timeout: 5))
         account.tap()

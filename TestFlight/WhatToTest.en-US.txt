@@ -1,1 +1,2 @@
 • Refined the watched checkmark on posters to use the same translucent glass as other badges, with a readable green symbol.
+• Redesigned Friends and Add Friend with native list and search, initials, and clearer request actions. Existing watch history and consent remain unchanged.
