@@ -99,14 +99,18 @@ nonisolated struct FriendCardLink: Decodable, Equatable, Sendable {
 }
 
 nonisolated enum FriendHandle {
-    static func normalized(_ input: String) -> String? {
+    static func normalized(_ input: String) -> String? { normalized(input, minimum: 3) }
+
+    static func normalizedPrefix(_ input: String) -> String? { normalized(input, minimum: 2) }
+
+    private static func normalized(_ input: String, minimum: Int) -> String? {
         var handle = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if handle.hasPrefix("@") { handle.removeFirst() }
         let alphanumeric: (UInt8) -> Bool = {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
         }
         let bytes = handle.utf8
-        guard (3...24).contains(bytes.count), let first = bytes.first, alphanumeric(first),
+        guard (minimum...24).contains(bytes.count), let first = bytes.first, alphanumeric(first),
               bytes.allSatisfy({ alphanumeric($0) || $0 == 95 }) else { return nil }
         return handle.lowercased()
     }

@@ -6,6 +6,12 @@ protocol FriendsServing {
     func ownCard(owner: UUID) async throws -> FriendCard?
     func setHandle(_ handle: String, owner: UUID) async throws -> FriendCard
     func lookup(_ handle: String, owner: UUID) async throws -> FriendCard?
+    func search(_ prefix: String, owner: UUID) async throws -> [FriendCard]
+    func discoverability(owner: UUID) async throws -> Bool
+    func setDiscoverability(_ enabled: Bool, owner: UUID) async throws -> Bool
+    func block(_ handle: String, person: UUID, owner: UUID) async throws
+    func unblock(_ person: UUID, owner: UUID) async throws
+    func blockedPeople(owner: UUID) async throws -> [FriendCard]
     func createInvite(owner: UUID) async throws -> FriendInvite
     func previewCard(_ token: String, owner: UUID) async throws -> FriendCard?
     func card(regenerate: Bool, owner: UUID) async throws -> FriendCardLink
@@ -58,6 +64,48 @@ struct SupabaseFriendsService: FriendsServing {
         try validate(owner)
         let rows: [FriendCard] = try await client.rpc("friends_lookup", params: ["p_handle": handle]).execute().value
         return rows.first
+    }
+
+    func search(_ prefix: String, owner: UUID) async throws -> [FriendCard] {
+        try validate(owner)
+        guard let prefix = FriendHandle.normalizedPrefix(prefix) else { return [] }
+        let rows: [FriendCard] = try await client.rpc("friends_search", params: ["p_prefix": prefix]).execute().value
+        try validate(owner)
+        return rows
+    }
+
+    func discoverability(owner: UUID) async throws -> Bool {
+        try validate(owner)
+        let enabled: Bool = try await client.rpc("friends_discoverability").execute().value
+        try validate(owner)
+        return enabled
+    }
+
+    func setDiscoverability(_ enabled: Bool, owner: UUID) async throws -> Bool {
+        try validate(owner)
+        let result: Bool = try await client.rpc("friends_set_discoverability", params: ["p_discoverable": enabled]).execute().value
+        try validate(owner)
+        return result
+    }
+
+    func block(_ handle: String, person: UUID, owner: UUID) async throws {
+        struct Params: Encodable { let p_handle: String; let p_expected_person: UUID }
+        try validate(owner)
+        try await client.rpc("friends_block", params: Params(p_handle: handle, p_expected_person: person)).execute()
+        try validate(owner)
+    }
+
+    func unblock(_ person: UUID, owner: UUID) async throws {
+        try validate(owner)
+        try await client.rpc("friends_unblock", params: ["p_person": person]).execute()
+        try validate(owner)
+    }
+
+    func blockedPeople(owner: UUID) async throws -> [FriendCard] {
+        try validate(owner)
+        let rows: [FriendCard] = try await client.rpc("friends_blocked_people").execute().value
+        try validate(owner)
+        return rows
     }
 
     func createInvite(owner: UUID) async throws -> FriendInvite {

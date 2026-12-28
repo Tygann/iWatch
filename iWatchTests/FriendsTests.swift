@@ -17,6 +17,55 @@ struct FriendsTests {
         }
     }
 
+    @Test func usernameSearchAcceptsTwoLiteralASCIIPrefixCharacters() {
+        #expect(FriendHandle.normalizedPrefix(" @Ty ") == "ty")
+        #expect(FriendHandle.normalizedPrefix("TY_") == "ty_")
+        #expect(FriendHandle.normalized("Ty") == nil)
+        for input in ["t", "a%", "a b", "_t", "a\\b", "café", String(repeating: "b", count: 25)] {
+            #expect(FriendHandle.normalizedPrefix(input) == nil)
+        }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    @Test func blockingFixtureRemovesAcceptedRelationshipAndDoesNotRestoreHistory() async throws {
+        let owner = UUID()
+        let service = FriendsTestService(owner: owner)
+        let rows = try await service.connections(owner: owner)
+        let row = try #require(rows.first { $0.direction == .incoming })
+        try await service.respond(to: row.id, accept: true, owner: owner)
+        #expect(!(try await service.history(of: row.personID, owner: owner)).isEmpty)
+        try await service.block(row.handle, person: row.personID, owner: owner)
+        try await service.block(row.handle, person: row.personID, owner: owner)
+        #expect((try await service.blockedPeople(owner: owner)).map(\.id) == [row.personID])
+        #expect(!(try await service.connections(owner: owner)).contains { $0.personID == row.personID })
+        await #expect(throws: CocoaError.self) { try await service.history(of: row.personID, owner: owner) }
+        try await service.unblock(row.personID, owner: owner)
+        #expect((try await service.blockedPeople(owner: owner)).isEmpty)
+        #expect(!(try await service.connections(owner: owner)).contains { $0.personID == row.personID })
+        await #expect(throws: CocoaError.self) { try await service.history(of: row.personID, owner: owner) }
+    }
+
+    @MainActor
+    @Test func prefixFixtureRespectsBlocksAndPreferenceReadsBackConfirmedValue() async throws {
+        let owner = UUID()
+        let service = FriendsTestService(owner: owner)
+        #expect(try await service.discoverability(owner: owner) == false)
+        #expect(try await service.setDiscoverability(true, owner: owner))
+        #expect(try await service.discoverability(owner: owner))
+        let results = try await service.search("ar", owner: owner)
+        let person = try #require(results.first)
+        try await service.block(person.handle, person: person.id, owner: owner)
+        #expect(try await service.search("ar", owner: owner).isEmpty)
+        #expect(try await service.lookup(person.handle, owner: owner) == nil)
+        try await service.unblock(person.id, owner: owner)
+        #expect(try await service.search("ar", owner: owner) == [person])
+        #expect(!(try await service.connections(owner: owner)).contains { $0.personID == person.id })
+        #expect(try await service.setDiscoverability(false, owner: owner) == false)
+        #expect(try await service.discoverability(owner: owner) == false)
+    }
+    #endif
+
     @Test func inviteTargetsOnlyTheExactAppDomainAndRoute() throws {
         let token = "da487fefb426479492021d8a13ddcabc"
         let invite = FriendInvite(token: token)
