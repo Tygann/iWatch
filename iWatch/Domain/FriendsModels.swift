@@ -101,7 +101,7 @@ nonisolated struct FriendCardLink: Decodable, Equatable, Sendable {
 nonisolated enum FriendHandle {
     static func normalized(_ input: String) -> String? { normalized(input, minimum: 3) }
 
-    static func normalizedPrefix(_ input: String) -> String? { normalized(input, minimum: 2) }
+    static func normalizedPrefix(_ input: String) -> String? { normalized(input, minimum: 1) }
 
     private static func normalized(_ input: String, minimum: Int) -> String? {
         var handle = input.trimmingCharacters(in: .whitespacesAndNewlines)

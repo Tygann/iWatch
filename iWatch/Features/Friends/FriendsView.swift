@@ -419,7 +419,7 @@ private struct BlockedPeopleView: View {
             let rows = try await model.blockedPeople()
             if model.isCurrent { people = rows; loaded = true }
         } catch {
-            if model.isCurrent { people = []; loaded = false; error = "Blocked people couldn’t be loaded. Try again." }
+            if model.isCurrent { people = []; loaded = false; self.error = "Blocked people couldn’t be loaded. Try again." }
         }
     }
 }
@@ -496,7 +496,7 @@ private struct AddFriendView: View {
                     }
                 } else if !handle.isEmpty && lookupError == nil && FriendHandle.normalizedPrefix(handle) == nil {
                     Section {
-                        Text("Enter at least two letters or numbers of a username.")
+                        Text("Enter a letter or number from a username.")
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("friends-search-guidance")
                     }

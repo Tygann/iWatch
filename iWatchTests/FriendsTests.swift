@@ -17,11 +17,14 @@ struct FriendsTests {
         }
     }
 
-    @Test func usernameSearchAcceptsTwoLiteralASCIIPrefixCharacters() {
+    @Test func usernameSearchAcceptsOneLiteralASCIIPrefixCharacter() {
+        #expect(FriendHandle.normalizedPrefix(" @T ") == "t")
+        #expect(FriendHandle.normalizedPrefix("0") == "0")
         #expect(FriendHandle.normalizedPrefix(" @Ty ") == "ty")
         #expect(FriendHandle.normalizedPrefix("TY_") == "ty_")
+        #expect(FriendHandle.normalized("T") == nil)
         #expect(FriendHandle.normalized("Ty") == nil)
-        for input in ["t", "a%", "a b", "_t", "a\\b", "café", String(repeating: "b", count: 25)] {
+        for input in ["", " ", "\n", "@", " @ ", "a%", "a b", "_t", "a\\b", "café", String(repeating: "b", count: 25)] {
             #expect(FriendHandle.normalizedPrefix(input) == nil)
         }
     }
@@ -53,13 +56,13 @@ struct FriendsTests {
         #expect(try await service.discoverability(owner: owner) == false)
         #expect(try await service.setDiscoverability(true, owner: owner))
         #expect(try await service.discoverability(owner: owner))
-        let results = try await service.search("ar", owner: owner)
+        let results = try await service.search("a", owner: owner)
         let person = try #require(results.first)
         try await service.block(person.handle, person: person.id, owner: owner)
-        #expect(try await service.search("ar", owner: owner).isEmpty)
+        #expect(try await service.search("a", owner: owner).isEmpty)
         #expect(try await service.lookup(person.handle, owner: owner) == nil)
         try await service.unblock(person.id, owner: owner)
-        #expect(try await service.search("ar", owner: owner) == [person])
+        #expect(try await service.search("a", owner: owner) == [person])
         #expect(!(try await service.connections(owner: owner)).contains { $0.personID == person.id })
         #expect(try await service.setDiscoverability(false, owner: owner) == false)
         #expect(try await service.discoverability(owner: owner) == false)

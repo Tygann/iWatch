@@ -34,7 +34,7 @@ begin
  if not exists(select from public.friends_history(b)) then raise exception 'Missing accepted history'; end if;
  perform public.friends_block('ty_target',b);
  if (select id from public.friends_blocked_people()) is distinct from b
-     or exists(select from public.friends_search('ty'))
+     or exists(select from public.friends_search('t'))
      or exists(select from public.friends_lookup('ty_target'))
      or exists(select from public.friends_preview_invite(code))
      or exists(select from public.friends_preview_card(card))
@@ -45,7 +45,7 @@ begin
  begin perform public.friends_request_card(card,b); raise exception 'Blocked card redeemed'; exception when invalid_parameter_value then null; end;
  perform set_config('request.jwt.claim.sub',b::text,true);
  perform set_config('request.jwt.claims',jsonb_build_object('sub',b)::text,true);
- if exists(select from public.friends_blocked_people()) or exists(select from public.friends_search('ty'))
+ if exists(select from public.friends_blocked_people()) or exists(select from public.friends_search('t'))
     or exists(select from public.friends_lookup('ty_sender'))
     or public.friends_request('ty_sender',a) is not null then raise exception 'Reverse block privacy bypass'; end if;
  perform public.friends_unblock(a);

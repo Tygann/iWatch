@@ -24,13 +24,15 @@ begin
     set local role authenticated;
     perform set_config('request.jwt.claim.sub',a::text,true);
     perform set_config('request.jwt.claims',jsonb_build_object('sub',a)::text,true);
-    if public.friends_discoverability() or exists(select from public.friends_search('Ty')) then
+    if public.friends_discoverability() or exists(select from public.friends_search('Ty')) or exists(select from public.friends_search('T')) then
        raise exception 'Existing profile exposed by default';
     end if;
     if (select id from public.friends_search(' @Ty_AbC ')) is distinct from b then
         raise exception 'Exact fallback failed';
     end if;
-    if exists(select from public.friends_search('t')) or exists(select from public.friends_search('ty%'))
+    if exists(select from public.friends_search('')) or exists(select from public.friends_search('   '))
+       or exists(select from public.friends_search('_')) or exists(select from public.friends_search('%'))
+       or exists(select from public.friends_search('ty%'))
        or exists(select from public.friends_search('ty\\')) or exists(select from public.friends_search('ty_self')) then
         raise exception 'Invalid or self lookup';
     end if;
@@ -43,17 +45,18 @@ begin
     select to_jsonb(s) into row_json from public.friends_search('TY_') s;
     if row_json->>'id' is distinct from b::text or
        (select count(*) from jsonb_object_keys(row_json)) <> 3 then raise exception 'literal prefix or narrow projection failed'; end if;
+    if (select id from public.friends_search('T')) is distinct from b then raise exception 'One-character search failed'; end if;
     reset role;
     update iwatch_friends.handles set discoverable=true where person_id<>b;
     set local role authenticated;
-    if (select count(*) from public.friends_search('ty')) <> 10 then raise exception 'Result cap failed'; end if;
+    if (select count(*) from public.friends_search('t')) <> 10 then raise exception 'Result cap failed'; end if;
     if exists(select from public.friends_search('ty_') where handle='tyxabc') then raise exception 'Underscore wildcard'; end if;
     if (select id from public.friends_search('ty_abc') limit 1) is distinct from b then raise exception 'Exact ranking failed'; end if;
     reset role;
     delete from iwatch_friends.lookup_budget where person_id=a;
     set local role authenticated;
-    for i in 1..30 loop perform public.friends_search('zz'); end loop;
-    begin perform public.friends_search('ty'); raise exception 'Lookup limit failed';
+    for i in 1..30 loop perform public.friends_search('z'); end loop;
+    begin perform public.friends_search('t'); raise exception 'Lookup limit failed';
     exception when program_limit_exceeded then null; end;
     perform set_config('request.jwt.claim.sub',b::text,true);
     perform set_config('request.jwt.claims',jsonb_build_object('sub',b)::text,true);
@@ -63,7 +66,7 @@ begin
     set local role authenticated;
     perform set_config('request.jwt.claim.sub',a::text,true);
     perform set_config('request.jwt.claims',jsonb_build_object('sub',a)::text,true);
-    if exists(select from public.friends_search('ty_a') where id=b) or
+    if exists(select from public.friends_search('ty_a') where id=b) or exists(select from public.friends_search('t') where id=b) or
        (select id from public.friends_lookup('ty_abc')) is distinct from b or
        (select id from public.friends_search('ty_abc')) is distinct from b then raise exception 'Opt-out/exact fallback failed'; end if;
     if exists(select from public.friends_list()) then raise exception 'Search changed relationship'; end if;

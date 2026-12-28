@@ -280,10 +280,10 @@ final class FriendsUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("a")
-        XCTAssertTrue(app.descendants(matching: .any)["friends-search-guidance"].waitForExistence(timeout: 5))
+        let person = app.buttons["friends-candidate-arc_friend"]
+        XCTAssertTrue(person.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Send Request"].exists)
         field.typeText("R")
-        let person = app.buttons["friends-candidate-arc_friend"]
         XCTAssertTrue(person.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["Send Request"].exists)
         person.tap()
@@ -294,18 +294,45 @@ final class FriendsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Send Request"].exists)
         field.tap()
         replaceSearch(field, with: "")
+        XCTAssertFalse(person.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["friends-no-match"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["friends-lookup-progress"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["friends-lookup-error"].exists)
         let toggle = app.switches["friends-discoverability"]
         if !toggle.isHittable { app.swipeUp() }
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "0")
-        toggle.tap()
+        tapDiscoverySwitch(toggle)
         let enabled = NSPredicate(format: "value == %@", "1")
         expectation(for: enabled, evaluatedWith: toggle)
         waitForExpectations(timeout: 5)
-        toggle.tap()
+        tapDiscoverySwitch(toggle)
         let disabled = NSPredicate(format: "value == %@", "0")
         expectation(for: disabled, evaluatedWith: toggle)
         waitForExpectations(timeout: 5)
+    }
+
+    @MainActor
+    private func tapDiscoverySwitch(_ toggle: XCUIElement) {
+        // Native SwiftUI exposes both the labeled row and its nested UISwitch.
+        // Tap the actual control, not the row's center.
+        let control = toggle.switches.firstMatch
+        XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        control.tap()
+    }
+
+    @MainActor
+    private func openBlockedPeople(_ app: XCUIApplication) {
+        // Secondary navigation actions have a native More overflow on compact widths.
+        let blocked = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "friends-blocked-people", "Blocked People")).firstMatch
+        if !blocked.exists {
+            let overflow = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["TopOverflowBarButtonItem", "BottomOverflowBarButtonItem"])).firstMatch
+            XCTAssertTrue(overflow.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            overflow.tap()
+        }
+        XCTAssertTrue(blocked.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        blocked.tap()
+        XCTAssertTrue(app.navigationBars["Blocked People"].waitForExistence(timeout: 8))
     }
 
     @MainActor
@@ -329,9 +356,7 @@ final class FriendsUITests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
         app.alerts.firstMatch.buttons["Block"].tap()
         XCTAssertTrue(add.waitForExistence(timeout: 8))
-        let blocked = app.buttons["friends-blocked-people"]
-        XCTAssertTrue(blocked.waitForExistence(timeout: 8))
-        blocked.tap()
+        openBlockedPeople(app)
         let unblock = app.buttons["friends-unblock-arc_friend"]
         XCTAssertTrue(unblock.waitForExistence(timeout: 8))
         unblock.tap()
@@ -369,9 +394,7 @@ final class FriendsUITests: XCTestCase {
         confirm.buttons["Block"].tap()
         XCTAssertTrue(app.navigationBars["Friends"].waitForExistence(timeout: 8))
         XCTAssertFalse(friend.exists)
-        let blocked = app.buttons["friends-blocked-people"]
-        XCTAssertTrue(blocked.wait(for: \.isHittable, toEqual: true, timeout: 8))
-        blocked.tap()
+        openBlockedPeople(app)
         XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["No Blocked People"].exists)
         app.buttons["Try Again"].tap()
@@ -401,13 +424,13 @@ final class FriendsUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 8))
         if !toggle.isHittable { app.swipeUp() }
         XCTAssertEqual(toggle.value as? String, "0")
-        toggle.tap()
+        tapDiscoverySwitch(toggle)
         XCTAssertTrue(app.buttons["Retry Preference"].waitForExistence(timeout: 5))
         XCTAssertFalse(toggle.exists)
         app.buttons["Retry Preference"].tap()
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "0")
-        toggle.tap()
+        tapDiscoverySwitch(toggle)
         expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: toggle)
         waitForExpectations(timeout: 5)
         app.navigationBars["Add Friend"].buttons["Close"].tap()

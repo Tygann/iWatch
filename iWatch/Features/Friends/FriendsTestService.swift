@@ -66,6 +66,8 @@ final class FriendsTestService: FriendsServing {
     }
 
     func search(_ prefix: String, owner: UUID) async throws -> [FriendCard] {
+        // Invalid queries should be rejected before reaching the fixture service.
+        guard FriendHandle.normalizedPrefix(prefix) == prefix else { throw CocoaError(.fileReadUnknown) }
         if prefix == "lookup_error" && lookupFailureCount == 0 {
             lookupFailureCount += 1
             throw CocoaError(.fileReadUnknown)

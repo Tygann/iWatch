@@ -9,7 +9,7 @@ declare
     v_prefix text := iwatch_friends.normalize_handle(p_prefix);
 begin
     perform iwatch_friends.require_handle(v_actor);
-    if v_prefix is null or v_prefix collate "C" !~ '^[a-z0-9][a-z0-9_]{1,23}$' then
+    if v_prefix is null or v_prefix collate "C" !~ '^[a-z0-9][a-z0-9_]{0,23}$' then
         return;
     end if;
     perform iwatch_friends.consume_lookup(v_actor);
