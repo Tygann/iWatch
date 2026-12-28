@@ -13,7 +13,7 @@ final class ShowsScreenModel {
 
     var snapshot = ShowLibrarySnapshot.empty
     var isShowingSavedSnapshot = false
-    var isLoading = false
+    var isLoading = true
     var isEnriching = false
     var errorText: String?
     private var loadToken: UUID?
@@ -29,6 +29,7 @@ final class ShowsScreenModel {
             self.snapshot = saved
             self.continueWatchingOrder = saved.continueWatching.map(\.id)
             self.isShowingSavedSnapshot = true
+            self.isLoading = false
         }
         self.session = session
         self.loadSnapshot = loadSnapshot ?? { revision, force in
@@ -40,7 +41,7 @@ final class ShowsScreenModel {
         guard forceRefresh || loadedRevision != revision else { return }
         let token = UUID()
         loadToken = token
-        let shouldShowLoading = snapshot.all.isEmpty
+        let shouldShowLoading = loadedRevision == nil && !isShowingSavedSnapshot
         if shouldShowLoading { isLoading = true }
         defer {
             if loadToken == token { isLoading = false }
@@ -210,7 +211,7 @@ struct ShowsView: View {
             if let model {
                 ShowsViewBody(model: model)
             } else {
-                ProgressView()
+                ScrollView { LoadingPosterGrid(label: "Loading shows") }
                     .task {
                         let newModel = ShowsScreenModel(repository: container.libraryRepository, session: session)
                         model = newModel
@@ -260,7 +261,7 @@ private struct ShowsViewBody: View {
     private var showsContent: some View {
         Group {
             if model.isLoading {
-                ProgressView()
+                ScrollView { LoadingPosterGrid(label: "Loading shows") }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.snapshot.all.isEmpty, let errorText = model.errorText {
                 RetryUnavailableView(title: "Unable to Load Shows", message: errorText) {

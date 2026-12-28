@@ -122,8 +122,9 @@ final class LibraryRepository {
     }
 
     func discoveryRail(kind: MediaKind, collection: DiscoveryCollection,
+                       regionCode: String = MovieCatalogCalendar.currentRegion,
                        onProgress: @escaping @MainActor ([SearchItem]) -> Void) async throws -> DiscoveryRailResult {
-        let result = try await tmdb.discoveryRail(kind: kind, collection: collection, onProgress: onProgress)
+        let result = try await tmdb.discoveryRail(kind: kind, collection: collection, regionCode: regionCode, onProgress: onProgress)
         try Task.checkCancellation()
         try cacheSearchItems(result.items)
         return result

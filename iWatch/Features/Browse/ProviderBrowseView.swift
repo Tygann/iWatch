@@ -7,36 +7,42 @@ import SwiftData
 
 @MainActor
 @Observable
-private final class ProviderBrowseModel {
-    private let repository: LibraryRepository
+final class ProviderBrowseModel {
+    private let loadProviders: @MainActor (String) async throws -> [DiscoveryProvider]
     let regionCode: String
 
     var providers: [DiscoveryProvider] = []
-    var isLoading = true
+    var isLoading = false
+    var hasResolved = false
     var errorText: String?
 
-    init(repository: LibraryRepository, regionCode: String) {
-        self.repository = repository
+    init(repository: LibraryRepository, regionCode: String,
+         loadProviders: (@MainActor (String) async throws -> [DiscoveryProvider])? = nil) {
+        self.loadProviders = loadProviders ?? { try await repository.watchProviders(regionCode: $0) }
         self.regionCode = regionCode
     }
 
     func load() async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
         #if DEBUG
         if ProviderHeaderTestFixture.isEnabled {
             ProviderHeaderTestFixture.seedLogo()
             providers = [ProviderHeaderTestFixture.provider]
-            isLoading = false
+            hasResolved = true
             return
         }
         #endif
-        isLoading = true
-        defer { isLoading = false }
         do {
-            providers = try await repository.watchProviders(regionCode: regionCode)
+            let loaded = try await loadProviders(regionCode)
+            try Task.checkCancellation()
+            providers = loaded
+            hasResolved = true
             errorText = nil
         } catch {
             guard !error.isCancelled else { return }
-            providers = []
+            hasResolved = true
             errorText = UserFacingError.message(for: error)
         }
     }
@@ -46,28 +52,28 @@ private final class ProviderBrowseModel {
 
 struct ProviderBrowseView: View {
     @Environment(AppContainer.self) private var container
-    @State private var model: ProviderBrowseModel?
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        Group {
-            if let model {
-                ProviderBrowseBody(model: model)
-            } else {
-                ProgressView()
-                    .task {
-                        let newModel = ProviderBrowseModel(
-                            repository: container.libraryRepository,
-                            regionCode: Locale.current.region?.identifier ?? "US"
-                        )
-                        await newModel.load()
-                        guard !Task.isCancelled else { return }
-                        model = newModel
-                    }
-            }
-        }
-        .artworkDetailNavigation()
-        .navigationTitle("Services")
-        .navigationBarTitleDisplayMode(.inline)
+        let region = locale.region?.identifier ?? "US"
+        ProviderBrowseContent(repository: container.libraryRepository, regionCode: region)
+            .id(region)
+            .artworkDetailNavigation()
+            .navigationTitle("Services")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct ProviderBrowseContent: View {
+    @State private var model: ProviderBrowseModel
+
+    init(repository: LibraryRepository, regionCode: String) {
+        _model = State(initialValue: ProviderBrowseModel(repository: repository, regionCode: regionCode))
+    }
+
+    var body: some View {
+        ProviderBrowseBody(model: model)
+            .task { if !model.hasResolved { await model.load() } }
     }
 }
 
@@ -105,14 +111,26 @@ private struct ProviderBrowseBody: View {
 
     var body: some View {
         Group {
-            if model.isLoading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let errorText = model.errorText {
-                ContentUnavailableView("Services Unavailable", systemImage: "wifi.exclamationmark", description: Text(errorText))
+            if model.providers.isEmpty, let errorText = model.errorText {
+                RetryUnavailableView(title: "Services Unavailable", message: errorText) {
+                    Task { await model.load() }
+                }
+                .disabled(model.isLoading)
+            } else if model.hasResolved && model.providers.isEmpty {
+                ContentUnavailableView("No Services", systemImage: "play.tv")
             } else {
                 GeometryReader { geometry in
                     ScrollView {
+                        if let errorText = model.errorText {
+                            RecoveryNotice(message: errorText) { Task { await model.load() } }
+                                .disabled(model.isLoading)
+                        }
                         LazyVGrid(columns: columns(availableWidth: geometry.size.width), spacing: 20) {
+                            if !model.hasResolved {
+                                ForEach(0..<12, id: \.self) { _ in
+                                    LoadingProviderTile(size: providerSize, showsCaption: true)
+                                }
+                            }
                             ForEach(model.providers) { provider in
                                 ProviderArtworkLink(
                                     provider: provider, regionCode: model.regionCode, size: providerSize
@@ -129,9 +147,11 @@ private struct ProviderBrowseBody: View {
                             .padding(.horizontal)
                             .padding(.bottom, 24)
                     }
+                    .refreshable { await model.load() }
                 }
             }
         }
+
     }
 }
 
@@ -221,9 +241,13 @@ private final class ProviderResultsModel {
     private(set) var loadMoreError: String?
     private(set) var mayAutoLoadMore = true
     private var pageState = ProviderPagingState()
+    private var hasLoadedPages = false
     private var generation = UUID()
     private var loadedFilter: String?
+    private var loadingFilter: String?
+    private var recentFilter: String?
     private var recentGeneration = UUID()
+    private var loadingRecentFilter: String?
 
     init(
         providerID: Int,
@@ -238,21 +262,30 @@ private final class ProviderResultsModel {
     }
 
     func load() async {
+        let scope = filterID
+        guard loadingFilter != scope else { return }
+        let sameScope = loadedFilter == scope
         let request = UUID()
         generation = request
-        loadedFilter = filterID
+        loadingFilter = scope
+        loadedFilter = scope
+        defer { if generation == request { loadingFilter = nil; isLoading = false } }
         isLoading = true
         isLoadingMore = false
         errorText = nil
         loadMoreError = nil
         mayAutoLoadMore = true
-        pageState = ProviderPagingState()
-        items = []
+        if !sameScope {
+            pageState = ProviderPagingState()
+            hasLoadedPages = false
+            items = []
+        }
 
         #if DEBUG
         if ProviderHeaderTestFixture.isEnabled && !ProviderHeaderTestFixture.pagingEnabled {
-            loadedFilter = nil
+            loadedFilter = scope
             items = ProviderHeaderTestFixture.items
+            mayAutoLoadMore = false
             isLoading = false
             return
         }
@@ -270,9 +303,12 @@ private final class ProviderResultsModel {
 
     func loadRecent() async {
         let requestedFilter = filterID
+        guard loadingRecentFilter != requestedFilter else { return }
         let request = UUID()
         recentGeneration = request
-        recentItems = []
+        loadingRecentFilter = requestedFilter
+        defer { if recentGeneration == request { loadingRecentFilter = nil } }
+        if recentFilter != requestedFilter { recentItems = [] }
         #if DEBUG
         if ProviderHeaderTestFixture.isEnabled && !ProviderHeaderTestFixture.pagingEnabled { return }
         #endif
@@ -284,6 +320,8 @@ private final class ProviderResultsModel {
                                 offer: requestedOffer, recent: window)
         let (movie, show) = await (movies, shows)
         guard !Task.isCancelled, request == recentGeneration, requestedFilter == filterID else { return }
+        guard movie.error == nil, show.error == nil else { return }
+        recentFilter = requestedFilter
         let dated = (movie.page?.datedItems ?? []) + (show.page?.datedItems ?? [])
         var seen = Set<String>()
         recentItems = Array(dated.sorted {
@@ -297,14 +335,21 @@ private final class ProviderResultsModel {
     private func loadBatch(request: UUID, initial: Bool) async {
         let requestedFilter = filterID
         let requestedOffer = offerType
-        async let movies = fetch(kind: .movie, page: nextPage(.movie), offer: requestedOffer)
-        async let shows = fetch(kind: .show, page: nextPage(.show), offer: requestedOffer)
+        async let movies = fetch(kind: .movie, page: initial ? (mediaScope == .shows ? nil : 1) : nextPage(.movie), offer: requestedOffer)
+        async let shows = fetch(kind: .show, page: initial ? (mediaScope == .movies ? nil : 1) : nextPage(.show), offer: requestedOffer)
         let (movie, show) = await (movies, shows)
         guard request == generation, requestedFilter == filterID, !Task.isCancelled else { return }
-        let countBeforeMerge = items.count
-        pageState.merge(movie: movie.page, show: show.page)
-        items = pageState.items
         let failure = movie.error ?? show.error
+        if initial, !items.isEmpty, let failure {
+            errorText = failure
+            mayAutoLoadMore = false
+            return
+        }
+        if initial { pageState = ProviderPagingState() }
+        let countBeforeMerge = initial ? 0 : items.count
+        pageState.merge(movie: movie.page, show: show.page)
+        hasLoadedPages = true
+        items = pageState.items
         isLoading = false
         if initial, items.isEmpty, let failure {
             errorText = failure
@@ -344,7 +389,10 @@ private final class ProviderResultsModel {
         }
     }
 
-    var hasMore: Bool { loadedFilter == filterID && (nextPage(.movie) != nil || nextPage(.show) != nil) }
+    var showsInitialLoading: Bool { (loadsRemotely && loadedFilter != filterID) || (isLoading && items.isEmpty) }
+    var visibleItems: [SearchItem] { !loadsRemotely || loadedFilter == filterID ? items : [] }
+    var visibleRecentItems: [SearchItem] { !loadsRemotely || recentFilter == filterID ? recentItems : [] }
+    var hasMore: Bool { hasLoadedPages && loadedFilter == filterID && !isLoading && (nextPage(.movie) != nil || nextPage(.show) != nil) }
     var filterID: String { "\(mediaScope.rawValue)-\(offerType.rawValue)" }
     var pageID: String { "\(filterID)-\(nextPage(.movie) ?? 0)-\(nextPage(.show) ?? 0)" }
 }
@@ -457,9 +505,8 @@ private struct ProviderResultsBody: View {
 
                 if previewsBlurEntrance && !reduceMotion {
                     ZStack(alignment: .top) {
-                        if model.isLoading {
-                            ProgressView()
-                                .frame(maxWidth: .infinity, minHeight: 180)
+                        if model.showsInitialLoading {
+                            LoadingPosterGrid()
                                 .transition(AnyTransition(.blurReplace))
                         } else {
                             VStack(spacing: 0) { results }
@@ -471,6 +518,12 @@ private struct ProviderResultsBody: View {
                     results.opacity(entranceOpacity)
                 }
             }
+        }
+        .refreshable {
+            guard model.loadsRemotely else { return }
+            async let results: Void = model.load()
+            async let recent: Void = model.loadRecent()
+            _ = await (results, recent)
         }
         .accessibilityIdentifier("provider-results-scroll")
         .coordinateSpace(name: logoViewport)
@@ -586,17 +639,20 @@ private struct ProviderResultsBody: View {
 
     @ViewBuilder
     private var results: some View {
-        if model.isLoading {
-            ProgressView()
-                .frame(maxWidth: .infinity, minHeight: 180)
-        } else if let errorText = model.errorText {
+        if model.showsInitialLoading {
+            LoadingPosterGrid()
+        } else if model.visibleItems.isEmpty, let errorText = model.errorText {
             RetryUnavailableView(title: "Titles Unavailable", message: errorText) {
                 Task { await model.load() }
             }
         } else {
+            if let errorText = model.errorText {
+                RecoveryNotice(message: errorText) { Task { await model.load() } }
+                    .disabled(model.isLoading)
+            }
             recentReleases
 
-            if model.items.isEmpty {
+            if model.visibleItems.isEmpty {
                 ContentUnavailableView("No Titles", systemImage: "play.tv", description: Text("No \(model.offerType.title.lowercased()) titles were found for this service in \(regionCode)."))
             } else {
                 posterGrid
@@ -616,7 +672,7 @@ private struct ProviderResultsBody: View {
 
     private var posterGrid: some View {
         MediaPosterGrid(horizontalPadding: 0, rowSpacing: 16) { posterWidth in
-            ForEach(model.items, id: \.mediaID) { item in
+            ForEach(model.visibleItems, id: \.mediaID) { item in
                 DiscoveryPosterTile(
                     item: item,
                     showTitle: true,
@@ -630,7 +686,7 @@ private struct ProviderResultsBody: View {
     }
 
     @ViewBuilder private var recentReleases: some View {
-        if !model.recentItems.isEmpty {
+        if !model.visibleRecentItems.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Recent Releases")
                     .font(.title3.bold())
@@ -642,7 +698,7 @@ private struct ProviderResultsBody: View {
                     .padding(.horizontal)
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(model.recentItems, id: \.mediaID) { item in
+                        ForEach(model.visibleRecentItems, id: \.mediaID) { item in
                             DiscoveryPosterTile(item: item, showTitle: true, showKindBadge: model.mediaScope == .all,
                                                 posterWidth: 100)
                         }
@@ -830,6 +886,7 @@ private struct ProviderBrowserPreview: View {
         let container = AppContainer.preview()
         let model = ProviderBrowseModel(repository: container.libraryRepository, regionCode: "US")
         model.providers = ProviderPreviewFixtures.providers
+        model.hasResolved = true
         model.isLoading = false
         self.container = container
         _model = State(initialValue: model)

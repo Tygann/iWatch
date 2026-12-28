@@ -42,7 +42,31 @@ private struct FriendsListView: View {
         }
     }
 
-    var body: some View {
+    private var showsEmptyState: Bool {
+        model.didLoad && model.ownCard != nil && model.connections.isEmpty
+            && model.error == nil && !model.historySyncFailed
+    }
+
+    private var emptyState: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                ContentUnavailableView {
+                    Label("No Friends Yet", systemImage: "person.2")
+                } description: {
+                    Text("Send a request to see each other’s watch history.")
+                } actions: {
+                    Button("Add Friend") { presentAdd() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("friends-empty-add")
+                        .disabled(model.isBusy)
+                }
+                .accessibilityIdentifier("friends-empty-panel")
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+        }
+    }
+
+    private var friendsList: some View {
         List {
             if model.ownCard == nil, model.didLoad, model.error == nil {
                 Section {
@@ -66,26 +90,19 @@ private struct FriendsListView: View {
             rows(.incoming, label: "Requests")
             rows(.outgoing, label: "Sent")
             rows(.friend, label: "Friends")
-            if model.didLoad && model.ownCard != nil && model.connections.isEmpty && model.error == nil {
-                Section {
-                    ContentUnavailableView {
-                        Label("No Friends Yet", systemImage: "person.2")
-                    } description: {
-                        Text("Send a request to see each other’s watch history.")
-                    } actions: {
-                        Button("Add Friend") { presentAdd() }
-                            .buttonStyle(.borderedProminent)
-                            .accessibilityIdentifier("friends-empty-add")
-                            .disabled(model.isBusy)
-                    }
-                    .listRowBackground(Color.clear)
-                }
-            } else if !model.didLoad && model.error == nil {
-                ProgressView("Loading Friends…")
+            if !model.didLoad && model.error == nil {
+                LoadingFriendRows()
                     .accessibilityIdentifier("friends-loading")
             }
         }
         .listStyle(.insetGrouped)
+    }
+
+    var body: some View {
+        Group {
+            if showsEmptyState { emptyState }
+            else { friendsList }
+        }
         .toolbar {
             if model.ownCard != nil {
                 ToolbarItem(placement: .primaryAction) {

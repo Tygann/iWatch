@@ -532,6 +532,38 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsBrowseInitialLoadingKeepsRailLayoutAndRetriesIndependently() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_BROWSE_LOADING"]
+        app.launch()
+        defer { app.terminate() }
+        let tab = app.tabBars.buttons["Search"]
+        let search = tab.exists ? tab : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let trending = app.descendants(matching: .any)["browse-trending-loading"]
+        let providers = app.descendants(matching: .any)["browse-services-loading"]
+        XCTAssertTrue(trending.waitForExistence(timeout: 5))
+        XCTAssertTrue(providers.exists)
+        XCTAssertFalse(app.buttons["Trending"].exists)
+        let browse = app.staticTexts["Browse"]
+        XCTAssertTrue(browse.exists)
+        let before = browse.frame.minY
+        let item = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Loading Fixture Movie")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        let retry = app.buttons["browse-services-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertLessThanOrEqual(abs(browse.frame.minY - before), 8)
+        retry.tap()
+        let service = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Loading Fixture Service")).firstMatch
+        XCTAssertTrue(service.waitForExistence(timeout: 12))
+        XCTAssertTrue(item.exists)
+        XCTAssertLessThanOrEqual(abs(browse.frame.minY - before), 8)
+    }
+
+    @MainActor
     func testLaunchTabsBrowseDiscoveryRowsRecoverIndependently() {
         let app = XCUIApplication()
         app.launchArguments = ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_DISCOVERY_CROSSFADE",

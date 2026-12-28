@@ -219,6 +219,13 @@ final class FriendsUITests: XCTestCase {
         let empty = app.buttons["friends-empty-add"]
         XCTAssertTrue(empty.waitForExistence(timeout: 8))
         XCTAssertTrue(toolbar.exists)
+        let emptyPanel = app.descendants(matching: .any)["friends-empty-panel"]
+        XCTAssertTrue(emptyPanel.exists)
+        let navBar = app.navigationBars["Friends"]
+        XCTAssertTrue(navBar.exists)
+        let center = (navBar.frame.maxY + app.frame.maxY) / 2
+        XCTAssertLessThan(abs(emptyPanel.frame.midY - center), app.frame.height * 0.14,
+                          "True empty Friends should be centered below the navigation bar")
         XCTAssertFalse(app.staticTexts["Requests"].exists)
         XCTAssertFalse(app.staticTexts["Sent"].exists)
         empty.tap()

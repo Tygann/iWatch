@@ -124,7 +124,7 @@ final class MoviesScreenModel {
 
     var items: [LibraryMovieItem] = []
     var isShowingSavedSnapshot = false
-    var isLoading = false
+    var isLoading = true
     var isEnriching = false
     var errorText: String?
     private var loadToken: UUID?
@@ -137,6 +137,7 @@ final class MoviesScreenModel {
         if let saved = repository.savedMovieLibraryItems() {
             self.items = saved
             self.isShowingSavedSnapshot = true
+            self.isLoading = false
         }
         self.session = session
         self.loadItems = loadItems ?? { revision, force in
@@ -148,7 +149,7 @@ final class MoviesScreenModel {
         guard forceRefresh || loadedRevision != revision else { return }
         let token = UUID()
         loadToken = token
-        let shouldShowLoading = items.isEmpty
+        let shouldShowLoading = loadedRevision == nil && !isShowingSavedSnapshot
         if shouldShowLoading { isLoading = true }
         defer {
             if loadToken == token { isLoading = false }
@@ -281,7 +282,7 @@ struct MoviesView: View {
             if let model {
                 MoviesViewBody(model: model)
             } else {
-                ProgressView()
+                ScrollView { LoadingPosterGrid(label: "Loading movies") }
                     .task {
                         let newModel = MoviesScreenModel(repository: container.libraryRepository, session: session)
                         model = newModel
@@ -328,7 +329,7 @@ private struct MoviesViewBody: View {
     private var moviesContent: some View {
         Group {
             if model.isLoading {
-                ProgressView()
+                ScrollView { LoadingPosterGrid(label: "Loading movies") }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.items.isEmpty, let errorText = model.errorText {
                 RetryUnavailableView(title: "Unable to Load Movies", message: errorText) {

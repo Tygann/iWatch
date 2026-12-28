@@ -13,6 +13,7 @@ final class BrowseCategoryModel {
         var isLoading = true
         var errorText: String?
         var hasResolved = false
+        var lastSuccessDay: Date?
 
         var id: DiscoveryCollection { collection }
     }
@@ -28,7 +29,7 @@ final class BrowseCategoryModel {
 
     var sections: [Section]
 
-    convenience init(kind: MediaKind, repository: LibraryRepository) {
+    convenience init(kind: MediaKind, repository: LibraryRepository, regionCode: String = MovieCatalogCalendar.currentRegion) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("UITEST_MODE"), arguments.contains("UITEST_BROWSE_DISCOVERY_RECOVERY") {
@@ -53,7 +54,7 @@ final class BrowseCategoryModel {
         }
         #endif
         self.init(kind: kind, loadCollection: { collection, progress in
-            try await repository.discoveryRail(kind: kind, collection: collection, onProgress: progress)
+            try await repository.discoveryRail(kind: kind, collection: collection, regionCode: regionCode, onProgress: progress)
         })
     }
 
@@ -73,6 +74,10 @@ final class BrowseCategoryModel {
         for section in sections where !section.hasResolved && requests[section.collection] == nil {
             start(section.collection)
         }
+    }
+
+    func refreshAll() {
+        for section in sections where requests[section.collection] == nil { start(section.collection) }
     }
 
     func retry(_ collection: DiscoveryCollection) {
@@ -105,6 +110,10 @@ final class BrowseCategoryModel {
               requests[collection] == nil else { return }
         let generation = UUID()
         generations[collection] = generation
+        if collection == .nowPlaying || collection == .upcoming,
+           let day = sections[index].lastSuccessDay, !Calendar.current.isDateInToday(day) {
+            sections[index].items = []
+        }
         sections[index].isLoading = true
         sections[index].errorText = nil
         sections[index].hasResolved = false
@@ -140,6 +149,7 @@ final class BrowseCategoryModel {
         // Confirmed results arrive before the entire date-evidence batch.
         // Preserve any prior row until there is verified replacement content.
         sections[index].items = SearchItem.unique(sections[index].items + items)
+        sections[index].lastSuccessDay = .now
     }
 
     private func finish(_ collection: DiscoveryCollection, generation: UUID, result: DiscoveryRailResult) {
@@ -148,6 +158,7 @@ final class BrowseCategoryModel {
         if result.unresolvedCount == 0 || !result.items.isEmpty { sections[index].items = result.items }
         sections[index].isLoading = false
         sections[index].hasResolved = true
+        if result.unresolvedCount == 0 || !result.items.isEmpty { sections[index].lastSuccessDay = .now }
         sections[index].errorText = result.unresolvedCount > 0 ? "Some release dates couldn’t be verified." : nil
     }
 
@@ -178,25 +189,28 @@ struct BrowseCategoryView: View {
     let kind: MediaKind
 
     @Environment(AppContainer.self) private var container
-    @State private var model: BrowseCategoryModel?
-
-    private var title: String { kind == .movie ? "Movies" : "Shows" }
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        Group {
-            if let model {
-                BrowseCategoryBody(model: model, kind: kind, title: title)
-            } else {
-                ProgressView()
-            }
-        }
-        .task {
-            // Attach to the stable screen, not the transient loading branch.
-            // Assign first so each rail can render without waiting on the others.
-            if model == nil { model = BrowseCategoryModel(kind: kind, repository: container.libraryRepository) }
-            model?.loadPending()
-        }
-        .onDisappear { model?.cancelOutstandingLoads() }
+        let region = locale.region?.identifier ?? "US"
+        BrowseCategoryContent(kind: kind, repository: container.libraryRepository, region: region)
+            .id(region)
+    }
+}
+
+private struct BrowseCategoryContent: View {
+    let kind: MediaKind
+    @State private var model: BrowseCategoryModel
+
+    init(kind: MediaKind, repository: LibraryRepository, region: String) {
+        self.kind = kind
+        _model = State(initialValue: BrowseCategoryModel(kind: kind, repository: repository, regionCode: region))
+    }
+
+    var body: some View {
+        BrowseCategoryBody(model: model, kind: kind, title: kind == .movie ? "Movies" : "Shows")
+            .task { model.loadPending() }
+            .onDisappear { model.cancelOutstandingLoads() }
     }
 }
 
@@ -216,6 +230,7 @@ private struct BrowseCategoryBody: View {
             }
             .padding(.bottom, 24)
         }
+        .refreshable { model.refreshAll() }
         .artworkDetailNavigation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
@@ -230,16 +245,15 @@ private struct DiscoverySectionView: View {
     let retry: () -> Void
 
     var body: some View {
-        if section.items.isEmpty && section.isLoading {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(section.collection.title(for: kind))
-                    .font(.title3.bold())
-                ProgressView()
-                    .accessibilityIdentifier("discovery-loading-\(section.collection.rawValue)")
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 180)
+        if section.items.isEmpty && (section.isLoading || !section.hasResolved) {
+            MediaCollectionRow(title: section.collection.title(for: kind)) {
+                ForEach(0..<5, id: \.self) { _ in LoadingPosterTile(width: 110) }
             }
-            .padding(.horizontal)
+            .scrollDisabled(true)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading \(section.collection.title(for: kind))")
+            .accessibilityIdentifier("discovery-loading-\(section.collection.rawValue)")
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 if !section.items.isEmpty {
@@ -252,22 +266,22 @@ private struct DiscoverySectionView: View {
                                 .frame(width: 110)
                         }
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if section.isLoading {
+                            ProgressView()
+                                .accessibilityLabel("Verifying titles")
+                                .accessibilityIdentifier("discovery-loading-\(section.collection.rawValue)")
+                                .padding(.horizontal)
+                                .padding(.top, 12)
+                        }
+                    }
                 } else {
                     Text(section.collection.title(for: kind))
                         .font(.title3.bold())
                         .padding(.horizontal)
                 }
 
-                if section.isLoading {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .accessibilityIdentifier("discovery-loading-\(section.collection.rawValue)")
-                        Text("Verifying release dates…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal)
-                } else if let error = section.errorText {
+                if !section.isLoading, let error = section.errorText {
                     VStack(alignment: .leading, spacing: 8) {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .font(.subheadline)
