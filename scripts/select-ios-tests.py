@@ -28,6 +28,7 @@ LAYOUT_SMOKE_METHODS = (
     "testLaunchTabsSearchAccountVisibilityStandard", "testLaunchTabsSearchAccountVisibilityAccessibility",
     "testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
     "testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+    "testPosterSheetNativeDismissalAndOrdinaryBack", "testPosterSheetAccessibility",
 )
 QUICK_WATCH_HELPER = re.compile(
     r"^    private func verifyQuickWatch\(accessibility: Bool\) \{\n(?:(?!^    \}).*\n)+^    \}\n",
@@ -99,14 +100,14 @@ UI_GROUPS = (
         ("iWatch/Features/Library/",),
         (
             "testQuickWatch", "testContinueWatching", "testSavedShows", "testColdLaunch",
-            "testShowCollection", "testWatchlist", "testRetainedLibraryError", "testLibraryStartupRecovery",
+            "testShowCollection", "testWatchlist", "testRetainedLibraryError", "testLibraryStartupRecovery", "testPosterSheet",
         ),
     ),
     (
         ("iWatch/Features/Browse/", "iWatch/Features/MediaDetail/"),
         (
             "testLaunchTabs", "testQuickWatch", "testCachedSeason", "testSeasonRetry",
-            "testWatchlist",
+            "testWatchlist", "testPosterSheet",
         ),
     ),
 )

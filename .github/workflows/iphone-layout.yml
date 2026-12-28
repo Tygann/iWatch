@@ -75,6 +75,8 @@ jobs:
             iWatchUITests/iWatchUITests/testQuickWatchAccessibility
             iWatchUITests/iWatchUITests/testLaunchTabsSearchAccountVisibilityStandard
             iWatchUITests/iWatchUITests/testLaunchTabsSearchAccountVisibilityAccessibility
+            iWatchUITests/iWatchUITests/testPosterSheetNativeDismissalAndOrdinaryBack
+            iWatchUITests/iWatchUITests/testPosterSheetAccessibility
           )
           arguments=()
           for test in "${tests[@]}"; do arguments+=("-only-testing:$test"); done
@@ -83,7 +85,7 @@ jobs:
             -derivedDataPath work/DerivedData -parallel-testing-enabled NO \
             -resultBundlePath work/Layout.xcresult "${arguments[@]}"
           python3 -B scripts/verify-xcresult-tests.py work/Layout.xcresult "${tests[@]}"
-      # Keep the prior four-case Apple-native verification scope intact.
+      # Keep the existing layout and poster-sheet gesture verification scope intact.
       # These additional appearance checks use the same simulator build.
       - name: Verify credit and watched appearance
         timeout-minutes: 12

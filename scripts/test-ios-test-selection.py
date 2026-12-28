@@ -118,6 +118,8 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
             f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
             f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+            f"{UI}/{UI}/testPosterSheetNativeDismissalAndOrdinaryBack",
+            f"{UI}/{UI}/testPosterSheetAccessibility",
         })
 
     def test_search_account_layout_checks_exercise_foreground_resume(self):
@@ -160,6 +162,8 @@ class RoutingTests(unittest.TestCase):
             f"{UI}/{UI}/testLaunchTabsSearchAccountVisibilityAccessibility",
             f"{UI}/{UI}/testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown",
             f"{UI}/{UI}/testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory",
+            f"{UI}/{UI}/testPosterSheetNativeDismissalAndOrdinaryBack",
+            f"{UI}/{UI}/testPosterSheetAccessibility",
         })
 
     def test_layout_with_an_unrelated_ui_fixture_change_remains_full(self):
@@ -394,9 +398,9 @@ class AppleVerificationPlanTests(unittest.TestCase):
         targets = self.plan_targets(self.LAYOUT_PLAN)
         self.assertEqual(set(targets), {"iWatchUITests"})
         workflow = (ROOT / ".github/workflows/iphone-layout.yml").read_text()
-        # Preserve the four existing layout cases AND the two independently
-        # selected visual cases. Apple may run just the Duo layout action;
-        # the regular full-suite action covers all six without duplication.
+        # Preserve existing layout and visual cases, plus native poster-sheet
+        # interaction. Apple may run just the Duo layout action; the regular
+        # full-suite action covers every case without duplication.
         arrays = [workflow.split(marker, 1)[1].split(")", 1)[0]
                   for marker in ("tests=(\n", "visual_tests=(\n")]
         selectors = [line.strip().split("/") for array in arrays for line in array.splitlines() if line.strip()]

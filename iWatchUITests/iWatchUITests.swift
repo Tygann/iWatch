@@ -1067,6 +1067,96 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testPosterSheetNativeDismissalAndOrdinaryBack() throws {
+        try verifyPosterSheet(accessibility: false)
+    }
+
+    @MainActor
+    func testPosterSheetAccessibility() throws {
+        try verifyPosterSheet(accessibility: true)
+    }
+
+    @MainActor
+    private func verifyPosterSheet(accessibility: Bool) throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires iOS 27") }
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_DISCOVERY_CROSSFADE"]
+        if accessibility {
+            app.launchArguments += ["UITEST_ACCESSIBILITY_TEXT", "-UIPreferredContentSizeCategoryName",
+                                    "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"]
+        }
+        app.launch()
+        defer { app.terminate() }
+        let source = app.buttons["UI Test Movie"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        let status = app.buttons["Viewing status: Watchlist"]
+        let close = app.buttons["movie-detail-close"]
+        XCTContext.runActivity(named: "Record sheet open") { _ in source.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertFalse(source.isHittable)
+        if accessibility {
+            let title = app.staticTexts["UI Test Movie"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertGreaterThan(title.frame.height, 30, "Verify large text inside the actual sheet, not only its presenting screen")
+        }
+        let sheet = XCTAttachment(screenshot: app.screenshot())
+        sheet.name = "Poster sheet settled"
+        sheet.lifetime = .keepAlways
+        add(sheet)
+
+        // Native sheet drag begins at the grabber above the leading toolbar.
+        let frame = app.frame
+        let dragStart = app.coordinate(withNormalizedOffset:
+            CGVector(dx: 0.5, dy: (close.frame.minY - 10 - frame.minY) / frame.height))
+        let short = dragStart.withOffset(CGVector(dx: 0, dy: 35))
+        XCTContext.runActivity(named: "Cancel short native sheet drag") { _ in
+            dragStart.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow,
+                            thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(status.exists)
+
+        let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        XCTContext.runActivity(named: "Commit native sheet swipe down") { _ in
+            dragStart.press(forDuration: 0.05, thenDragTo: full, withVelocity: .fast,
+                            thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 8))
+
+        XCTContext.runActivity(named: "Record sheet reopen") { _ in source.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        let scroll = app.scrollViews["media-detail-compact-scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        scroll.swipeUp()
+        XCTAssertTrue(close.exists, "Scrolling the detail must not dismiss it")
+        scroll.swipeDown()
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTContext.runActivity(named: "Record sheet close button") { _ in close.tap() }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 8))
+
+        let tab = app.tabBars.buttons["Search"]
+        let search = tab.exists ? tab : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let trending = app.buttons["Trending"]
+        XCTAssertTrue(trending.waitForExistence(timeout: 8))
+        trending.tap()
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Trending Fixture")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        // The same Trending poster is present in both the root rail and grid.
+        // Observe the unique native destination title rather than that poster.
+        let destination = app.navigationBars["Trending"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        verifyArtworkReturn(in: app, destination: destination, source: trending, backLabel: "Search")
+    }
+
+    @MainActor
     func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_PROVIDER_HEADER"]

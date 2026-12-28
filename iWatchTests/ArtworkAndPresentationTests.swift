@@ -464,6 +464,17 @@ struct ArtworkAndPresentationTests {
         }
     }
 
+    @Test
+    func posterPresentationKeepsNativeCompactSheetAndWideTwoPaneCover() {
+        #expect(PosterSheetPresentation.usesSheet(for: CGSize(width: 402, height: 874)))
+        #expect(PosterSheetPresentation.usesSheet(for: CGSize(width: 666, height: 951)))
+        #expect(!PosterSheetPresentation.usesSheet(for: CGSize(width: 950, height: 669)))
+        #expect(!PosterSheetPresentation.usesSheet(for: CGSize(width: 720, height: 480)))
+        #expect(PosterSheetPresentation.usesSheet(for: CGSize(width: 719, height: 669)))
+        #expect(PosterSheetPresentation.usesSheet(for: CGSize(width: 950, height: 479)))
+        #expect(PosterSheetPresentation.usesSheet(for: CGSize(width: CGFloat.infinity, height: 669)))
+    }
+
     // MARK: Artwork Loading
 
     @Test
