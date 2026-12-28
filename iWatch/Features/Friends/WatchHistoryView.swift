@@ -17,7 +17,9 @@ struct FriendHistoryView: View {
     let onRemoved: @MainActor () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var confirmRemoval = false
+    @State private var confirmBlock = false
     @State private var removalFailed = false
+    @State private var blockFailed = false
 
     var body: some View {
         WatchHistoryView(title: "Recent Watch History", person: connection, loadKey: 0) {
@@ -27,6 +29,7 @@ struct FriendHistoryView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Remove Friend", systemImage: "person.badge.minus", role: .destructive) { confirmRemoval = true }
+                    Button("Block", systemImage: "nosign", role: .destructive) { confirmBlock = true }
                 } label: { Label("Friend Options", systemImage: "ellipsis.circle") }
                     .disabled(model.isBusy)
             }
@@ -45,6 +48,26 @@ struct FriendHistoryView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Neither of you will be able to see the other’s watch history.")
+        }
+        .alert("Block @\(connection.handle)?", isPresented: $confirmBlock) {
+            Button("Block", role: .destructive) {
+                Task {
+                    guard await model.block(connection.handle, person: connection.personID) else {
+                        if model.isCurrent { blockFailed = true }
+                        return
+                    }
+                    dismiss()
+                    await onRemoved()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your friendship will be removed. Neither of you will be able to see the other’s watch history or find each other through Friends. Unblocking won’t restore the friendship.")
+        }
+        .alert("Couldn’t Verify Block", isPresented: $blockFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Refresh Friends before trying again.")
         }
         .alert("Couldn’t Remove Friend", isPresented: $removalFailed) {
             Button("OK", role: .cancel) {}

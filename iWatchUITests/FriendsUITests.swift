@@ -267,6 +267,180 @@ final class FriendsUITests: XCTestCase {
     }
 
     @MainActor
+    func testPrefixDiscoveryAndOptInPreference() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("a")
+        let person = app.buttons["friends-candidate-arc_friend"]
+        XCTAssertTrue(person.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Send Request"].exists)
+        field.typeText("R")
+        XCTAssertTrue(person.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Send Request"].exists)
+        person.tap()
+        XCTAssertTrue(app.buttons["Send Request"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        replaceSearch(field, with: "missing_person")
+        XCTAssertTrue(app.descendants(matching: .any)["friends-no-match"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Send Request"].exists)
+        field.tap()
+        replaceSearch(field, with: "")
+        XCTAssertFalse(person.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["friends-no-match"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["friends-lookup-progress"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["friends-lookup-error"].exists)
+        let toggle = app.switches["friends-discoverability"]
+        if !toggle.isHittable { app.swipeUp() }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        tapDiscoverySwitch(toggle)
+        let enabled = NSPredicate(format: "value == %@", "1")
+        expectation(for: enabled, evaluatedWith: toggle)
+        waitForExpectations(timeout: 5)
+        tapDiscoverySwitch(toggle)
+        let disabled = NSPredicate(format: "value == %@", "0")
+        expectation(for: disabled, evaluatedWith: toggle)
+        waitForExpectations(timeout: 5)
+    }
+
+    @MainActor
+    private func tapDiscoverySwitch(_ toggle: XCUIElement) {
+        // Native SwiftUI exposes both the labeled row and its nested UISwitch.
+        // Tap the actual control, not the row's center.
+        let control = toggle.switches.firstMatch
+        XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        control.tap()
+    }
+
+    @MainActor
+    private func openBlockedPeople(_ app: XCUIApplication) {
+        // Secondary navigation actions have a native More overflow on compact widths.
+        let blocked = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "friends-blocked-people", "Blocked People")).firstMatch
+        if !blocked.exists {
+            let overflow = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["TopOverflowBarButtonItem", "BottomOverflowBarButtonItem"])).firstMatch
+            XCTAssertTrue(overflow.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            overflow.tap()
+        }
+        XCTAssertTrue(blocked.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        blocked.tap()
+        XCTAssertTrue(app.navigationBars["Blocked People"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testBlockPreviewAndUnblockDoNotRestoreFriendship() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("arc_friend")
+        XCTAssertTrue(app.buttons["Send Request"].waitForExistence(timeout: 8))
+        let block = app.buttons["friends-block-preview"]
+        if !block.isHittable { app.swipeUp() }
+        block.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        app.alerts.firstMatch.buttons["Block"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        openBlockedPeople(app)
+        let unblock = app.buttons["friends-unblock-arc_friend"]
+        XCTAssertTrue(unblock.waitForExistence(timeout: 8))
+        unblock.tap()
+        app.alerts.firstMatch.buttons["Unblock"].tap()
+        XCTAssertTrue(app.staticTexts["No Blocked People"].waitForExistence(timeout: 8))
+        app.navigationBars["Blocked People"].buttons["Close"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["friends-sent-arc_friend"].exists)
+    }
+
+    @MainActor
+    func testBlockAcceptedFriendFromHistoryAndRecoverBlockedListWithoutRestoringFriend() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_BLOCKED_PEOPLE_ERROR"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let accept = app.buttons["Accept"]
+        XCTAssertTrue(accept.waitForExistence(timeout: 8))
+        accept.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        app.alerts.firstMatch.buttons["Accept"].tap()
+        let friend = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Violet Viewer")).firstMatch
+        XCTAssertTrue(friend.waitForExistence(timeout: 8))
+        friend.tap()
+        XCTAssertTrue(app.staticTexts["Recent Watches"].waitForExistence(timeout: 8))
+        app.buttons["Friend Options"].tap()
+        app.buttons["Block"].tap()
+        let confirm = app.alerts.firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Recent Watches"].waitForExistence(timeout: 5))
+        app.buttons["Friend Options"].tap()
+        app.buttons["Block"].tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["Block"].tap()
+        XCTAssertTrue(app.navigationBars["Friends"].waitForExistence(timeout: 8))
+        XCTAssertFalse(friend.exists)
+        openBlockedPeople(app)
+        XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["No Blocked People"].exists)
+        app.buttons["Try Again"].tap()
+        let unblock = app.buttons["friends-unblock-violet_viewer"]
+        XCTAssertTrue(unblock.waitForExistence(timeout: 8))
+        unblock.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        app.alerts.firstMatch.buttons["Unblock"].tap()
+        XCTAssertTrue(app.staticTexts["No Blocked People"].waitForExistence(timeout: 8))
+        app.navigationBars["Blocked People"].buttons["Close"].tap()
+        XCTAssertTrue(app.navigationBars["Friends"].waitForExistence(timeout: 5))
+        XCTAssertFalse(friend.exists)
+        XCTAssertFalse(app.navigationBars["Recent Watch History"].exists)
+    }
+
+    @MainActor
+    func testDiscoverabilityFailureRequiresReadbackBeforeRetry() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_DISCOVERY_ERROR"]
+        app.launch()
+        showAccount(app)
+        app.buttons["account-friends"].tap()
+        let add = app.buttons["friends-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let toggle = app.switches["friends-discoverability"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        if !toggle.isHittable { app.swipeUp() }
+        XCTAssertEqual(toggle.value as? String, "0")
+        tapDiscoverySwitch(toggle)
+        XCTAssertTrue(app.buttons["Retry Preference"].waitForExistence(timeout: 5))
+        XCTAssertFalse(toggle.exists)
+        app.buttons["Retry Preference"].tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        tapDiscoverySwitch(toggle)
+        expectation(for: NSPredicate(format: "value == %@", "1"), evaluatedWith: toggle)
+        waitForExpectations(timeout: 5)
+        app.navigationBars["Add Friend"].buttons["Close"].tap()
+        XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        add.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        XCTAssertEqual(toggle.value as? String, "1")
+    }
+
+    @MainActor
     func testFriendLookupProgressAndRequestConsentUseExactFixture() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
