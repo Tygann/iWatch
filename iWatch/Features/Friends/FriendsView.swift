@@ -60,7 +60,6 @@ private struct FriendsListView: View {
                         .accessibilityIdentifier("friends-empty-add")
                         .disabled(model.isBusy)
                 }
-                .accessibilityIdentifier("friends-empty-panel")
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
         }
