@@ -36,7 +36,7 @@ struct DiscoveryPosterTile: View {
                     .foregroundStyle(item.kind == .movie ? .purple : .blue)
                     .frame(width: 12, height: 12)
                     .padding(3)
-                    .glassEffect(.regular, in: .circle)
+                    .posterBadgeGlass()
                     .padding(3)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

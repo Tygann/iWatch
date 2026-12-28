@@ -55,6 +55,7 @@ final class MediaDetailScreenModel {
     var watchedEpisodeKeys: Set<String> = []
     var showDisposition: ShowDisposition = .active
     var remainingReleasedEpisodes = 0
+    private var showProgressSnapshot: ShowProgress?
     var nextEpisode: ShowProgress.NextEpisode?
     var nextUpcomingEpisode: ShowProgress.NextEpisode?
     var mostRecentWatchedSeason: Int?
@@ -63,7 +64,6 @@ final class MediaDetailScreenModel {
     var seasonErrors: [Int: String] = [:]
     var supplementaryDetails: MediaSupplementaryDetails?
     var movieCollection: MovieCollection?
-    var watchedCollectionParts: Set<Int> = []
     var recommendedMovies: [MovieCollection.Part] = []
 
     var allowsMovieRecommendations: Bool {
@@ -87,18 +87,14 @@ final class MediaDetailScreenModel {
         guard let collection = try? await contentRepository.movieCollection(id: id),
               !Task.isCancelled, collectionID == id else { return }
         movieCollection = collection
-        await refreshCollectionWatchedState()
     }
 
-    func refreshCollectionWatchedState() async {
-        guard let collection = movieCollection else { return }
-        var watched: Set<Int> = []
-        for part in collection.otherMovies(excluding: ref.tmdbID) {
-            guard !Task.isCancelled else { return }
-            if await libraryRepository.latestWatchEventID(for: part.mediaID) != nil { watched.insert(part.id) }
-        }
-        guard !Task.isCancelled, movieCollection == collection else { return }
-        watchedCollectionParts = watched
+    func relatedMovieWatched(_ ref: MediaID) -> Bool {
+        contentRepository.posterWatchState.label(for: ref, revision: session.libraryRevision) != nil
+    }
+
+    func refreshPosterWatchState() async {
+        await contentRepository.refreshPosterWatchState(revision: session.libraryRevision)
     }
     var watchConfirmation: EpisodeWatchConfirmation?
 
@@ -259,6 +255,7 @@ final class MediaDetailScreenModel {
             do {
                 let progress = try await libraryRepository.showProgress(for: ref)
                 guard !Task.isCancelled else { return }
+                showProgressSnapshot = progress
                 watchedEpisodeKeys = progress.watchedEpisodeKeys
                 remainingReleasedEpisodes = progress.remainingReleased
                 nextEpisode = progress.nextEpisode
@@ -266,6 +263,7 @@ final class MediaDetailScreenModel {
                 mostRecentWatchedSeason = progress.mostRecentWatchedSeason
             } catch {
                 guard !Task.isCancelled, !error.isCancelled else { return }
+                showProgressSnapshot = nil
                 watchedEpisodeKeys = []
                 remainingReleasedEpisodes = 0
                 nextEpisode = nil
@@ -382,17 +380,20 @@ final class MediaDetailScreenModel {
             if isMovieWatched { return "Watched" }
             return "Watchlist"
         case .show:
-            if showDisposition == .stopped { return "Stopped" }
-            if watchedEpisodeKeys.isEmpty {
-                return "Watchlist"
+            let ended: Bool
+            if case let .loaded(.show(show)) = loadState {
+                ended = ShowStatusSnapshot.isEnded(catalogStatus: show.status)
+            } else {
+                ended = false
             }
-            if case let .loaded(.show(show)) = loadState,
-               show.status?.localizedCaseInsensitiveContains("ended") == true,
-               remainingReleasedEpisodes == 0,
-               show.totalEpisodes.map({ watchedEpisodeKeys.count >= $0 }) == true {
-                return "Completed"
+            switch ShowLifecycle.resolve(disposition: showDisposition, isInWatchlist: isInWatchlist,
+                                         ended: ended, progress: showProgressSnapshot) {
+            case .available, .watchlisted: return "Watchlist"
+            case .watching: return "Watching"
+            case .caughtUp: return "Caught Up"
+            case .completed: return "Completed"
+            case .stopped: return "Stopped"
             }
-            return remainingReleasedEpisodes == 0 ? "Caught Up" : "Watching"
         default:
             return "Watchlist"
         }
@@ -884,7 +885,6 @@ private struct MediaDetailBody: View {
             observedLibraryRevision = session.libraryRevision
             if case .loaded = model.loadState {
                 await model.refreshLibraryState()
-                await model.refreshCollectionWatchedState()
             }
         }
         .confirmationDialog(
@@ -1606,11 +1606,13 @@ private struct MediaDetailBody: View {
     private enum DetailMetric: Identifiable {
         case audienceRating(value: Double, count: Int?)
         case text(title: String, value: String, caption: String?)
+        case creditScenes(MovieCreditScenes)
 
         var id: String {
             switch self {
             case .audienceRating: "AUDIENCE"
             case let .text(title, _, _): title
+            case .creditScenes: "CREDITS"
             }
         }
     }
@@ -1666,8 +1668,21 @@ private struct MediaDetailBody: View {
         let certification = rating.flatMap {
             $0.isEmpty ? nil : DetailMetric.text(title: "RATING", value: $0, caption: "Content")
         }
-        let metrics = primaryMetrics + (certification.map { [$0] } ?? [])
-        // The optional rating stays at the end and never changes existing column widths.
+        // Supplementary metadata may arrive after the primary row. Insert the
+        // optional credit column at Runtime's canonical slot (even if runtime
+        // is unknown); compute existing widths from the unchanged primary list.
+        let metrics: [DetailMetric] = {
+            var result = primaryMetrics
+            if details.mediaID.kind == .movie, let scenes = model.supplementaryDetails?.creditScenes {
+                let insertionIndex = result.firstIndex(where: { $0.id == "RUNTIME" }).map { $0 + 1 }
+                    ?? result.firstIndex(where: { !["AUDIENCE", "RELEASE"].contains($0.id) })
+                    ?? result.endIndex
+                result.insert(.creditScenes(scenes), at: insertionIndex)
+            }
+            if let certification { result.append(certification) }
+            return result
+        }()
+        // Optional credit and rating columns must not change existing widths.
         let dividerWidth: CGFloat = 25
         let availableWidth = metadataWidth - CGFloat(max(0, primaryMetrics.count - 1)) * dividerWidth
         let columnWidth = primaryMetrics.count < 3 && !dynamicTypeSize.isAccessibilitySize
@@ -1677,8 +1692,8 @@ private struct MediaDetailBody: View {
         if !metrics.isEmpty {
             DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                 HStack(alignment: .center, spacing: 0) {
-                    ForEach(primaryMetrics) { metric in
-                        if metric.id != primaryMetrics.first?.id { metricDivider }
+                    ForEach(metrics) { metric in
+                        if metric.id != metrics.first?.id { metricDivider }
                         if case let .text(title, count, _) = metric, title == "COLLECTION" {
                             Button(action: onCollectionTap) {
                                 detailMetric(metric)
@@ -1694,17 +1709,13 @@ private struct MediaDetailBody: View {
                                 .frame(minWidth: columnWidth)
                         }
                     }
-                    if let certification {
-                        if !primaryMetrics.isEmpty { metricDivider }
-                        detailMetric(certification)
-                            .frame(minWidth: columnWidth)
-                    }
                 }
                 .padding(.vertical, 12)
                 // The rules belong to the moving content, not the scroll viewport.
                 .overlay(alignment: .top) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
                 .overlay(alignment: .bottom) { Divider().allowsHitTesting(false).accessibilityHidden(true) }
             }
+            .accessibilityIdentifier("detail-metadata-strip")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { metadataWidth = $0 }
         }
     }
@@ -1737,6 +1748,12 @@ private struct MediaDetailBody: View {
 
         case let .text(title, value, caption):
             metric(title: title, value: value, caption: caption)
+
+        case let .creditScenes(scenes):
+            metric(title: "CREDITS", value: scenes.metadataValue, caption: MovieCreditScenes.metadataCaption)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(scenes.label)
+                .accessibilityIdentifier("movie-credit-scenes")
         }
     }
 
@@ -2060,9 +2077,7 @@ private struct MediaDetailBody: View {
                     DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                         LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(parts) { part in
-                                movieRailTile(part, today: today,
-                                              watched: model.watchedCollectionParts.contains(part.id),
-                                              section: "collection")
+                                movieRailTile(part, today: today, section: "collection")
                             }
                         }
                     }
@@ -2072,8 +2087,9 @@ private struct MediaDetailBody: View {
     }
 
     @ViewBuilder
-    private func movieRailTile(_ part: MovieCollection.Part, today: String, watched: Bool,
+    private func movieRailTile(_ part: MovieCollection.Part, today: String,
                                section: String) -> some View {
+        let watched = model.relatedMovieWatched(part.mediaID)
         let release = part.releaseLabel(today: today)
         let isCollection = section == "collection"
         let label = VStack(alignment: isCollection ? .center : .leading, spacing: 5) {
@@ -2090,18 +2106,7 @@ private struct MediaDetailBody: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .overlay(alignment: .topLeading) {
-                    if isCollection, watched {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.primary)
-                            .padding(4)
-                            .glassEffect()
-                            .padding(3)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
+                .posterWatchedBadge(watched)
             if isCollection {
                 Text(part.title)
                     .font(.caption)
@@ -2129,6 +2134,7 @@ private struct MediaDetailBody: View {
         .buttonStyle(.plain)
         .accessibilityLabel([part.title, release, watched ? "Watched" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("movie-\(section)-part-\(part.id)")
+        .task(id: session.libraryRevision) { await model.refreshPosterWatchState() }
     }
 
     @ViewBuilder
@@ -2143,7 +2149,7 @@ private struct MediaDetailBody: View {
                     DetailRailCarousel(rail: rail, detailInset: Layout.horizontalInset) {
                         LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(model.recommendedMovies) { part in
-                                movieRailTile(part, today: today, watched: false, section: "recommendation")
+                                movieRailTile(part, today: today, section: "recommendation")
                             }
                         }
                     }

@@ -3,12 +3,71 @@ import Testing
 @testable import iWatch
 
 struct FriendsTests {
+    @Test func initialsUseOnlyExistingDisplayNameOrHandle() {
+        #expect(FriendIdentity.initials(displayName: " Violet Viewer ", handle: "violet_viewer") == "VV")
+        #expect(FriendIdentity.initials(displayName: "arc", handle: "arc_friend") == "A")
+        #expect(FriendIdentity.initials(displayName: " ", handle: "quiet_film") == "Q")
+        #expect(FriendIdentity.initials(displayName: "", handle: "") == "?")
+    }
+
     @Test func usernamesAreExactCaseInsensitiveASCIIHandles() {
         #expect(FriendHandle.normalized(" @PoPcOrN_8 ") == "popcorn_8")
         for invalid in ["aa", "a b", "_sam", "@@sam", "a/b", "café", "Kate", String(repeating: "b", count: 25)] {
             #expect(FriendHandle.normalized(invalid) == nil)
         }
     }
+
+    @Test func usernameSearchAcceptsOneLiteralASCIIPrefixCharacter() {
+        #expect(FriendHandle.normalizedPrefix(" @T ") == "t")
+        #expect(FriendHandle.normalizedPrefix("0") == "0")
+        #expect(FriendHandle.normalizedPrefix(" @Ty ") == "ty")
+        #expect(FriendHandle.normalizedPrefix("TY_") == "ty_")
+        #expect(FriendHandle.normalized("T") == nil)
+        #expect(FriendHandle.normalized("Ty") == nil)
+        for input in ["", " ", "\n", "@", " @ ", "a%", "a b", "_t", "a\\b", "café", String(repeating: "b", count: 25)] {
+            #expect(FriendHandle.normalizedPrefix(input) == nil)
+        }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    @Test func blockingFixtureRemovesAcceptedRelationshipAndDoesNotRestoreHistory() async throws {
+        let owner = UUID()
+        let service = FriendsTestService(owner: owner)
+        let rows = try await service.connections(owner: owner)
+        let row = try #require(rows.first { $0.direction == .incoming })
+        try await service.respond(to: row.id, accept: true, owner: owner)
+        #expect(!(try await service.history(of: row.personID, owner: owner)).isEmpty)
+        try await service.block(row.handle, person: row.personID, owner: owner)
+        try await service.block(row.handle, person: row.personID, owner: owner)
+        #expect((try await service.blockedPeople(owner: owner)).map(\.id) == [row.personID])
+        #expect(!(try await service.connections(owner: owner)).contains { $0.personID == row.personID })
+        await #expect(throws: CocoaError.self) { try await service.history(of: row.personID, owner: owner) }
+        try await service.unblock(row.personID, owner: owner)
+        #expect((try await service.blockedPeople(owner: owner)).isEmpty)
+        #expect(!(try await service.connections(owner: owner)).contains { $0.personID == row.personID })
+        await #expect(throws: CocoaError.self) { try await service.history(of: row.personID, owner: owner) }
+    }
+
+    @MainActor
+    @Test func prefixFixtureRespectsBlocksAndPreferenceReadsBackConfirmedValue() async throws {
+        let owner = UUID()
+        let service = FriendsTestService(owner: owner)
+        #expect(try await service.discoverability(owner: owner) == false)
+        #expect(try await service.setDiscoverability(true, owner: owner))
+        #expect(try await service.discoverability(owner: owner))
+        let results = try await service.search("a", owner: owner)
+        let person = try #require(results.first)
+        try await service.block(person.handle, person: person.id, owner: owner)
+        #expect(try await service.search("a", owner: owner).isEmpty)
+        #expect(try await service.lookup(person.handle, owner: owner) == nil)
+        try await service.unblock(person.id, owner: owner)
+        #expect(try await service.search("a", owner: owner) == [person])
+        #expect(!(try await service.connections(owner: owner)).contains { $0.personID == person.id })
+        #expect(try await service.setDiscoverability(false, owner: owner) == false)
+        #expect(try await service.discoverability(owner: owner) == false)
+    }
+    #endif
 
     @Test func inviteTargetsOnlyTheExactAppDomainAndRoute() throws {
         let token = "da487fefb426479492021d8a13ddcabc"

@@ -87,7 +87,7 @@ actor LibrarySnapshotReader {
         let stoppedShowIDs = Set(dispositions.filter { $0.disposition == .stopped }.map(\.tmdbID))
         let activeShowIDs = showIDs.filter { !stoppedShowIDs.contains($0) }
         let episodes = try context.fetch(FetchDescriptor<EpisodeRecord>(predicate: #Predicate {
-            activeShowIDs.contains($0.showTMDbID) && $0.seasonNumber > 0 && $0.airDate != nil &&
+            activeShowIDs.contains($0.showTMDbID) && $0.seasonNumber > 0 && ($0.airDate != nil || $0.airedAt != nil) &&
                 $0.metadataCachedAt > cutoff && $0.metadataCachedAt <= now
         }))
         let events: [WatchedEventRecord]
@@ -115,8 +115,11 @@ actor LibrarySnapshotReader {
 
         let movies = watchlist.compactMap { row -> ReleaseNotificationSnapshot.MovieRelease? in
             guard row.kindRaw == MediaKind.movie.rawValue,
-                  let record = mediaByKey["\(row.kindRaw):\(row.tmdbID)"],
-                  let releaseDate = record.releaseDate,
+                  let record = mediaByKey["\(row.kindRaw):\(row.tmdbID)"]
+            else { return nil }
+            let evidence = MovieCatalogReleaseEvidence(stored: record.statusRaw)
+            guard MovieReleaseStatus(catalogStatus: evidence.providerStatus) != .cancelled,
+                  let releaseDate = evidence.verifiedDate(cachedDate: record.releaseDate, stored: record.statusRaw),
                   Calendar.current.startOfDay(for: releaseDate) >= Calendar.current.startOfDay(for: referenceDate)
             else { return nil }
             return .init(mediaID: row.mediaID, title: record.title, releaseDate: releaseDate)
@@ -128,9 +131,10 @@ actor LibrarySnapshotReader {
         )
         let episodeReleases = episodes.compactMap { episode -> ReleaseNotificationSnapshot.EpisodeRelease? in
             guard !watchedEpisodeKeys.contains(episode.episodeKey),
-                  let airDate = episode.airDate,
-                  Calendar.current.startOfDay(for: airDate) >= Calendar.current.startOfDay(for: referenceDate),
-                  let show = showMediaByID[episode.showTMDbID]
+                  let airDate = episode.airDate ?? episode.airedAt,
+                  Calendar.current.startOfDay(for: episode.airedAt ?? airDate) >= Calendar.current.startOfDay(for: referenceDate),
+                  let show = showMediaByID[episode.showTMDbID],
+                  !ShowStatusSnapshot.isEnded(catalogStatus: show.statusRaw)
             else { return nil }
 
             return .init(
@@ -386,7 +390,7 @@ actor LibrarySnapshotReader {
                     "ep:\(showID.tmdbID):S\(episode.seasonNumber):E\(episode.episodeNumber)"
                 )
             }
-            .sorted { ($0.airDate ?? .distantFuture) < ($1.airDate ?? .distantFuture) }
+            .sorted { ($0.airedAt ?? $0.airDate ?? .distantFuture) < ($1.airedAt ?? $1.airDate ?? .distantFuture) }
             .first
             .map {
                 ShowProgress.NextEpisode(
@@ -414,27 +418,19 @@ actor LibrarySnapshotReader {
             nextEpisode: next,
             nextUpcomingEpisode: nextUpcoming,
             mostRecentWatchedSeason: mostRecentWatchedSeason,
-            watchedReleasedCount: released.count - remaining.count
+            watchedReleasedCount: released.count - remaining.count,
+            hasVerifiedTotal: media?.totalEpisodes.map { $0 > 0 } ?? false
         )
     }
 
     private func showStatus(from record: MediaRecord?, episodes: [EpisodeRecord]) -> ShowStatusSnapshot {
-        let status = (record?.statusRaw ?? "").lowercased().replacingOccurrences(of: " ", with: "")
-        let startOfToday = Calendar.current.startOfDay(for: Date())
-        let nextAirDate = ([record?.nextAirDate] + episodes.map(\.airDate))
-            .compactMap { $0 }
-            .filter { Calendar.current.startOfDay(for: $0) >= startOfToday }
-            .min()
-        let bucket: ShowStatusSnapshot.Bucket
-        if status.contains("ended") || status.contains("canceled") || status.contains("cancelled") {
-            bucket = .ended
-        } else if let nextAirDate,
-                  Calendar.current.startOfDay(for: nextAirDate) >= Calendar.current.startOfDay(for: Date()) {
-            bucket = .airing
-        } else {
-            bucket = .returning
-        }
-        return ShowStatusSnapshot(bucket: bucket, nextAirDate: nextAirDate)
+        let ended = ShowStatusSnapshot.isEnded(catalogStatus: record?.statusRaw)
+        if ended { return .init(bucket: .ended, nextAirDate: nil) }
+        let nextAirDate = EpisodeAvailability.nextScheduledDay(
+            catalogDay: record?.nextAirDate,
+            episodes: episodes.map { (season: $0.seasonNumber, airDate: $0.airDate, airedAt: $0.airedAt) }
+        )
+        return ShowStatusSnapshot(bucket: nextAirDate == nil ? .returning : .airing, nextAirDate: nextAirDate)
     }
 }
 

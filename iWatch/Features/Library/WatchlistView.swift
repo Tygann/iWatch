@@ -13,11 +13,12 @@ private final class WatchlistScreenModel {
 
     var movieItems: [LibraryMovieItem] = []
     var showItems: [LibraryShowItem] = []
-    var isLoading = false
+    var isLoading = true
     var errorText: String?
     private(set) var markingShowIDs: Set<Int> = []
     private var continueWatchingOrder: [Int] = []
     private var loadedRevision: Int?
+    private var loadingToken: UUID?
 
     init(
         kind: MediaKind,
@@ -32,20 +33,31 @@ private final class WatchlistScreenModel {
         self.showItems = initialShowItems
         self.continueWatchingOrder = initialShowItems.map(\.id)
         self.loadedRevision = initialRevision
+        self.isLoading = initialRevision == nil
+        if kind == .movie, let saved = repository.savedMovieLibraryItems() {
+            self.movieItems = saved.filter(\.isInWatchlist)
+            self.isLoading = false
+        }
     }
 
     func load(revision: Int, forceRefresh: Bool = false) async {
         guard forceRefresh || loadedRevision != revision else { return }
-        isLoading = movieItems.isEmpty && showItems.isEmpty
-        defer { isLoading = false }
+        let token = UUID()
+        loadingToken = token
+        isLoading = loadedRevision == nil && movieItems.isEmpty && showItems.isEmpty
+        defer { if loadingToken == token { isLoading = false } }
 
         do {
             if kind == .movie {
-                movieItems = try await repository.movieLibraryItems(revision: revision, forceRefresh: forceRefresh)
+                let loaded = try await repository.movieLibraryItems(revision: revision, forceRefresh: forceRefresh)
                     .filter(\.isInWatchlist)
+                try Task.checkCancellation()
+                guard loadingToken == token, session.libraryRevision == revision else { return }
+                movieItems = loaded
             } else {
-                let items = try await repository.showLibrarySnapshot(revision: revision).continueWatching
-                guard session.libraryRevision == revision else { return }
+                let items = try await repository.showLibrarySnapshot(revision: revision, forceRefresh: forceRefresh).continueWatching
+                try Task.checkCancellation()
+                guard loadingToken == token, session.libraryRevision == revision else { return }
                 for item in items where !continueWatchingOrder.contains(item.id) {
                     continueWatchingOrder.append(item.id)
                 }
@@ -57,8 +69,8 @@ private final class WatchlistScreenModel {
             loadedRevision = revision
             errorText = nil
         } catch {
-            guard !error.isCancelled else { return }
-            errorText = error.localizedDescription
+            guard loadingToken == token, !error.isCancelled else { return }
+            errorText = UserFacingError.message(for: error, context: .library)
         }
     }
 
@@ -178,7 +190,7 @@ struct WatchlistView: View {
             if let model {
                 WatchlistBody(model: model)
             } else {
-                ProgressView()
+                ScrollView { LoadingPosterGrid(label: "Loading watchlist") }
                     .task {
                         let newModel = WatchlistScreenModel(
                             kind: kind,
@@ -217,12 +229,17 @@ private struct WatchlistBody: View {
 
     var body: some View {
         ScrollView {
+            if let errorText = model.errorText, !model.movieItems.isEmpty || !model.showItems.isEmpty {
+                RecoveryNotice(message: errorText) {
+                    Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
+                }
+            }
             if model.isLoading {
-                ProgressView().padding(.top, 60)
-            } else if let errorText = model.errorText {
-                ContentUnavailableView("Error",
-                                       systemImage: "exclamationmark.triangle",
-                                       description: Text(errorText))
+                LoadingPosterGrid(label: "Loading watchlist")
+            } else if model.movieItems.isEmpty, model.showItems.isEmpty, let errorText = model.errorText {
+                RetryUnavailableView(title: "Unable to Load Watchlist", message: errorText) {
+                    Task { await model.load(revision: session.libraryRevision, forceRefresh: true) }
+                }
             } else if model.kind == .movie, model.movieItems.isEmpty {
                 ContentUnavailableView(
                     "Nothing to watch",

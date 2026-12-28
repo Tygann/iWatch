@@ -28,63 +28,149 @@ final class SearchScreenModel {
     private let search: @MainActor (String) async throws -> [SearchItem]
     private var queryRevision = 0
     private var resultsQuery: String?
+    private var activeSearchID: UUID?
+    private var activeSearchQuery: String?
+    private let trendingLoader: @MainActor () async throws -> [SearchItem]
+    private let providersLoader: @MainActor (String) async throws -> [DiscoveryProvider]
+
+    struct RailStatus {
+        var hasResolved = false
+        var isLoading = false
+        var errorText: String?
+        var lastSuccess: Date?
+
+        func needsLoad(force: Bool, now: Date = .now) -> Bool {
+            !isLoading && (force || !hasResolved ||
+                (lastSuccess.map { now.timeIntervalSince($0) >= 300 } ?? false))
+        }
+    }
 
     var query = ""
     var isSearching = false
     var results: [SearchItem] = []
     var trending: [SearchItem] = []
     var providers: [DiscoveryProvider] = []
+    private(set) var trendingStatus = RailStatus()
+    private(set) var providersStatus = RailStatus()
     var selectedFilter: SearchMediaScope = .all
     var errorText: String?
 
     let regionCode: String
 
     init(repository: LibraryRepository, regionCode: String,
-         search: (@MainActor (String) async throws -> [SearchItem])? = nil) {
+         search: (@MainActor (String) async throws -> [SearchItem])? = nil,
+         loadTrending: (@MainActor () async throws -> [SearchItem])? = nil,
+         loadProviders: (@MainActor (String) async throws -> [DiscoveryProvider])? = nil) {
         self.repository = repository
         self.regionCode = regionCode
         #if DEBUG
-        if search == nil, ProcessInfo.processInfo.arguments.contains("UITEST_MODE"),
-           ProcessInfo.processInfo.arguments.contains("UITEST_SEARCH_ACCOUNT") {
+        let arguments = ProcessInfo.processInfo.arguments
+        var providerAttempts = 0
+        if arguments.contains("UITEST_MODE"), arguments.contains("UITEST_BROWSE_LOADING") {
+            self.trendingLoader = loadTrending ?? {
+                try await Task.sleep(for: .seconds(6))
+                return [SearchItem(id: 101, kind: .movie, title: "Loading Fixture Movie", posterPath: nil, year: "2024")]
+            }
+            self.providersLoader = loadProviders ?? { _ in
+                providerAttempts += 1
+                try await Task.sleep(for: .seconds(9))
+                if providerAttempts == 1 { throw URLError(.notConnectedToInternet) }
+                return [DiscoveryProvider(id: 8, name: "Loading Fixture Service", logoPath: nil, displayPriority: 1)]
+            }
+        } else if ProviderHeaderTestFixture.isEnabled {
+            self.trendingLoader = loadTrending ?? {
+                if arguments.contains("UITEST_DISCOVERY_CROSSFADE") {
+                    return [SearchItem(id: 101, kind: .movie, title: "Trending Fixture", posterPath: nil, year: "2024")]
+                }
+                return []
+            }
+            self.providersLoader = loadProviders ?? { _ in
+                ProviderHeaderTestFixture.seedLogo()
+                return [ProviderHeaderTestFixture.provider]
+            }
+        } else {
+            self.trendingLoader = loadTrending ?? { try await repository.mixedTrending() }
+            self.providersLoader = loadProviders ?? { try await repository.watchProviders(regionCode: $0) }
+        }
+        if search == nil, arguments.contains("UITEST_MODE"), arguments.contains("UITEST_SEARCH_ACCOUNT") {
             self.search = { query in
                 query == "Fixture" ? [SearchItem(id: 101, kind: .movie, title: "Search Fixture", posterPath: nil, year: "2024")] : []
             }
             return
         }
+        #else
+        self.trendingLoader = loadTrending ?? { try await repository.mixedTrending() }
+        self.providersLoader = loadProviders ?? { try await repository.watchProviders(regionCode: $0) }
         #endif
         self.search = search ?? { try await repository.search(query: $0) }
     }
 
-    func bootstrap() async {
-        guard trending.isEmpty && providers.isEmpty else { return }
-        #if DEBUG
-        if ProviderHeaderTestFixture.isEnabled {
-            ProviderHeaderTestFixture.seedLogo()
-            providers = [ProviderHeaderTestFixture.provider]
-            if ProcessInfo.processInfo.arguments.contains("UITEST_DISCOVERY_CROSSFADE") {
-                trending = [SearchItem(id: 101, kind: .movie, title: "Trending Fixture", posterPath: nil, year: "2024")]
-            }
-            return
+    // Each public catalog rail owns its first-load/refresh/error state. A
+    // failed or legitimately empty rail cannot block the other or its retry.
+    func bootstrap(force: Bool = false) async {
+        async let trending: Void = loadTrending(force: force)
+        async let providers: Void = loadServices(force: force)
+        _ = await (trending, providers)
+    }
+
+    func loadTrending(force: Bool = true) async {
+        guard trendingStatus.needsLoad(force: force) else { return }
+        trendingStatus.isLoading = true
+        defer { trendingStatus.isLoading = false }
+        do {
+            let items = try await trendingLoader()
+            try Task.checkCancellation()
+            trending = items
+            trendingStatus.hasResolved = true
+            trendingStatus.lastSuccess = .now
+            trendingStatus.errorText = nil
+        } catch {
+            guard !Task.isCancelled, !error.isCancelled else { return }
+            trendingStatus.hasResolved = true
+            trendingStatus.errorText = UserFacingError.message(for: error)
         }
-        #endif
-        async let loadedTrending = try? repository.mixedTrending()
-        async let loadedProviders = try? repository.watchProviders(regionCode: regionCode)
-        let (trending, providers) = await (loadedTrending, loadedProviders)
-        guard !Task.isCancelled else { return }
-        self.trending = trending ?? []
-        self.providers = providers ?? []
+    }
+
+    func loadServices(force: Bool = true) async {
+        guard providersStatus.needsLoad(force: force) else { return }
+        providersStatus.isLoading = true
+        defer { providersStatus.isLoading = false }
+        do {
+            let items = try await providersLoader(regionCode)
+            try Task.checkCancellation()
+            providers = items
+            providersStatus.hasResolved = true
+            providersStatus.lastSuccess = .now
+            providersStatus.errorText = nil
+        } catch {
+            guard !Task.isCancelled, !error.isCancelled else { return }
+            providersStatus.hasResolved = true
+            providersStatus.errorText = UserFacingError.message(for: error)
+        }
     }
 
     func updateQuery(_ newValue: String) {
         query = newValue
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
         queryRevision += 1
-        if newValue.trimmingCharacters(in: .whitespacesAndNewlines) != resultsQuery {
+        searchTask?.cancel()
+        activeSearchID = nil
+        activeSearchQuery = nil
+        if trimmed != resultsQuery {
             results = []
             errorText = nil
         }
-        searchTask?.cancel()
+        // The debounce is part of loading; never briefly report No Results
+        // for a query that has not been sent yet.
+        isSearching = !trimmed.isEmpty && trimmed != resultsQuery
+        guard !trimmed.isEmpty else {
+            resultsQuery = nil
+            results = []
+            errorText = nil
+            return
+        }
         searchTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             guard !Task.isCancelled else { return }
             await self?.performSearch()
         }
@@ -94,23 +180,36 @@ final class SearchScreenModel {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             results = []
+            resultsQuery = nil
             errorText = nil
+            isSearching = false
             return
         }
-
+        guard activeSearchQuery != trimmed else { return }
         if resultsQuery != trimmed { results = [] }
         let revision = queryRevision
+        let request = UUID()
+        activeSearchID = request
+        activeSearchQuery = trimmed
         isSearching = true
-        defer { if queryRevision == revision { isSearching = false } }
+        defer {
+            if activeSearchID == request {
+                isSearching = false
+                activeSearchID = nil
+                activeSearchQuery = nil
+            }
+        }
 
         do {
             let response = try await search(trimmed)
-            guard queryRevision == revision, query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed, !Task.isCancelled else { return }
+            guard activeSearchID == request, queryRevision == revision,
+                  query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed, !Task.isCancelled else { return }
             results = response
             resultsQuery = trimmed
             errorText = nil
         } catch {
-            guard !error.isCancelled, queryRevision == revision, query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+            guard !error.isCancelled, activeSearchID == request, queryRevision == revision,
+                  query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             errorText = UserFacingError.message(for: error, context: .search)
         }
     }
@@ -124,29 +223,28 @@ final class SearchScreenModel {
 
 struct SearchView: View {
     @Environment(AppContainer.self) private var container
-
-    @State private var model: SearchScreenModel?
+    @Environment(\.locale) private var locale
 
     var body: some View {
+        let region = locale.region?.identifier ?? "US"
         NavigationStack {
-            Group {
-                if let model {
-                    SearchViewBody(model: model)
-                } else {
-                    ProgressView()
-                }
-            }
-            .artworkDetailNavigation()
+            SearchScreenContent(repository: container.libraryRepository, regionCode: region)
+                .id(region)
+                .artworkDetailNavigation()
         }
-        .task {
-            if model == nil {
-                model = SearchScreenModel(
-                    repository: container.libraryRepository,
-                    regionCode: Locale.current.region?.identifier ?? "US"
-                )
-            }
-            await model?.bootstrap()
-        }
+    }
+}
+
+private struct SearchScreenContent: View {
+    @State private var model: SearchScreenModel
+
+    init(repository: LibraryRepository, regionCode: String) {
+        _model = State(initialValue: SearchScreenModel(repository: repository, regionCode: regionCode))
+    }
+
+    var body: some View {
+        SearchViewBody(model: model)
+            .task { await model.bootstrap() }
     }
 }
 
@@ -175,7 +273,7 @@ private struct SearchViewBody: View {
 
     var body: some View {
         ZStack {
-            if model.query.isEmpty {
+            if model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         trendingSection
@@ -194,6 +292,7 @@ private struct SearchViewBody: View {
                     }
                     .padding(.top, 8)
                 }
+                .refreshable { await model.bootstrap(force: true) }
             } else {
                 resultsSection
             }
@@ -231,6 +330,7 @@ private struct SearchViewBody: View {
                 // focus. Reattach just the account item on return in either
                 // case, preserving the query, field and navigation stack.
                 if !model.query.isEmpty { accountToolbarGeneration += 1 }
+                else { Task { await model.bootstrap() } }
             }
         }
     }
@@ -255,24 +355,44 @@ private struct SearchViewBody: View {
 
     // MARK: Trending
 
-    @ViewBuilder private var trendingSection: some View {
-        if !model.trending.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                trendingLink(items: model.trending)
-                .padding(.horizontal)
+    private var trendingSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if !model.trending.isEmpty { trendingLink(items: model.trending) }
+                else { Text("Trending").font(.title3.bold()).accessibilityAddTraits(.isHeader) }
+                Spacer()
+                if !model.trending.isEmpty, let error = model.trendingStatus.errorText {
+                    railRetry("Trending", error: error, identifier: "browse-trending-retry") {
+                        Task { await model.loadTrending() }
+                    }
+                    .disabled(model.trendingStatus.isLoading)
+                }
+            }
+            .padding(.horizontal)
 
+            if !model.trending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(model.trending) { item in
+                        ForEach(model.trending, id: \.mediaID.stableKey) { item in
                             DiscoveryPosterTile(item: item, showTitle: false, showKindBadge: true)
                         }
                     }
                     .padding(.horizontal)
-                    .padding(.top, 8)
                 }
+                .padding(.top, 8)
+            } else if model.trendingStatus.isLoading || !model.trendingStatus.hasResolved {
+                LoadingPosterRail(showsCaption: false, label: "Loading trending titles")
+                    .accessibilityIdentifier("browse-trending-loading")
+                    .padding(.top, 8)
+            } else {
+                railEmpty(message: "No trending titles available.", error: model.trendingStatus.errorText,
+                          minHeight: 110 / PosterImage.aspectRatio, identifier: "browse-trending-retry") {
+                    Task { await model.loadTrending() }
+                }
+                .padding(.top, 8)
             }
-            .padding(.top, 12)
         }
+        .padding(.top, 12)
     }
 
     private func trendingLink(items: [SearchItem]) -> some View {
@@ -293,40 +413,89 @@ private struct SearchViewBody: View {
 
     // MARK: Streaming Services
 
-    @ViewBuilder private var providerSection: some View {
-        if !model.providers.isEmpty {
-            let previewProviders = DiscoveryProvider.featuredFirst(model.providers, featuredIDs: featuredStreamingProviderIDs)
-
-            VStack(alignment: .leading, spacing: 4) {
-                NavigationLink {
-                    ProviderBrowseView()
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("Services")
-                            .font(.title3.bold())
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.callout.bold())
-                            .foregroundStyle(.secondary)
+    private var providerSection: some View {
+        let previewProviders = DiscoveryProvider.featuredFirst(model.providers, featuredIDs: featuredStreamingProviderIDs)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                if !previewProviders.isEmpty {
+                    NavigationLink {
+                        ProviderBrowseView()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("Services").font(.title3.bold()).lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.callout.bold()).foregroundStyle(.secondary)
+                        }
                     }
+                    .buttonStyle(.plain)
+                } else {
+                    Text("Services").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal)
+                Spacer()
+                if !previewProviders.isEmpty, let error = model.providersStatus.errorText {
+                    railRetry("Services", error: error, identifier: "browse-services-retry") {
+                        Task { await model.loadServices() }
+                    }
+                    .disabled(model.providersStatus.isLoading)
+                }
+            }
+            .padding(.horizontal)
 
+            if !previewProviders.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
                         ForEach(previewProviders) { provider in
-                            ProviderArtworkLink(
-                                provider: provider, regionCode: model.regionCode, size: 64, showsCaption: false
-                            )
+                            ProviderArtworkLink(provider: provider, regionCode: model.regionCode, size: 64, showsCaption: false)
                         }
                     }
                     .padding(.horizontal)
-                    .padding(.top, 8)
                 }
+                .padding(.top, 8)
+            } else if model.providersStatus.isLoading || !model.providersStatus.hasResolved {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 10) {
+                        ForEach(0..<7, id: \.self) { _ in LoadingProviderTile(size: 64) }
+                    }
+                    .padding(.horizontal)
+                }
+                .scrollDisabled(true)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading services")
+                .accessibilityIdentifier("browse-services-loading")
+                .padding(.top, 8)
+            } else {
+                railEmpty(message: "No services available.", error: model.providersStatus.errorText,
+                          minHeight: 64, identifier: "browse-services-retry") {
+                    Task { await model.loadServices() }
+                }
+                .padding(.top, 8)
             }
-            .padding(.top, 12)
         }
+        .padding(.top, 12)
+    }
+
+    private func railRetry(_ title: String, error: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button("Retry", systemImage: "arrow.clockwise", action: action)
+            .font(.caption)
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Retry \(title)")
+            .accessibilityHint(error)
+            .accessibilityIdentifier(identifier)
+    }
+
+    private func railEmpty(message: String, error: String?, minHeight: CGFloat, identifier: String,
+                           retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(error ?? message).font(.caption).foregroundStyle(.secondary)
+            if error != nil {
+                Button("Try Again", action: retry)
+                    .font(.subheadline)
+                    .accessibilityIdentifier(identifier)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+        .padding(.horizontal)
     }
 
     // MARK: Results
@@ -334,8 +503,8 @@ private struct SearchViewBody: View {
     @ViewBuilder
     private var resultsSection: some View {
         if model.isSearching && model.results.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ScrollView { LoadingPosterGrid(label: "Searching titles") }
+                .accessibilityIdentifier("search-results-loading")
         } else if model.results.isEmpty, let errorText = model.errorText {
             RetryUnavailableView(title: "Search Unavailable", message: errorText) {
                 Task { await model.performSearch() }
@@ -364,7 +533,7 @@ private struct SearchViewBody: View {
                         )
                     } else {
                         MediaPosterGrid { posterWidth in
-                            ForEach(model.filteredResults) { item in
+                            ForEach(model.filteredResults, id: \.mediaID.stableKey) { item in
                                 DiscoveryPosterTile(
                                     item: item,
                                     showTitle: true,
@@ -399,7 +568,7 @@ private struct ScopedDiscoveryGrid: View {
                 }
 
                 MediaPosterGrid { posterWidth in
-                    ForEach(scope.filter(items)) { item in
+                    ForEach(scope.filter(items), id: \.mediaID.stableKey) { item in
                         DiscoveryPosterTile(
                             item: item,
                             showTitle: true,
@@ -425,7 +594,7 @@ struct SearchCollectionView: View {
     var body: some View {
         ScrollView {
             MediaPosterGrid { posterWidth in
-                ForEach(items) { item in
+                ForEach(items, id: \.mediaID.stableKey) { item in
                     MediaTile(
                         ref: item.mediaID,
                         title: item.title,

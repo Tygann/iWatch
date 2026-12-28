@@ -47,10 +47,16 @@ function providerDiscover(path, q) {
       ...(q.has("page") ? { page: (v) => page.test(v) } : {}),
     });
   }
-  const gte = dateKey + ".gte";
-  const lte = dateKey + ".lte";
+  const regionalMovie = path === "/discover/movie" && q.has("region");
+  const rangeKey = regionalMovie ? "release_date" : dateKey;
+  const gte = rangeKey + ".gte";
+  const lte = rangeKey + ".lte";
   if (!exactly(q, {
     ...provider, sort_by: exact(dateKey + ".desc"),
+    ...(regionalMovie ? {
+      region: (v) => region.test(v) && v === q.get("watch_region"),
+      with_release_type: exact("2|3|4|5|6"),
+    } : {}),
     [gte]: (v) => dateValue(v) !== null,
     [lte]: (v) => dateValue(v) !== null,
   })) return false;
@@ -63,14 +69,18 @@ function rules(path, q) {
     page: (v) => page.test(v),
     include_adult: exact("false"),
   });
+  if (/^\/movie\/(now_playing|upcoming)$/.test(path)) {
+    return q.size === 0 || exactly(q, { region: (v) => region.test(v) });
+  }
   if (/^\/trending\/(movie|tv|all)\/(day|week)$/.test(path) ||
-      /^\/(movie\/(popular|top_rated|now_playing|upcoming)|tv\/(popular|top_rated|on_the_air))$/.test(path) ||
+      /^\/(movie\/(popular|top_rated)|tv\/(popular|top_rated|on_the_air))$/.test(path) ||
       seasonPath.test(path)) return q.size === 0;
   if (/^\/collection\/[1-9][0-9]{0,9}$/.test(path)) return q.size === 0;
   if (/^\/movie\/[1-9][0-9]{0,9}\/recommendations$/.test(path)) return q.size === 0;
   if (episodePath.test(path)) return optionalAppend(q, "credits,images,videos,external_ids");
   const kind = path.match(detailPath)?.[1];
-  if (kind) return optionalAppend(q, { movie: movieAppend, tv: showAppend, person: "combined_credits,external_ids" }[kind]);
+  if (kind === "movie") return optionalAppend(q, movieAppend) || optionalAppend(q, "release_dates");
+  if (kind) return optionalAppend(q, { tv: showAppend, person: "combined_credits,external_ids" }[kind]);
   if (/^\/watch\/providers\/(movie|tv)$/.test(path)) return exactly(q, { watch_region: (v) => region.test(v) });
   if (path === "/discover/movie" || path === "/discover/tv") return providerDiscover(path, q);
   return null;
@@ -124,6 +134,12 @@ export function createHandler(upstreamFetch = fetch, animeScheduleCache, now = D
     if (!allowed) return reject(429, { "retry-after": "60" });
     const out = new URL("/3" + path, UPSTREAM);
     for (const [k, v] of input) out.searchParams.set(k, v);
+    // Keep the existing client contract and strict allowlist. Only enrich the
+    // already-approved movie detail request with optional community keywords.
+    // Old app versions ignore the added response field; no extra API call.
+    if (path.match(detailPath)?.[1] === "movie" && input.get("append_to_response") === movieAppend) {
+      out.searchParams.set("append_to_response", movieAppend + ",keywords");
+    }
     out.searchParams.set("api_key", key);
     try {
       return forwardResponse(await upstreamFetch(out, {

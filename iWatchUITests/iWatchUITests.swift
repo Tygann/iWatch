@@ -532,6 +532,81 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testLaunchTabsBrowseInitialLoadingKeepsRailLayoutAndRetriesIndependently() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_BROWSE_LOADING"]
+        app.launch()
+        defer { app.terminate() }
+        let tab = app.tabBars.buttons["Search"]
+        let search = tab.exists ? tab : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let trending = app.descendants(matching: .any)["browse-trending-loading"]
+        let providers = app.descendants(matching: .any)["browse-services-loading"]
+        XCTAssertTrue(trending.waitForExistence(timeout: 5))
+        XCTAssertTrue(providers.exists)
+        XCTAssertFalse(app.buttons["Trending"].exists)
+        let browse = app.staticTexts["Browse"]
+        XCTAssertTrue(browse.exists)
+        let before = browse.frame.minY
+        let item = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Loading Fixture Movie")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        let retry = app.buttons["browse-services-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertLessThanOrEqual(abs(browse.frame.minY - before), 8)
+        retry.tap()
+        let service = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Loading Fixture Service")).firstMatch
+        XCTAssertTrue(service.waitForExistence(timeout: 12))
+        XCTAssertTrue(item.exists)
+        XCTAssertLessThanOrEqual(abs(browse.frame.minY - before), 8)
+    }
+
+    @MainActor
+    func testLaunchTabsBrowseDiscoveryRowsRecoverIndependently() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_DISCOVERY_CROSSFADE",
+                               "UITEST_BROWSE_DISCOVERY_RECOVERY"]
+        app.launch()
+        let tab = app.tabBars.buttons["Search"]
+        let search = tab.exists ? tab : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let movies = app.scrollViews.firstMatch.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", "Movies")
+        ).firstMatch
+        reveal(movies, in: app)
+        movies.tap()
+        let trending = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture trending")).firstMatch
+        XCTAssertTrue(trending.waitForExistence(timeout: 8))
+        let slowRetry = app.buttons["discovery-retry-nowPlaying"]
+        reveal(slowRetry, in: app)
+        XCTAssertTrue(slowRetry.isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["discovery-loading-nowPlaying"].exists)
+        let verified = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture nowPlaying")).firstMatch
+        XCTAssertTrue(verified.exists, "Timeout should retain already verified titles")
+        slowRetry.tap()
+        XCTAssertTrue(slowRetry.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(verified.exists)
+
+        let failedRetry = app.buttons["discovery-retry-upcoming"]
+        reveal(failedRetry, in: app)
+        failedRetry.tap()
+        XCTAssertTrue(failedRetry.waitForNonExistence(timeout: 8))
+        let upcoming = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture upcoming")).firstMatch
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 8))
+        for collection in ["popular", "topRated"] {
+            let available = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Browse Fixture " + collection)).firstMatch
+            reveal(available, in: app)
+            XCTAssertTrue(available.isHittable)
+        }
+        capture(app, "Browse rows independently recovered")
+    }
+
+    @MainActor
     func testLaunchTabsProviderHeaderKeepsTitleWhileScrolled() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_PROVIDER_HEADER"]
@@ -992,6 +1067,96 @@ final class iWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testPosterSheetNativeDismissalAndOrdinaryBack() throws {
+        try verifyPosterSheet(accessibility: false)
+    }
+
+    @MainActor
+    func testPosterSheetAccessibility() throws {
+        try verifyPosterSheet(accessibility: true)
+    }
+
+    @MainActor
+    private func verifyPosterSheet(accessibility: Bool) throws {
+        guard #available(iOS 27.0, *) else { throw XCTSkip("Requires iOS 27") }
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_PROVIDER_HEADER", "UITEST_DISCOVERY_CROSSFADE"]
+        if accessibility {
+            app.launchArguments += ["UITEST_ACCESSIBILITY_TEXT", "-UIPreferredContentSizeCategoryName",
+                                    "UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge"]
+        }
+        app.launch()
+        defer { app.terminate() }
+        let source = app.buttons["UI Test Movie"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        let status = app.buttons["Viewing status: Watchlist"]
+        let close = app.buttons["movie-detail-close"]
+        XCTContext.runActivity(named: "Record sheet open") { _ in source.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertFalse(source.isHittable)
+        if accessibility {
+            let title = app.staticTexts["UI Test Movie"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertGreaterThan(title.frame.height, 30, "Verify large text inside the actual sheet, not only its presenting screen")
+        }
+        let sheet = XCTAttachment(screenshot: app.screenshot())
+        sheet.name = "Poster sheet settled"
+        sheet.lifetime = .keepAlways
+        add(sheet)
+
+        // Native sheet drag begins at the grabber above the leading toolbar.
+        let frame = app.frame
+        let dragStart = app.coordinate(withNormalizedOffset:
+            CGVector(dx: 0.5, dy: (close.frame.minY - 10 - frame.minY) / frame.height))
+        let short = dragStart.withOffset(CGVector(dx: 0, dy: 35))
+        XCTContext.runActivity(named: "Cancel short native sheet drag") { _ in
+            dragStart.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow,
+                            thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(status.exists)
+
+        let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        XCTContext.runActivity(named: "Commit native sheet swipe down") { _ in
+            dragStart.press(forDuration: 0.05, thenDragTo: full, withVelocity: .fast,
+                            thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 8))
+
+        XCTContext.runActivity(named: "Record sheet reopen") { _ in source.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        let scroll = app.scrollViews["media-detail-compact-scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        scroll.swipeUp()
+        XCTAssertTrue(close.exists, "Scrolling the detail must not dismiss it")
+        scroll.swipeDown()
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTContext.runActivity(named: "Record sheet close button") { _ in close.tap() }
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(source.wait(for: \.isHittable, toEqual: true, timeout: 8))
+
+        let tab = app.tabBars.buttons["Search"]
+        let search = tab.exists ? tab : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let trending = app.buttons["Trending"]
+        XCTAssertTrue(trending.waitForExistence(timeout: 8))
+        trending.tap()
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Trending Fixture")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 8))
+        // The same Trending poster is present in both the root rail and grid.
+        // Observe the unique native destination title rather than that poster.
+        let destination = app.navigationBars["Trending"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        verifyArtworkReturn(in: app, destination: destination, source: trending, backLabel: "Search")
+    }
+
+    @MainActor
     func testLaunchTabsArtworkReturnPreviewKeepsNativeBack() {
         let app = XCUIApplication()
         app.launchArguments += ["UITEST_MODE", "UITEST_ARTWORK_RETURN_PREVIEW", "UITEST_PROVIDER_HEADER"]
@@ -1238,6 +1403,11 @@ final class iWatchUITests: XCTestCase {
         let first = app.buttons["movie-recommendation-part-102"]
         for _ in 0 ..< 6 where !first.isHittable { app.swipeUp() }
         XCTAssertTrue(first.isHittable)
+        expectation(for: NSPredicate(format: "label CONTAINS %@", ", Watched"), evaluatedWith: first)
+        waitForExpectations(timeout: 5)
+        let unwatched = app.buttons["movie-recommendation-part-103"]
+        XCTAssertTrue(unwatched.exists)
+        XCTAssertFalse(unwatched.label.contains(", Watched"))
         XCTAssertTrue(app.staticTexts["movie-recommendations-heading"].exists)
         XCTAssertFalse(app.staticTexts["movie-collection-heading"].exists)
         XCTAssertFalse(app.buttons["movie-collection-metric"].exists)
@@ -1324,10 +1494,17 @@ final class iWatchUITests: XCTestCase {
 
     @MainActor
     func testMovieCollectionOpensSiblingAndReturnsToOriginalDetail() throws {
+        try verifyMovieCollectionWatchedPosters(navigateSibling: true)
+    }
+
+    @MainActor
+    private func verifyMovieCollectionWatchedPosters(navigateSibling: Bool) throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("Requires the shared crossfade cover") }
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_COLLECTION"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_MOVIE_COLLECTION", "-appTheme", "2"]
+        XCUIDevice.shared.orientation = .portrait
         app.launch()
+        defer { app.terminate() }
         let original = app.buttons["UI Test Movie"]
         XCTAssertTrue(original.waitForExistence(timeout: 8))
         original.tap()
@@ -1352,6 +1529,16 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(unwatched.label.contains("TBA"))
         XCTAssertFalse(unwatched.label.contains(", Watched"))
         capture(app, "Movie collection title and poster badges")
+        XCTAssertTrue(app.frame.contains(watchedBadgeScreenCrop(sibling)),
+                      "Collection watched crop must be fully visible before measuring it")
+        XCTAssertTrue(app.frame.contains(watchedBadgeScreenCrop(unwatched)),
+                      "Collection unwatched crop must be fully visible before measuring it")
+        let collectionWatched = sibling.screenshot()
+        attachPosterContrastProof(collectionWatched, name: "Collection bright watched poster")
+        assertWatchedGlyph(collectionWatched.image, accessible: false, context: "Collection bright artwork")
+        XCTAssertNil(watchedGlyphContrast(unwatched.screenshot().image),
+                     "Collection unwatched poster must not gain a green mark")
+        guard navigateSibling else { return }
         sibling.tap()
 
         let destination = app.staticTexts["UI Test Watched Movie"]
@@ -1361,6 +1548,245 @@ final class iWatchUITests: XCTestCase {
         XCTAssertTrue(closeButton.isHittable)
         closeButton.tap()
         XCTAssertTrue(sibling.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testLaunchTabsMovieCreditScenesPresentOnlyWhenKnown() {
+        for (theme, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
+            verifyMovieCreditScenes(theme: theme, accessibility: accessibility)
+        }
+    }
+
+    @MainActor
+    private func verifyMovieCreditScenes(theme: String, accessibility: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_CREDIT_SCENES", "-appTheme", theme == "dark" ? "2" : "1"]
+        if accessibility { app.launchArguments.append("UITEST_ACCESSIBILITY_TEXT") }
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        defer { app.terminate() }
+
+        let movie = app.buttons["UI Test Movie"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 8))
+        movie.tap()
+        let metadata = app.scrollViews["detail-metadata-strip"]
+        let indicator = app.descendants(matching: .any).matching(identifier: "movie-credit-scenes").firstMatch
+        for _ in 0..<5 where !metadata.isHittable { app.swipeUp() }
+        XCTAssertTrue(metadata.waitForExistence(timeout: 8))
+        XCTAssertTrue(metadata.isHittable)
+        // The new metric is part of the horizontal rail, not a separate row.
+        for _ in 0..<6 where !indicator.isHittable { metadata.swipeLeft() }
+        XCTAssertTrue(indicator.waitForExistence(timeout: 8))
+        XCTAssertTrue(indicator.isHittable)
+        XCTAssertEqual(indicator.label, "Mid- and Post-Credits Scenes")
+        XCTAssertTrue(metadata.frame.contains(CGPoint(x: indicator.frame.midX, y: indicator.frame.midY)))
+        capture(app, "Credit scenes metadata rail - \(theme) - \(accessibility)")
+        dismissCatalogDetail(in: app, legacyBackTitle: "Movies")
+        let watched = app.buttons["Watched"]
+        if !watched.isHittable { app.swipeUp() }
+        watched.tap()
+        let unknownMovie = app.buttons["UI Test Watched Movie"]
+        XCTAssertTrue(unknownMovie.waitForExistence(timeout: 8))
+        unknownMovie.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 8))
+        XCTAssertFalse(indicator.exists)
+    }
+
+    @MainActor
+    func testLaunchTabsDiscoveryWatchedPosterBadgesUpdateFromHistory() throws {
+        // Capture the actual Collection entry point before starting the
+        // independent Browse/Search appearance cases.
+        try verifyMovieCollectionWatchedPosters(navigateSibling: false)
+        for (theme, accessibility) in [("light", false), ("dark", false), ("dark", true)] {
+            verifyDiscoveryWatchedPosterBadges(theme: theme, accessibility: accessibility)
+        }
+    }
+
+    @MainActor
+    private func verifyDiscoveryWatchedPosterBadges(theme: String, accessibility: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_WATCHED_POSTERS", "-appTheme", theme == "dark" ? "2" : "1"]
+        if accessibility {
+            app.launchArguments += ["UITEST_ACCESSIBILITY_TEXT", "UITEST_POSTER_BADGE_ACCESSIBILITY"]
+        }
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        defer { app.terminate() }
+        let native = app.tabBars.buttons["Search"]
+        let search = native.exists ? native : app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier == %@", "Search", "magnifyingglass")
+        ).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+
+        func poster(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        let watched = poster("Fixture Watched Movie")
+        let unwatched = poster("Fixture Unwatched Movie")
+        let partialShow = poster("Fixture Partial Show")
+        let hasWatchedValue = NSPredicate(format: "value == %@", "Watched")
+        XCTAssertTrue(watched.waitForExistence(timeout: 8))
+        // A cold Browse accessibility snapshot took over seven seconds
+        // on the regular iPhone runner. Reacquire the same exact predicate.
+        let browseWatched = poster("Fixture Watched Movie")
+        expectation(for: hasWatchedValue, evaluatedWith: browseWatched)
+        waitForExpectations(timeout: 15)
+        XCTAssertEqual(browseWatched.value as? String, "Watched")
+        XCTAssertTrue(unwatched.exists)
+        XCTAssertNotEqual(unwatched.value as? String, "Watched")
+        capture(app, "Browse watched poster badge - \(theme) - \(accessibility)")
+        let brightScreenshot = browseWatched.screenshot()
+        let darkUnwatchedScreenshot = unwatched.screenshot()
+        attachPosterContrastProof(brightScreenshot, name: "Bright watched - \(theme) - \(accessibility)")
+        attachPosterContrastProof(darkUnwatchedScreenshot, name: "Dark unwatched - \(theme) - \(accessibility)")
+        assertWatchedGlyph(brightScreenshot.image, accessible: accessibility, context: "Browse bright artwork - \(theme)")
+        XCTAssertNil(watchedGlyphContrast(darkUnwatchedScreenshot.image),
+                     "An unwatched poster must not gain a green badge")
+
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Fixture")
+        XCTAssertTrue(partialShow.waitForExistence(timeout: 8))
+        // The native search replaces the discovery poster hierarchy. Query
+        // the new result rather than reusing the previously resolved Browse
+        // element. On folded Duo with accessibility text, a single XCUI
+        // snapshot can take over five seconds during keyboard presentation.
+        // Keep the same exact watched-state predicate, with enough bounded
+        // time for a new snapshot and actual state publication.
+        let searchWatched = poster("Fixture Watched Movie")
+        XCTAssertTrue(searchWatched.waitForExistence(timeout: 8))
+        expectation(for: hasWatchedValue, evaluatedWith: searchWatched)
+        waitForExpectations(timeout: 15)
+        XCTAssertEqual(searchWatched.value as? String, "Watched")
+        XCTAssertNotEqual(partialShow.value as? String, "Completed")
+        XCTAssertNotEqual(unwatched.value as? String, "Watched")
+        capture(app, "Search watched poster badge - \(theme) - \(accessibility)")
+        reveal(unwatched, in: app)
+        unwatched.tap()
+        let status = app.buttons["Viewing status: Watchlist"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        status.tap()
+        let mark = app.buttons["Mark as Watched"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 5))
+        mark.tap()
+        XCTAssertTrue(app.buttons["Viewing status: Watched"].waitForExistence(timeout: 8))
+        dismissCatalogDetail(in: app, legacyBackTitle: "Search")
+        XCTAssertTrue(unwatched.waitForExistence(timeout: 8))
+        expectation(for: hasWatchedValue, evaluatedWith: unwatched)
+        waitForExpectations(timeout: 8)
+        reveal(unwatched, in: app)
+        // A partially reachable tile is not necessarily an entirely visible
+        // poster. On folded Duo at accessibility text sizes, the native
+        // keyboard can cover exactly the badge region after returning from
+        // detail. Keep the search results and submit the search using the
+        // real keyboard return action before sampling any occluded pixels.
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists && keyboard.frame.intersects(watchedBadgeScreenCrop(unwatched)) {
+            capture(app, "Keyboard occludes watched crop - \(theme) - \(accessibility)")
+            let searchKey = keyboard.descendants(matching: .any).matching(NSPredicate(
+                format: "label ==[c] %@ OR identifier ==[c] %@", "Search", "Search"
+            )).firstMatch
+            if searchKey.exists && searchKey.isHittable {
+                searchKey.tap()
+            } else {
+                field.typeText("\n")
+            }
+            let keyboardDismissed = keyboard.waitForNonExistence(timeout: 5)
+            capture(app, "Search submitted after watched update - \(theme) - \(accessibility)")
+            XCTAssertTrue(keyboardDismissed,
+                          "Submit the native search to uncover the poster without clearing its query")
+        }
+        XCTAssertEqual(field.value as? String, "Fixture", "The active search must be preserved")
+        XCTAssertTrue(unwatched.waitForExistence(timeout: 5))
+        XCTAssertEqual(unwatched.value as? String, "Watched", "The updated poster must remain watched in search")
+        let badgeCrop = watchedBadgeScreenCrop(unwatched)
+        XCTAssertTrue(app.frame.contains(badgeCrop), "The full watched badge crop must be visible on screen")
+        XCTAssertFalse(keyboard.exists && keyboard.frame.intersects(badgeCrop),
+                       "Do not measure a badge through an occluding keyboard")
+        capture(app, "Watched history updated - \(theme) - \(accessibility)")
+        let darkWatchedScreenshot = unwatched.screenshot()
+        attachPosterContrastProof(darkWatchedScreenshot, name: "Dark watched - \(theme) - \(accessibility)")
+        assertWatchedGlyph(darkWatchedScreenshot.image, accessible: accessibility, context: "Search dark artwork - \(theme)")
+    }
+
+    /// The same 18pt crop used by the pixel sampler, in screen coordinates.
+    /// Captions may extend the accessibility element below the poster.
+    @MainActor
+    private func watchedBadgeScreenCrop(_ element: XCUIElement) -> CGRect {
+        let frame = element.frame
+        let posterHeight = min(frame.height, frame.width * 1.5)
+        return CGRect(x: frame.maxX - 21, y: frame.minY + posterHeight - 21, width: 18, height: 18)
+    }
+
+    /// Preserve the exact sampled element before asserting, including failures,
+    /// so the rendered material and sample geometry can be independently audited.
+    private func attachPosterContrastProof(_ screenshot: XCUIScreenshot, name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// Normal artwork-dependent glass intentionally has no added outline:
+    /// retain rendered samples and report actual direct contrast, without
+    /// claiming a universal ratio. Accessibility material must meet 3:1.
+    private func assertWatchedGlyph(_ image: UIImage, accessible: Bool, context: String,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let ratio = watchedGlyphContrast(image)
+        XCTAssertNotNil(ratio, "A visible saturated green glyph is required: \(context)", file: file, line: line)
+        if let ratio {
+            print("Watched glyph direct contrast (\(context), accessibility: \(accessible)): \(ratio):1")
+            if accessible {
+                XCTAssertGreaterThanOrEqual(ratio, 3, "Accessible neutral fallback must contrast", file: file, line: line)
+            }
+        }
+    }
+
+    /// Crop the existing bottom-right badge within the poster, excluding the
+    /// caption and rim. The synthetic poster has no green artwork. Compare
+    /// saturated green symbol pixels to the surrounding neutral badge pixels.
+    private func watchedGlyphContrast(_ image: UIImage) -> Double? {
+        guard let cg = image.cgImage, image.size.width > 0 else { return nil }
+        let scale = CGFloat(cg.width) / image.size.width
+        let posterHeight = min(CGFloat(cg.height), CGFloat(cg.width) * 1.5)
+        let bounds = CGRect(x: CGFloat(cg.width) - 21 * scale, y: posterHeight - 21 * scale,
+                            width: 18 * scale, height: 18 * scale).integral
+        guard let crop = cg.cropping(to: bounds) else { return nil }
+        let size = 36
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        return pixels.withUnsafeMutableBytes { buffer -> Double? in
+            guard let context = CGContext(data: buffer.baseAddress, width: size, height: size,
+                                          bitsPerComponent: 8, bytesPerRow: size * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size)))
+            func linear(_ value: Double) -> Double {
+                let component = value / 255
+                return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+            }
+            var glyph: [Double] = [], neutral: [Double] = []
+            for y in 0..<size {
+                for x in 0..<size {
+                    let i = (y * size + x) * 4
+                    let r = Double(buffer[i]), g = Double(buffer[i + 1]), b = Double(buffer[i + 2])
+                    let distance = hypot(Double(x) - 17.5, Double(y) - 17.5)
+                    let luma = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+                    if distance < 13, g - r > 22, g - b > 16 {
+                        glyph.append(luma)
+                    } else if distance >= 10 && distance <= 15 && g - r < 16 && g - b < 16 {
+                        neutral.append(luma)
+                    }
+                }
+            }
+            guard glyph.count >= 12, neutral.count >= 20 else { return nil }
+            let fg = glyph.sorted()[glyph.count / 2], bg = neutral.sorted()[neutral.count / 2]
+            func ratio(_ a: Double, _ b: Double) -> Double {
+                (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            }
+            return ratio(fg, bg)
+        }
     }
 
     @MainActor

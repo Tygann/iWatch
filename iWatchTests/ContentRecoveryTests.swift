@@ -37,6 +37,88 @@ struct ContentRecoveryTests {
     }
 
     @Test
+    func posterWatchedStateUsesLocalHistoryAndRefreshesAfterAddAndRemove() async throws {
+        let container = AppContainer.preview()
+        let repository = container.contentRepository
+        let watched = MediaID(kind: .movie, id: 102)
+        let unwatched = MediaID(kind: .movie, id: 101)
+        let partialShow = MediaID(kind: .show, id: 202)
+        await repository.refreshPosterWatchState(revision: 0)
+        #expect(repository.posterWatchState.label(for: watched, revision: 0) == "Watched")
+        #expect(repository.posterWatchState.label(for: unwatched, revision: 0) == nil)
+        #expect(repository.posterWatchState.label(for: .init(kind: .show, id: 102), revision: 0) == nil)
+        #expect(repository.posterWatchState.label(for: partialShow, revision: 0) == nil)
+
+        let eventID = try #require(try await container.libraryRepository.addWatchEvent(for: unwatched, watchedAt: .now))
+        container.session.markLibraryUpdated()
+        let addedRevision = container.session.libraryRevision
+        // A new revision must not display the previous snapshot.
+        #expect(repository.posterWatchState.label(for: watched, revision: addedRevision) == nil)
+        await repository.refreshPosterWatchState(revision: addedRevision)
+        #expect(repository.posterWatchState.label(for: unwatched, revision: addedRevision) == "Watched")
+        try await container.libraryRepository.removeWatchEvent(eventID: eventID)
+        container.session.markLibraryUpdated()
+        let removedRevision = container.session.libraryRevision
+        await repository.refreshPosterWatchState(revision: removedRevision)
+        #expect(repository.posterWatchState.label(for: unwatched, revision: removedRevision) == nil)
+        #expect(repository.posterWatchState.label(for: watched, revision: removedRevision) == "Watched")
+    }
+
+    @Test
+    func posterCompletionDoesNotTreatPartialCaughtUpStoppedOrUnknownSeriesAsCompleted() {
+        func show(_ id: Int, status: ShowStatusSnapshot.Bucket, count: Int,
+                  total: Int?, remaining: Int, disposition: ShowDisposition = .active,
+                  incompleteCatalog: Bool = false) -> LibraryShowItem {
+            .init(mediaID: .init(kind: .show, id: id), title: "Fixture", posterPath: nil,
+                  status: .init(bucket: status, nextAirDate: nil),
+                  progress: .init(watchedEpisodeKeys: [], watchedCount: count, totalEpisodes: total,
+                                  remainingReleased: remaining, nextEpisode: nil, nextUpcomingEpisode: nil,
+                                  mostRecentWatchedSeason: nil),
+                  isInWatchlist: false, disposition: disposition, listedAt: nil, lastWatchedAt: nil,
+                  needsProgressEnrichment: incompleteCatalog)
+        }
+        let snapshot = PosterWatchSnapshot(movies: [], shows: [
+            show(1, status: .ended, count: 2, total: 2, remaining: 0),
+            show(2, status: .ended, count: 1, total: 2, remaining: 1),
+            show(3, status: .returning, count: 2, total: 2, remaining: 0),
+            show(4, status: .ended, count: 2, total: 2, remaining: 0, disposition: .stopped),
+            show(5, status: .ended, count: 2, total: nil, remaining: 0),
+            show(6, status: .ended, count: 2, total: 2, remaining: 0, incompleteCatalog: true)
+        ])
+        #expect(snapshot.label(for: .init(kind: .show, id: 1)) == "Completed")
+        for id in 2...6 { #expect(snapshot.label(for: .init(kind: .show, id: id)) == nil) }
+        #expect(snapshot.label(for: .init(kind: .movie, id: 1)) == nil)
+    }
+
+    @Test
+    func posterWatchStateCoalescesReadersAndRejectsOutdatedRevision() async {
+        let state = PosterWatchState()
+        let calls = TestValue(0)
+        let older = TestValue<CheckedContinuation<PosterWatchSnapshot, Never>?>(nil)
+        let first = Task { await state.refresh(revision: 0) {
+            calls.value += 1
+            return await withCheckedContinuation { older.value = $0 }
+        } }
+        while older.value == nil { await Task.yield() }
+        let second = Task { await state.refresh(revision: 0) {
+            calls.value += 1
+            return .empty
+        } }
+        await Task.yield()
+        await state.refresh(revision: 1) {
+            calls.value += 1
+            return .init(watchedMovieIDs: [102], completedShowIDs: [])
+        }
+        older.value?.resume(returning: .init(watchedMovieIDs: [101], completedShowIDs: []))
+        await first.value
+        await second.value
+        #expect(calls.value == 2)
+        #expect(state.label(for: .init(kind: .movie, id: 102), revision: 1) == "Watched")
+        #expect(state.label(for: .init(kind: .movie, id: 101), revision: 1) == nil)
+        #expect(state.label(for: .init(kind: .movie, id: 101), revision: 0) == nil)
+    }
+
+    @Test
     func failuresDoNotExposeProviderBodies() {
         let error = AppError.httpStatus(code: 503, message: "private-token-and-response")
         #expect(!UserFacingError.message(for: error).contains("private"))
@@ -232,6 +314,102 @@ struct ContentRecoveryTests {
         #expect(model.episodesBySeason[1] == (fails ? cached : Array(cached.prefix(1))))
         #expect((model.operationError != nil) == fails)
         #expect(model.loadingSeasons.isEmpty)
+    }
+
+    @Test
+    func browseRailsLoadIndependentlyRetainSuccessfulScopeAndRetryEmptyOrFailedResults() async throws {
+        let container = AppContainer.preview()
+        let item = SearchItem(id: 1, kind: .movie, title: "Trending fixture", posterPath: nil, year: nil)
+        let provider = DiscoveryProvider(id: 8, name: "Fixture Service", logoPath: nil, displayPriority: 1)
+        let calls = TestValue(0)
+        let providerCalls = TestValue(0)
+        let pending = TestValue<CheckedContinuation<[DiscoveryProvider], Error>?>(nil)
+        let failTrending = TestValue(false)
+        let model = SearchScreenModel(repository: container.libraryRepository, regionCode: "US",
+            loadTrending: {
+                calls.value += 1
+                if failTrending.value { throw URLError(.notConnectedToInternet) }
+                return [item]
+            }, loadProviders: { region in
+                #expect(region == "US")
+                providerCalls.value += 1
+                if providerCalls.value == 1 {
+                    return try await withCheckedThrowingContinuation { pending.value = $0 }
+                }
+                return [provider]
+            })
+        let load = Task { await model.bootstrap() }
+        for _ in 0..<200 where pending.value == nil || model.trending.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.trending == [item])
+        #expect(model.providersStatus.isLoading)
+        await model.loadServices()
+        #expect(providerCalls.value == 1)
+        let continuation = try #require(pending.value)
+        continuation.resume(throwing: URLError(.notConnectedToInternet))
+        await load.value
+        #expect(model.providersStatus.errorText != nil)
+        #expect(!model.providersStatus.isLoading)
+        await model.loadServices()
+        #expect(model.providers == [provider])
+        failTrending.value = true
+        await model.loadTrending(force: true)
+        #expect(model.trending == [item])
+        #expect(model.trendingStatus.errorText != nil)
+        #expect(calls.value == 2)
+        #expect(providerCalls.value == 2)
+    }
+
+    @Test
+    func servicesRefreshRetainsSameRegionResultsAndRejectsDuplicateRequest() async throws {
+        let container = AppContainer.preview()
+        let provider = DiscoveryProvider(id: 8, name: "Fixture", logoPath: nil, displayPriority: 1)
+        let pending = TestValue<CheckedContinuation<[DiscoveryProvider], any Error>?>(nil)
+        let calls = TestValue(0)
+        let model = ProviderBrowseModel(repository: container.libraryRepository, regionCode: "US",
+            loadProviders: { region in
+                #expect(region == "US")
+                calls.value += 1
+                if calls.value == 2 { return try await withCheckedThrowingContinuation { pending.value = $0 } }
+                return [provider]
+            })
+        #expect(!model.hasResolved)
+        await model.load()
+        #expect(model.providers == [provider])
+        let refresh = Task { await model.load() }
+        for _ in 0..<200 where pending.value == nil { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(model.isLoading)
+        #expect(model.providers == [provider])
+        await model.load()
+        #expect(calls.value == 2)
+        let continuation = try #require(pending.value)
+        continuation.resume(throwing: URLError(.notConnectedToInternet))
+        await refresh.value
+        #expect(model.providers == [provider])
+        #expect(model.errorText != nil)
+        await model.load()
+        #expect(model.errorText == nil)
+        #expect(!model.isLoading)
+    }
+
+    @Test
+    func confirmedEmptyRailDoesNotReloadUntilExplicitRefreshAndSearchDebounceIsLoading() async {
+        let container = AppContainer.preview()
+        let count = TestValue(0)
+        let model = SearchScreenModel(repository: container.libraryRepository, regionCode: "US",
+            search: { _ in [] }, loadTrending: { count.value += 1; return [] },
+            loadProviders: { _ in [] })
+        await model.bootstrap()
+        await model.bootstrap()
+        #expect(count.value == 1)
+        #expect(model.trendingStatus.hasResolved)
+        #expect(!model.trendingStatus.isLoading)
+        model.updateQuery("New Title")
+        #expect(model.isSearching)
+        #expect(model.results.isEmpty)
+        model.updateQuery("")
+        #expect(!model.isSearching)
     }
 
     @Test

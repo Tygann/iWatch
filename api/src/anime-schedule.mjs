@@ -1,4 +1,4 @@
-import { loadEnglishDubWeek } from "./anime-schedule-timetable.mjs";
+import { loadEnglishDubWeek, timetableDiagnosticHeaders } from "./anime-schedule-timetable.mjs";
 
 export const animeSchedulePath = "/internal/anime-schedule/v1/dub";
 
@@ -57,7 +57,8 @@ export async function handleAnimeSchedule(request, env, fetchImpl, cache = globa
     }
     return reply(200, data);
   } catch (error) {
-    if (error?.message === "Anime timetable rate limited") return reply(429, { error: "rate_limited" }, { "retry-after": "60" });
-    return reply(502, { error: "upstream_error" });
+    const diagnostics = timetableDiagnosticHeaders(env, error);
+    if (error?.message === "Anime timetable rate limited") return reply(429, { error: "rate_limited" }, { "retry-after": "60", ...diagnostics });
+    return reply(502, { error: "upstream_error" }, diagnostics);
   }
 }

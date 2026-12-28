@@ -16,6 +16,7 @@ struct FriendsView: View {
             }
         }
         .navigationTitle("Friends")
+        .navigationBarTitleDisplayMode(.large)
     }
 }
 
@@ -26,21 +27,46 @@ private struct FriendsListView: View {
     let account: AccountSession
 
     @State private var showAdd = false
+    @State private var addTarget: FriendsRequestTarget?
     @State private var showAccountSetup = false
     @State private var didPresentInvite = false
     @State private var pendingAction: FriendAction?
+    @State private var showBlockedPeople = false
 
     private enum FriendAction: Identifiable {
-        case accept(FriendConnection), remove(FriendConnection)
+        case accept(FriendConnection), remove(FriendConnection), block(FriendConnection)
 
         var id: UUID {
             switch self {
-            case let .accept(connection), let .remove(connection): connection.id
+            case let .accept(connection), let .remove(connection), let .block(connection): connection.id
             }
         }
     }
 
-    var body: some View {
+    private var showsEmptyState: Bool {
+        model.didLoad && model.ownCard != nil && model.connections.isEmpty
+            && model.error == nil && !model.historySyncFailed
+    }
+
+    private var emptyState: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                ContentUnavailableView {
+                    Label("No Friends Yet", systemImage: "person.2")
+                } description: {
+                    Text("Send a request to see each other’s watch history.")
+                } actions: {
+                    Button("Add Friend") { presentAdd() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("friends-empty-add")
+                        .disabled(model.isBusy)
+                }
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+        }
+    }
+
+    private var friendsList: some View {
         List {
             if model.ownCard == nil, model.didLoad, model.error == nil {
                 Section {
@@ -48,16 +74,11 @@ private struct FriendsListView: View {
                 } header: { Text("Username Required") }
                 footer: { Text("Choose a username in Account → Edit before sending or accepting requests.") }
             }
-            if model.ownCard != nil {
-                Section {
-                    Button("Add Friend", systemImage: "person.badge.plus") { showAdd = true }
-                        .accessibilityIdentifier("friends-add")
-                }
-            }
             if let error = model.error, !showAdd {
                 Section {
                     Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                     Button("Try Again") { Task { await refresh() } }
+                        .disabled(model.isBusy)
                 }
             }
             if model.historySyncFailed {
@@ -69,13 +90,36 @@ private struct FriendsListView: View {
             rows(.incoming, label: "Requests")
             rows(.outgoing, label: "Sent")
             rows(.friend, label: "Friends")
-            if model.didLoad && model.ownCard != nil && model.connections.isEmpty && model.error == nil {
-                Section {
-                    ContentUnavailableView("No Friends Yet", systemImage: "person.2",
-                                           description: Text("Send a request to see each other’s watch history."))
+            if !model.didLoad && model.error == nil {
+                LoadingFriendRows()
+                    .accessibilityIdentifier("friends-loading")
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+
+    var body: some View {
+        Group {
+            if showsEmptyState { emptyState }
+            else { friendsList }
+        }
+        .toolbar {
+            if model.ownCard != nil {
+                ToolbarItem(placement: .secondaryAction) {
+                    Button("Blocked People", systemImage: "nosign") { showBlockedPeople = true }
+                        .accessibilityIdentifier("friends-blocked-people")
+                        .disabled(model.isBusy)
                 }
-            } else if !model.didLoad && model.error == nil {
-                ProgressView("Loading Friends…")
+                ToolbarItem(placement: .primaryAction) {
+                    Button { presentAdd() } label: {
+                        if model.isBusy { ProgressView() }
+                        else { Image(systemName: "plus") }
+                    }
+                    .accessibilityLabel("Add Friend")
+                    .accessibilityValue(model.isBusy ? "In Progress" : "")
+                    .accessibilityIdentifier("friends-add")
+                    .disabled(model.isBusy)
+                }
             }
         }
         .task(id: scenePhase) {
@@ -85,7 +129,10 @@ private struct FriendsListView: View {
         }
         .refreshable { await refresh() }
         .sheet(isPresented: $showAdd, onDismiss: { Task { await refresh() } }) {
-            AddFriendView(model: model, initialTarget: didPresentInvite ? initialTarget : nil)
+            AddFriendView(model: model, initialTarget: addTarget)
+        }
+        .sheet(isPresented: $showBlockedPeople, onDismiss: { Task { await refresh() } }) {
+            BlockedPeopleView(model: model)
         }
         .sheet(isPresented: $showAccountSetup, onDismiss: {
             Task { await refresh(); showPendingInvite() }
@@ -107,6 +154,12 @@ private struct FriendsListView: View {
                       primaryButton: .default(Text("Accept")) {
                           Task { if await model.respond(connection, accept: true) { await refresh() } }
                       }, secondaryButton: .cancel())
+            case let .block(connection):
+                Alert(title: Text("Block @\(connection.handle)?"),
+                      message: Text("Your friendship or request will be removed. Neither of you will be able to see the other’s watch history or find each other through Friends. Unblocking won’t restore the friendship."),
+                      primaryButton: .destructive(Text("Block")) {
+                          Task { if await model.block(connection.handle, person: connection.personID) { await refresh() } }
+                      }, secondaryButton: .cancel())
             case let .remove(connection):
                 Alert(title: Text(connection.direction == .friend ? "Remove \(connection.displayName)?" : "Cancel request?"),
                       message: Text(connection.direction == .friend
@@ -123,34 +176,55 @@ private struct FriendsListView: View {
     private func rows(_ direction: FriendConnection.Direction, label: String) -> some View {
         let connections = model.connections.filter { $0.direction == direction }
         if !connections.isEmpty {
-            Section(label) {
+            Section {
                 ForEach(connections) { connection in
                     switch direction {
                     case .incoming:
-                        VStack(alignment: .leading) {
-                            person(connection)
-                            ViewThatFits {
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                person(connection)
+                                Spacer(minLength: AppSpacing.small)
+                                incomingActions(connection)
+                            }
+                            VStack(alignment: .leading, spacing: AppSpacing.small) {
+                                person(connection)
                                 HStack { incomingActions(connection) }
-                                VStack(alignment: .leading) { incomingActions(connection) }
+                            }
+                            VStack(alignment: .leading, spacing: AppSpacing.small) {
+                                person(connection)
+                                incomingActions(connection)
                             }
                         }
+                        .disabled(model.isBusy)
                     case .outgoing:
-                        HStack {
-                            person(connection)
-                            Spacer()
-                            Button("Cancel") { pendingAction = .remove(connection) }
-                                .buttonStyle(.borderless)
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                person(connection).accessibilityIdentifier("friends-sent-\(connection.handle)")
+                                Spacer()
+                                cancelRequest(connection)
+                            }
+                            VStack(alignment: .leading, spacing: AppSpacing.small) {
+                                person(connection).accessibilityIdentifier("friends-sent-\(connection.handle)")
+                                cancelRequest(connection)
+                            }
                         }
+                        .disabled(model.isBusy)
                     case .friend:
                         NavigationLink {
                             FriendHistoryView(model: model, connection: connection, onRemoved: refresh)
                         } label: {
                             person(connection)
                         }
-                        .swipeActions {
+                        .disabled(model.isBusy)
+                        .swipeActions(allowsFullSwipe: false) {
                             Button("Remove", role: .destructive) { pendingAction = .remove(connection) }
+                                .disabled(model.isBusy)
                         }
                     }
+                }
+            } header: {
+                if direction != .friend || model.connections.contains(where: { $0.direction != .friend }) {
+                    Text(label)
                 }
             }
         }
@@ -160,19 +234,27 @@ private struct FriendsListView: View {
     private func incomingActions(_ connection: FriendConnection) -> some View {
         Button("Accept") { pendingAction = .accept(connection) }
             .buttonStyle(.borderedProminent)
-            .disabled(model.ownCard == nil)
+            .disabled(model.ownCard == nil || model.isBusy)
         Button("Decline", role: .destructive) {
             Task { if await model.respond(connection, accept: false) { await refresh() } }
         }
         .buttonStyle(.bordered)
+        .disabled(model.isBusy)
+    }
+
+    private func cancelRequest(_ connection: FriendConnection) -> some View {
+        Button("Cancel") { pendingAction = .remove(connection) }
+            .buttonStyle(.borderless)
     }
 
     private func person(_ connection: FriendConnection) -> some View {
-        VStack(alignment: .leading) {
-            Text(connection.displayName).font(.headline)
-            Text("@\(connection.handle)").font(.subheadline).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
+        FriendIdentityRow(displayName: connection.displayName, handle: connection.handle)
+            .accessibilityElement(children: .combine)
+            .contextMenu {
+                Button("Block", systemImage: "nosign", role: .destructive) { pendingAction = .block(connection) }
+                    .disabled(model.isBusy)
+            }
+            .accessibilityAction(named: Text("Block")) { if !model.isBusy { pendingAction = .block(connection) } }
     }
 
     private func refresh() async {
@@ -182,7 +264,44 @@ private struct FriendsListView: View {
     private func showPendingInvite() {
         guard initialTarget != nil, model.ownCard != nil, !didPresentInvite else { return }
         didPresentInvite = true
+        presentAdd(target: initialTarget)
+    }
+
+    private func presentAdd(target: FriendsRequestTarget? = nil) {
+        addTarget = target
         showAdd = true
+    }
+}
+
+/// Local presentation only: friends expose a display name and handle, not a photo.
+nonisolated enum FriendIdentity {
+    static func initials(displayName: String, handle: String) -> String {
+        let words = displayName.split(whereSeparator: \.isWhitespace)
+        let initials = words.prefix(2).compactMap(\.first).map(String.init).joined()
+        if !initials.isEmpty { return initials.uppercased() }
+        return handle.first.map { String($0).uppercased() } ?? "?"
+    }
+}
+
+struct FriendIdentityRow: View {
+    let displayName: String
+    let handle: String
+    var size: CGFloat = 44
+
+    var body: some View {
+        HStack(spacing: AppSpacing.medium) {
+            Text(FriendIdentity.initials(displayName: displayName, handle: handle))
+                .font(.system(size: size * 0.34, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: size, height: size)
+                .background(Color.accentColor.opacity(0.14), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: AppSpacing.xSmall) {
+                Text(displayName).font(.headline)
+                Text("@\(handle)").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -228,6 +347,83 @@ struct FriendsTicketDestination: View {
     }
 }
 
+private struct BlockedPeopleView: View {
+    let model: FriendsScreenModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var people: [FriendCard] = []
+    @State private var loaded = false
+    @State private var busy = false
+    @State private var error: String?
+    @State private var selected: FriendCard?
+    @State private var workingPerson: UUID?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await refresh() } }.disabled(busy)
+                    }
+                }
+                if !loaded && error == nil {
+                    LoadingFriendRows()
+                        .accessibilityIdentifier("friends-blocked-loading")
+                } else if loaded && people.isEmpty && error == nil {
+                    ContentUnavailableView("No Blocked People", systemImage: "nosign")
+                }
+                ForEach(people) { person in
+                    VStack(alignment: .leading, spacing: AppSpacing.small) {
+                        FriendIdentityRow(displayName: person.displayName, handle: person.handle)
+                        if workingPerson == person.id {
+                            ProgressView("Unblocking…")
+                        } else {
+                            Button("Unblock") { selected = person }
+                                .accessibilityIdentifier("friends-unblock-" + person.handle)
+                                .disabled(busy || model.isBusy)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Blocked People")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(busy) } }
+            .task { await refresh() }
+            .refreshable { await refresh() }
+            .interactiveDismissDisabled(busy)
+            .alert(item: $selected) { person in
+                Alert(title: Text("Unblock @\(person.handle)?"),
+                      message: Text("They can find you again if your discovery preference allows it, or by exact username. Your friendship won’t be restored."),
+                      primaryButton: .default(Text("Unblock")) {
+                          Task {
+                              guard !busy else { return }
+                              busy = true
+                              workingPerson = person.id
+                              let removed = await model.unblock(person.id)
+                              workingPerson = nil
+                              busy = false
+                              if removed { await refresh() }
+                              else { error = model.error }
+                          }
+                      }, secondaryButton: .cancel())
+            }
+        }
+    }
+
+    private func refresh() async {
+        guard !busy, model.isCurrent else { return }
+        busy = true
+        defer { busy = false }
+        error = nil
+        do {
+            let rows = try await model.blockedPeople()
+            if model.isCurrent { people = rows; loaded = true }
+        } catch {
+            if model.isCurrent { people = []; loaded = false; self.error = "Blocked people couldn’t be loaded. Try again." }
+        }
+    }
+}
+
 private struct AddFriendView: View {
     let model: FriendsScreenModel
     let initialTarget: FriendsRequestTarget?
@@ -235,34 +431,123 @@ private struct AddFriendView: View {
     @State private var handle = ""
     @State private var invite = ""
     @State private var shareText: String?
-    @State private var match: FriendCard?
-    @State private var target: FriendsRequestTarget?
+    @State private var preview: RequestPreview?
+    @State private var lookupRevision = UUID()
+    @State private var searchTask: Task<Void, Never>?
+    @State private var searchResults: [FriendCard] = []
+    @State private var discovery: Bool?
+    @State private var discoveryBusy = false
+    @State private var discoverySaving = false
+    @State private var discoveryError: String?
+    @State private var lookupTarget: FriendsRequestTarget?
+    @State private var isLookingUp = false
     @State private var emptyResult = false
+    @State private var lookupError: String?
+    @State private var actionError: String?
     @State private var confirmRequest = false
+    @State private var confirmBlock = false
+    @State private var sending = false
+    @State private var blocking = false
     @State private var showScanner = false
+
+    private struct RequestPreview {
+        let target: FriendsRequestTarget
+        let card: FriendCard
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Find by Username") {
-                    TextField("@username", text: $handle)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .accessibilityIdentifier("friends-lookup-handle")
-                        .submitLabel(.search)
-                        .onSubmit(searchByUsername)
-                    Button("Find Username", systemImage: "magnifyingglass") { searchByUsername() }
-                    .disabled(FriendHandle.normalized(handle) == nil)
-                }
-                if let match {
+            List {
+                if let preview {
                     Section("Result") {
-                        VStack(alignment: .leading) {
-                            Text(match.displayName).font(.headline)
-                            Text("@\(match.handle)").foregroundStyle(.secondary)
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                identity(preview)
+                                Spacer(minLength: AppSpacing.small)
+                                requestButton
+                            }
+                            VStack(alignment: .leading, spacing: AppSpacing.small) {
+                                identity(preview)
+                                requestButton
+                            }
                         }
-                        Button("Send Request") { confirmRequest = true }
+                    }
+                } else if !searchResults.isEmpty {
+                    Section("Results") {
+                        ForEach(searchResults) { person in
+                            Button {
+                                preview = RequestPreview(target: .handle(person.handle), card: person)
+                            } label: {
+                                FriendIdentityRow(displayName: person.displayName, handle: person.handle)
+                            }
+                            .accessibilityIdentifier("friends-candidate-" + person.handle)
+                        }
+                    }
+                } else if isLookingUp {
+                    Section {
+                        ProgressView("Finding Friend…")
+                            .accessibilityIdentifier("friends-lookup-progress")
                     }
                 } else if emptyResult {
-                    Text("No match. Check the username or request a new invite.").foregroundStyle(.secondary)
+                    Section {
+                        ContentUnavailableView("No Match", systemImage: "person.crop.circle.badge.questionmark",
+                                               description: Text("Check the username or request a new invite."))
+                            .accessibilityIdentifier("friends-no-match")
+                    }
+                } else if !handle.isEmpty && lookupError == nil && FriendHandle.normalizedPrefix(handle) == nil {
+                    Section {
+                        Text("Enter a letter or number from a username.")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("friends-search-guidance")
+                    }
+                }
+                if let preview {
+                    Section {
+                        Button("Block @\(preview.card.handle)", systemImage: "nosign", role: .destructive) {
+                            confirmBlock = true
+                        }
+                        .accessibilityIdentifier("friends-block-preview")
+                    }
+                }
+                if let lookupError {
+                    Section {
+                        Label(lookupError, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("friends-lookup-error")
+                        Button("Try Again") {
+                            if let lookupTarget { Task { await find(lookupTarget) } }
+                            else { scheduleSearch(immediate: true) }
+                        }
+                        .disabled(model.isBusy || sending)
+                    }
+                }
+                if let actionError {
+                    Section {
+                        Label(actionError, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    if let discovery {
+                        Toggle("Allow username search", isOn: Binding(
+                            get: { discovery },
+                            set: { enabled in Task { await updateDiscovery(enabled) } }
+                        ))
+                        .disabled(discoveryBusy)
+                        .accessibilityIdentifier("friends-discoverability")
+                    } else if discoveryBusy {
+                        ProgressView("Loading preference…")
+                    }
+                    if let discoveryError {
+                        Label(discoveryError, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.secondary)
+                        Button("Retry Preference") { Task { await loadDiscovery() } }
+                            .disabled(discoveryBusy)
+                    }
+                } header: {
+                    Text("Discoverability")
+                } footer: {
+                    Text("Allow other signed-in users to find you by typing part of your username. Anyone who knows your exact username can still find you.")
                 }
                 Section("Card & Invite") {
                     Button("Scan iWatch Card", systemImage: "qrcode.viewfinder") { showScanner = true }
@@ -272,7 +557,11 @@ private struct AddFriendView: View {
                     } else {
                         Button("Create Invite", systemImage: "link") {
                             Task {
-                                guard let invite = await model.invite(), let url = invite.url else { return }
+                                actionError = nil
+                                guard let invite = await model.invite(), let url = invite.url else {
+                                    if model.isCurrent { actionError = model.error }
+                                    return
+                                }
                                 shareText = "Add me on iWatch: \(url.absoluteString)\nIf the link doesn’t open iWatch, use invite code \(invite.token) in Friends."
                             }
                         }
@@ -288,14 +577,31 @@ private struct AddFriendView: View {
                     }
                     .disabled(FriendsRequestTarget.link(invite) == nil)
                 }
-                if let error = model.error { Text(error).foregroundStyle(.secondary) }
+                if sending {
+                    ProgressView(blocking ? "Blocking Account…" : "Sending Request…")
+                        .accessibilityIdentifier(blocking ? "friends-block-progress" : "friends-request-progress")
+                } else if model.isBusy && !isLookingUp {
+                    ProgressView("Working…")
+                }
             }
-            .disabled(model.isBusy)
+            .listStyle(.insetGrouped)
+            .disabled(model.isBusy || sending)
+            .searchable(text: $handle, placement: .navigationBarDrawer(displayMode: .always), prompt: "Username")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .onChange(of: handle) { _, _ in scheduleSearch() }
+            .onChange(of: invite) { _, _ in invalidatePreview() }
+            .onDisappear { searchTask?.cancel(); lookupRevision = UUID() }
+            .task { await loadDiscovery() }
             .navigationTitle("Add Friend")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                        .disabled(sending || discoverySaving)
+                }
             }
+            .interactiveDismissDisabled(sending || discoverySaving)
             .task {
                 guard let initialTarget else { return }
                 await find(initialTarget)
@@ -307,10 +613,35 @@ private struct AddFriendView: View {
                     return true
                 }
             }
+            .alert("Block this account?", isPresented: $confirmBlock) {
+                Button("Block", role: .destructive) {
+                    guard let preview, model.isCurrent, !model.isBusy, !sending else { return }
+                    sending = true
+                    blocking = true
+                    Task {
+                        defer { sending = false; blocking = false }
+                        if await model.block(preview.card.handle, person: preview.card.id) {
+                            dismiss()
+                        } else if model.isCurrent { actionError = model.error }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your friendship or request will be removed. Neither of you will be able to see the other’s watch history or find each other through Friends. Unblocking won’t restore the friendship.")
+            }
             .alert("Send Friend Request?", isPresented: $confirmRequest) {
                 Button("Send Request") {
-                    guard let target, let match else { return }
-                    Task { if await model.request(target, matching: match.id) { dismiss() } }
+                    guard let preview, model.isCurrent, !model.isBusy, !sending else { return }
+                    sending = true
+                    actionError = nil
+                    Task {
+                        defer { sending = false }
+                        if await model.request(preview.target, matching: preview.card.id) {
+                            dismiss()
+                        } else if model.isCurrent {
+                            actionError = model.error
+                        }
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -319,19 +650,105 @@ private struct AddFriendView: View {
         }
     }
 
-    private func searchByUsername() {
-        guard let handle = FriendHandle.normalized(handle) else { return }
-        Task { await find(.handle(handle)) }
+    private func identity(_ preview: RequestPreview) -> some View {
+        FriendIdentityRow(displayName: preview.card.displayName, handle: preview.card.handle)
+    }
+
+    private var requestButton: some View {
+        Button("Send Request") { confirmRequest = true }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.isBusy || sending)
+    }
+
+    private func invalidatePreview() {
+        searchTask?.cancel()
+        searchTask = nil
+        lookupRevision = UUID()
+        lookupTarget = nil
+        lookupError = nil
+        emptyResult = false
+        preview = nil
+        searchResults = []
+        isLookingUp = false
+        confirmRequest = false
+        confirmBlock = false
+    }
+
+    private func scheduleSearch(immediate: Bool = false) {
+        invalidatePreview()
+        guard let prefix = FriendHandle.normalizedPrefix(handle), model.isCurrent, !sending else { return }
+        let revision = UUID()
+        lookupRevision = revision
+        isLookingUp = true
+        searchTask = Task {
+            do {
+                if !immediate { try await Task.sleep(for: .milliseconds(400)) }
+                let people = try await model.search(prefix)
+                guard model.isCurrent, lookupRevision == revision, !Task.isCancelled else { return }
+                if people.count == 1, let person = people.first, person.handle == prefix {
+                    preview = RequestPreview(target: .handle(person.handle), card: person)
+                } else {
+                    searchResults = people
+                }
+                emptyResult = people.isEmpty
+                isLookingUp = false
+            } catch {
+                guard model.isCurrent, lookupRevision == revision, !Task.isCancelled else { return }
+                lookupError = "The username couldn’t be searched. Try again shortly."
+                isLookingUp = false
+            }
+        }
+    }
+
+    private func loadDiscovery() async {
+        guard !discoveryBusy, model.isCurrent else { return }
+        discoveryBusy = true
+        defer { discoveryBusy = false }
+        discoveryError = nil
+        do {
+            let enabled = try await model.discoverability()
+            if model.isCurrent { discovery = enabled }
+        } catch {
+            if model.isCurrent { discoveryError = "Discovery preference couldn’t be loaded." }
+        }
+    }
+
+    private func updateDiscovery(_ enabled: Bool) async {
+        guard !discoveryBusy, model.isCurrent else { return }
+        discoveryBusy = true
+        discoverySaving = true
+        defer { discoveryBusy = false; discoverySaving = false }
+        discoveryError = nil
+        do {
+            let confirmed = try await model.setDiscoverability(enabled)
+            if model.isCurrent { discovery = confirmed }
+        } catch {
+            if model.isCurrent {
+                discovery = nil
+                discoveryError = "Couldn’t verify the change. Reload your preference before trying again."
+            }
+        }
     }
 
     private func find(_ target: FriendsRequestTarget) async {
-        self.target = nil
+        guard model.isCurrent, !model.isBusy, !sending else { return }
+        invalidatePreview()
+        let revision = UUID()
+        lookupRevision = revision
+        lookupTarget = target
+        isLookingUp = true
+        defer { if lookupRevision == revision { isLookingUp = false } }
+        lookupError = nil
+        actionError = nil
         emptyResult = false
-        match = nil
-        if let person = await model.find(target) {
-            self.target = target
-            match = person
-        } else if model.error == nil {
+        preview = nil
+        let person = await model.find(target)
+        guard model.isCurrent, lookupRevision == revision else { return }
+        if let person {
+            preview = RequestPreview(target: target, card: person)
+        } else if let error = model.error {
+            lookupError = error
+        } else {
             emptyResult = true
         }
     }

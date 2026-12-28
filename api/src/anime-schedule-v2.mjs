@@ -1,4 +1,4 @@
-import { loadTrackWeek } from "./anime-schedule-timetable.mjs";
+import { loadTrackWeek, timetableDiagnosticHeaders } from "./anime-schedule-timetable.mjs";
 
 export const animeScheduleV2Path = "/internal/anime-schedule/v2/dub";
 const day = 86_400_000;
@@ -152,9 +152,11 @@ export async function handleAnimeScheduleV2(request, env, fetchImpl,
     const data = { source: dub.source, attributionURL: dub.attributionURL, year, week,
       ...makeDubCoverage(dub.entries, raw, start) };
     if (!rawIncomplete) await save(key, data, 300);
-    return reply(200, data);
+    const failedRaw = rawWeeks.find((f) => f.status === "rejected");
+    return reply(200, data, timetableDiagnosticHeaders(env, failedRaw?.reason));
   } catch (error) {
-    if (error?.message === "Anime timetable rate limited") return reply(429, { error: "rate_limited" }, { "retry-after": "60" });
-    return reply(502, { error: "upstream_error" });
+    const diagnostics = timetableDiagnosticHeaders(env, error);
+    if (error?.message === "Anime timetable rate limited") return reply(429, { error: "rate_limited" }, { "retry-after": "60", ...diagnostics });
+    return reply(502, { error: "upstream_error" }, diagnostics);
   }
 }

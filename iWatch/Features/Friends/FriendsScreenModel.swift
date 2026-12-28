@@ -70,6 +70,46 @@ final class FriendsScreenModel {
         }
     }
 
+    func search(_ prefix: String) async throws -> [FriendCard] {
+        guard isCurrent, let prefix = FriendHandle.normalizedPrefix(prefix) else { return [] }
+        let results = try await service.search(prefix, owner: owner)
+        guard isCurrent else { throw CancellationError() }
+        return results
+    }
+
+    func discoverability() async throws -> Bool {
+        guard isCurrent else { throw CancellationError() }
+        return try await service.discoverability(owner: owner)
+    }
+
+    func setDiscoverability(_ enabled: Bool) async throws -> Bool {
+        guard isCurrent else { throw CancellationError() }
+        return try await service.setDiscoverability(enabled, owner: owner)
+    }
+
+    func block(_ handle: String, person: UUID) async -> Bool {
+        await perform("The block couldn’t be verified. Refresh before trying again.") {
+            try await service.block(handle, person: person, owner: owner)
+            if isCurrent {
+                connections.removeAll { $0.personID == person }
+                account.refreshFriendsSharing()
+            }
+        } != nil
+    }
+
+    func unblock(_ person: UUID) async -> Bool {
+        await perform("The unblock couldn’t be verified. Refresh before trying again.") {
+            try await service.unblock(person, owner: owner)
+        } != nil
+    }
+
+    func blockedPeople() async throws -> [FriendCard] {
+        guard isCurrent else { throw CancellationError() }
+        let people = try await service.blockedPeople(owner: owner)
+        guard isCurrent else { throw CancellationError() }
+        return people
+    }
+
     func invite() async -> FriendInvite? {
         await perform("The invite couldn’t be created. Try again.") {
             try await service.createInvite(owner: owner)

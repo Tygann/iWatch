@@ -71,17 +71,19 @@ test("deployed router shape forwards only documented UTC provider routes, caches
   const calls = [];
   const cached = new Map();
   const cache = { match: async (key) => cached.get(key)?.clone(), put: async (key, data) => cached.set(key, data.clone()) };
-  const handler = createHandler(async (u, options) => {
+  const handler = createHandler(async (input, options) => {
+    const u = new URL(input);
     calls.push(u);
     if (u.hostname === "api.themoviedb.org") {
       assert.equal(u.searchParams.get("api_key"), "fake-tmdb");
       assert.equal(options.headers.Authorization, undefined);
       return Response.json({ results: [] });
     }
+    assert.equal(typeof input, "string");
     assert.equal(u.host, "animeschedule.net");
     assert.equal(u.searchParams.get("tz"), "UTC");
     assert.equal(options.headers.Authorization, "Bearer " + fixture);
-    assert.equal(options.redirect, "error");
+    assert.equal(options.redirect, "manual");
     const track = u.pathname.split("/").pop();
     const week = u.searchParams.get("week");
     assert.match(u.pathname, /^\/api\/v3\/timetables\/(raw|dub)$/);
@@ -116,12 +118,18 @@ test("provider lookup fails closed on limit/overload without offering guessed da
 });
 
 test("a missing original week cannot create guesses from the remainder", async () => {
-  const handler = createHandler(async (u) => {
+  const handler = createHandler(async (input) => {
+    const u = new URL(input);
     if (u.pathname.endsWith("/dub")) return Response.json([toProvider(row("alpha", 4, scheduledAt), "dub")]);
     if (u.searchParams.get("week") === "48") return new Response(null, { status: 429 });
     return Response.json([toProvider(row("alpha", 4, rawDate), "raw")]);
   }, undefined, () => now);
   const result = await handler(req(), env);
   assert.equal(result.status, 200);
+  assert.equal(result.headers.get("x-iwatch-dub-stage"), null);
   assert.deepEqual((await result.json()).candidates, []);
+  const diagnosed = await handler(req(), { ...env, ANIMESCHEDULE_DIAGNOSTICS: "1" });
+  assert.equal(diagnosed.status, 200);
+  assert.equal(diagnosed.headers.get("x-iwatch-dub-stage"), "http-429");
+  assert.deepEqual((await diagnosed.json()).candidates, []);
 });

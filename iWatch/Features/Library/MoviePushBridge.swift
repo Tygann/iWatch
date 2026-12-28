@@ -203,11 +203,24 @@ struct ArtworkMediaDetailLink<Label: View>: View {
     }
 }
 
+/// Native sheets support interactive swipe-down on compact layouts. On a
+/// truly wide window they constrain the detail to a narrow centered column;
+/// preserve the existing two-pane cover rather than regress that layout.
+enum PosterSheetPresentation {
+    static func usesSheet(for size: CGSize) -> Bool {
+        guard size.width.isFinite, size.height.isFinite,
+              size.height >= DetailPanelWidths.minimumWindowHeight else { return true }
+        return DetailPanelWidths(availableWidth: size.width) == nil
+    }
+}
+
 private struct ArtworkDetailNavigation: ViewModifier {
     @Environment(AppContainer.self) private var container
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var route: ArtworkDetailRoute?
     @State private var presentedDetail: ArtworkDetailRoute?
+    @State private var presentedSheet: ArtworkDetailRoute?
+    @State private var presenterSize = CGSize.zero
     @State private var bridge = MoviePushBridge()
     @State private var labAvailable = false
     @AppStorage(ArtworkNavigationStyle.storageKey) private var navStyle: ArtworkNavigationStyle = .automatic
@@ -218,6 +231,7 @@ private struct ArtworkDetailNavigation: ViewModifier {
             .environment(\.openArtworkDetail, open)
             .environment(\.usesNativeArtworkCrossfade, usesAutomaticDetailPresentation)
             .environment(\.artworkZoomEnabled, labAvailable && navStyle == .zoom && !reduceMotion)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { presenterSize = $0 }
             .task {
                 ArtworkNavigationStyle.migrateRetiredPosterFade()
                 labAvailable = await TransitionLabView.routeExperimentsAvailable()
@@ -229,6 +243,15 @@ private struct ArtworkDetailNavigation: ViewModifier {
                 if #available(iOS 27.0, *) {
                     ArtworkCoverContent(route: presentation) { presentedDetail = nil }
                         .navigationTransition(.crossFade)
+                }
+            }
+            .sheet(item: $presentedSheet) { presentation in
+                if #available(iOS 27.0, *) {
+                    ArtworkCoverContent(route: presentation) { presentedSheet = nil }
+                        .navigationTransition(.crossFade)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                        .presentationContentInteraction(.scrolls)
                 }
             }
             .background {
@@ -275,13 +298,21 @@ private struct ArtworkDetailNavigation: ViewModifier {
     }
 
     private func open(_ requested: ArtworkDetailRoute) {
-        guard route == nil, presentedDetail == nil else { return }
+        guard route == nil, presentedDetail == nil, presentedSheet == nil else { return }
         if case let .media(ref) = requested.destination {
             container.contentRepository.startSupplementaryDetails(
                 for: ref, regionCode: ContentRepository.currentRegion
             )
         }
         if usesAutomaticDetailPresentation {
+            // Poster details use native sheet interaction with a stationary
+            // crossfade for tap/close. Keep episode and provider covers and
+            // ordinary stack navigation unchanged.
+            if case .media = requested.destination,
+               PosterSheetPresentation.usesSheet(for: presenterSize) {
+                presentedSheet = requested
+                return
+            }
             presentedDetail = requested
             return
         }

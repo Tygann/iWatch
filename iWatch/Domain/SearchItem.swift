@@ -23,6 +23,11 @@ struct SearchItem: Identifiable, Hashable, Sendable {
         self.year = year
     }
 
+    static func unique(_ items: [Self]) -> [Self] {
+        var keys = Set<String>()
+        return items.filter { keys.insert($0.mediaID.stableKey).inserted }
+    }
+
     var mediaID: MediaID {
         MediaID(kind: kind, id: id, traktID: traktID)
     }

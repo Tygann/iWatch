@@ -313,6 +313,28 @@ struct TMDbMediaSupplementaryDTO: Decodable {
     let videos: Videos?
     let watchProviders: WatchProviders?
     let releaseDates: MovieReleaseDates?
+    // TMDB movie keywords use {"keywords":[...]}, while TV keywords use
+    // {"results":[...]}. A malformed optional block must not break other details.
+    struct MovieKeywords: Decodable {
+        struct Keyword: Decodable {
+            let name: String
+        }
+
+        let names: [String]
+
+        private enum CodingKeys: String, CodingKey { case keywords }
+
+        init(from decoder: Decoder) throws {
+            guard let container = try? decoder.container(keyedBy: CodingKeys.self),
+                  let keywords = try? container.decode([Keyword].self, forKey: .keywords) else {
+                names = []
+                return
+            }
+            names = keywords.map(\.name)
+        }
+    }
+
+    let keywords: MovieKeywords?
     let contentRatings: TVContentRatings?
     let belongsToCollection: CollectionReference?
     let numberOfSeasons: Int?
@@ -329,6 +351,7 @@ struct TMDbMediaSupplementaryDTO: Decodable {
         case watchProviders = "watch/providers"
         case releaseDates
         case contentRatings
+        case keywords
         case belongsToCollection
         case numberOfSeasons
         case numberOfEpisodes

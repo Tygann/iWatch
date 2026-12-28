@@ -38,6 +38,20 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     @Environment(\.movieCatalogEntryOrigin) private var movieCatalogEntryOrigin
     @Environment(\.artworkZoomEnabled) private var artworkZoomEnabled
     @Environment(AppContainer.self) private var container
+    private var showsDiscoveryWatchBadge: Bool {
+        movieCatalogEntryOrigin == .browse && (ref.kind == .movie || ref.kind == .show)
+    }
+
+    private var posterWatchLabel: String? {
+        guard showsDiscoveryWatchBadge else { return nil }
+        return container.contentRepository.posterWatchState.label(for: ref, revision: container.session.libraryRevision)
+    }
+
+    private var posterArtwork: some View {
+        PosterImage(path: posterPath, width: posterWidth)
+            .posterWatchedBadge(posterWatchLabel != nil)
+    }
+
     @State private var isPosterVisible = false
     @State private var posterFrame: CGRect = .zero
 
@@ -93,6 +107,11 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
             if !Task.isCancelled { episodePickerSeed = seed }
         }
         .accessibilityLabel(title)
+        .accessibilityValue(posterWatchLabel ?? "")
+        .task(id: showsDiscoveryWatchBadge ? container.session.libraryRevision : nil) {
+            guard showsDiscoveryWatchBadge else { return }
+            await container.contentRepository.refreshPosterWatchState(revision: container.session.libraryRevision)
+        }
         .onScrollVisibilityChange(threshold: 0.45) { isPosterVisible = $0 }
         .task(id: isPosterVisible ? transitionID : nil) {
             guard isPosterVisible, case .media = transitionID, !Task.isCancelled else { return }
@@ -157,15 +176,15 @@ struct MediaTile<Destination: View, ExtraMenu: View>: View {
     private func tileLabel(measuresPoster: Bool) -> some View {
         VStack(spacing: 6) {
             if usesPreviewMotion {
-                PosterImage(path: posterPath, width: posterWidth)
+                posterArtwork
                     .matchedTransitionSource(id: transitionID, in: navigation)
             } else if measuresPoster {
-                PosterImage(path: posterPath, width: posterWidth)
+                posterArtwork
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                         posterFrame = $0
                     }
             } else {
-                PosterImage(path: posterPath, width: posterWidth)
+                posterArtwork
             }
             if showTitle {
                 Text(title)
