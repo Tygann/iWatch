@@ -8,10 +8,13 @@ final class FriendsScreenModel {
     private let service: any FriendsServing
     let owner: UUID
     private(set) var ownCard: FriendCard?
+    private(set) var ownCardVerified = false
     private(set) var connections: [FriendConnection] = []
     private(set) var didLoad = false
     private(set) var connectionsVerified = false
-    private(set) var isBusy = false
+    private(set) var isRefreshing = false
+    private(set) var isPerformingAction = false
+    var isBusy: Bool { isRefreshing || isPerformingAction }
     private(set) var error: String?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     private var invalidated = false
@@ -30,6 +33,7 @@ final class FriendsScreenModel {
         invalidated = true
         refreshTask?.cancel()
         ownCard = nil
+        ownCardVerified = false
         connections = []
         didLoad = false
         connectionsVerified = false
@@ -53,18 +57,27 @@ final class FriendsScreenModel {
 
     private func loadSnapshot() async {
         guard isCurrent, !isBusy else { return }
-        isBusy = true
-        defer { isBusy = false }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        var verifiedOwnCard = false
         // Keep a previous error visible through retries; don't substitute a false
         // empty state merely because the retry started.
         do {
             let ownCard = try await service.ownCard(owner: owner)
+            guard isCurrent else {
+                if account?.ownsFriendsSession(owner) != true { invalidate() }
+                return
+            }
+            guard ownCard == nil || ownCard?.id == owner else { throw CocoaError(.fileReadCorruptFile) }
+            self.ownCard = ownCard
+            ownCardVerified = true
+            verifiedOwnCard = true
+            account?.rememberUsername(ownCard?.handle, for: owner)
             let connections = try await service.connections(owner: owner)
             guard isCurrent else {
                 if account?.ownsFriendsSession(owner) != true { invalidate() }
                 return
             }
-            self.ownCard = ownCard
             self.connections = connections
             didLoad = true
             connectionsVerified = true
@@ -74,6 +87,7 @@ final class FriendsScreenModel {
             if isCurrent {
                 // Keep only the current owner's already-confirmed username.
                 // Friendship data fails closed after a failed verification.
+                if !verifiedOwnCard { ownCardVerified = false }
                 connections = []
                 connectionsVerified = false
                 self.error = "Friends couldn’t be loaded. Try again."
@@ -87,7 +101,12 @@ final class FriendsScreenModel {
         guard let handle = FriendHandle.normalized(input) else { return }
         _ = await perform("That username couldn’t be saved. Try another.") {
             let card = try await service.setHandle(handle, owner: owner)
-            if isCurrent { ownCard = card }
+            guard card.id == owner else { throw CocoaError(.fileReadCorruptFile) }
+            if isCurrent {
+                ownCard = card
+                ownCardVerified = true
+                account?.rememberUsername(card.handle, for: owner)
+            }
         }
     }
 
@@ -164,7 +183,9 @@ final class FriendsScreenModel {
     }
 
     func card(regenerate: Bool = false) async -> FriendCardLink? {
-        await perform("The iWatch Card couldn’t be loaded. Try again.") {
+        if let refreshTask { await refreshTask.value }
+        guard isCurrent, ownCardVerified, ownCard?.id == owner else { return nil }
+        return await perform("The iWatch Card couldn’t be loaded. Try again.") {
             try await service.card(regenerate: regenerate, owner: owner)
         }
     }
@@ -203,9 +224,9 @@ final class FriendsScreenModel {
 
     private func perform<T>(_ message: String, _ operation: @MainActor () async throws -> T) async -> T? {
         guard isCurrent, !isBusy else { return nil }
-        isBusy = true
+        isPerformingAction = true
         error = nil
-        defer { isBusy = false }
+        defer { isPerformingAction = false }
         do {
             let result = try await operation()
             return isCurrent ? result : nil

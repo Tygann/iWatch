@@ -15,6 +15,39 @@ struct AccountSessionTests {
         #expect(account.userID == nil)
     }
 
+    #if DEBUG
+    @Test
+    func confirmedPresentationIsOwnerScopedAcrossColdSessionsAndClearedOnOwnerChange() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AccountPresentationStore(directory: directory)
+        let firstOwner = UUID()
+        let otherOwner = UUID()
+        let first = AccountSession(previewDisplayName: "Sample Viewer", previewOwner: firstOwner, presentationStore: store)
+        first.rememberUsername("sample_viewer", for: firstOwner)
+        #expect(first.currentUsername == "sample_viewer")
+        #expect(store.read(for: firstOwner)?.username == "sample_viewer")
+        #expect(store.read(for: firstOwner)?.displayName == "Sample Viewer")
+
+        let cold = AccountSession(previewDisplayName: nil, previewOwner: firstOwner, presentationStore: store)
+        #expect(cold.title == "Sample Viewer")
+        #expect(cold.currentUsername == "sample_viewer")
+        #expect(cold.friendsPresentationModel == nil) // Presentation never grants Friends authorization.
+
+        let other = AccountSession(previewDisplayName: nil, previewOwner: otherOwner, presentationStore: store)
+        #expect(other.title == "Account")
+        #expect(other.currentUsername == nil)
+        #expect(store.read(for: firstOwner) == nil)
+        other.rememberUsername("wrong_owner", for: firstOwner)
+        #expect(other.currentUsername == nil)
+        #expect(store.read(for: firstOwner) == nil)
+        other.rememberUsername("other_viewer", for: otherOwner)
+        other.clearPresentationForTesting()
+        #expect(other.currentUsername == nil)
+        #expect(store.read(for: otherOwner) == nil)
+    }
+    #endif
+
     @Test
     func displayNameUsesDatabaseCharacterLimitAfterTrimming() {
         #expect(AccountSession.validatedName("  Taylor  ") == "Taylor")

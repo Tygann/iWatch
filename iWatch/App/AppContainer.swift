@@ -273,7 +273,14 @@ final class AppContainer {
         let account: AccountSession
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("UITEST_ACCOUNT_PROFILE") || arguments.contains("UITEST_FRIENDS") {
+        if arguments.contains("UITEST_ACCOUNT_COLD_PRESENTATION") {
+            let other = arguments.contains("UITEST_ACCOUNT_OTHER_OWNER")
+            let owner = UUID(uuidString: other ? "67D4D7F4-B76F-4E08-ABCB-D1715C9F9D34" : "8D9C75D0-54E1-4FC8-97F3-B6006A2C6261")!
+            let store = AccountPresentationStore(directory: URL.cachesDirectory.appending(path: "UITestAccountPresentation"))
+            if arguments.contains("UITEST_ACCOUNT_CLEAR_PRESENTATION") { store.clear() }
+            account = AccountSession(previewDisplayName: nil, previewOwner: owner, presentationStore: store,
+                                     fixtureProfileName: other ? "Other Viewer" : "Sample Viewer")
+        } else if arguments.contains("UITEST_ACCOUNT_PROFILE") || arguments.contains("UITEST_FRIENDS") {
             account = AccountSession(previewDisplayName: "Sample Viewer")
         } else if arguments.contains("UITEST_ACCOUNT_SIGN_IN"),
                   let config = AccountBackend.Configuration(

@@ -95,6 +95,10 @@ private struct ReadyAppView: View {
             .environment(container.session)
             .environment(container.router)
             .modelContainer(container.persistence.modelContainer)
+            .task(id: scenePhase) {
+                guard scenePhase == .active, !container.session.isReadOnlyPreview else { return }
+                await container.account.refresh()
+            }
             .task(id: pendingWidgetRoute) {
                 guard let route = pendingWidgetRoute else { return }
                 openWidgetRoute(route)

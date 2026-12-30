@@ -26,7 +26,9 @@ final class FriendsTestService: FriendsServing {
 
     init(owner: UUID) {
         self.owner = owner
-        card = FriendCard(id: owner, handle: "sample_viewer", displayName: "Sample Viewer")
+        let other = ProcessInfo.processInfo.arguments.contains("UITEST_ACCOUNT_OTHER_OWNER")
+        card = FriendCard(id: owner, handle: other ? "other_viewer" : "sample_viewer",
+                          displayName: other ? "Other Viewer" : "Sample Viewer")
         rows = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_EMPTY") ? [] : [
             FriendConnection(id: UUID(), personID: viewer, handle: "violet_viewer",
                              displayName: "Violet Viewer", direction: .incoming),
@@ -53,6 +55,12 @@ final class FriendsTestService: FriendsServing {
         if (failsFriendsEntry && ownCardReads == 2) || (failsColdEntry && ownCardReads == 1) {
             try await Task.sleep(for: .seconds(5))
             throw CocoaError(.fileReadUnknown)
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_ACCOUNT_DELAY_PROFILE") && ownCardReads == 1 {
+            try await Task.sleep(for: .seconds(20))
+        }
+        if ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_SLOW_NAV_REFRESH") && ownCardReads > 1 {
+            try await Task.sleep(for: .seconds(8))
         }
         if delaysFriendsRefresh && ownCardReads > 1 {
             try await Task.sleep(for: .seconds(3))

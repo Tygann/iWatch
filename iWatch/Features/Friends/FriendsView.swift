@@ -62,7 +62,7 @@ private struct FriendsListView: View {
                     Button("Add Friend") { presentAdd() }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("friends-empty-add")
-                        .disabled(model.isBusy)
+                        .disabled(model.isPerformingAction)
                 }
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
@@ -113,17 +113,16 @@ private struct FriendsListView: View {
                 ToolbarItem(placement: .secondaryAction) {
                     Button("Blocked People", systemImage: "nosign") { showBlockedPeople = true }
                         .accessibilityIdentifier("friends-blocked-people")
-                        .disabled(model.isBusy)
+                        .disabled(model.isPerformingAction)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button { presentAdd() } label: {
-                        if model.isBusy { ProgressView() }
-                        else { Image(systemName: "plus") }
+                        Image(systemName: "plus")
                     }
                     .accessibilityLabel("Add Friend")
-                    .accessibilityValue(model.isBusy ? "In Progress" : "")
+                    .accessibilityValue(model.isPerformingAction ? "In Progress" : "")
                     .accessibilityIdentifier("friends-add")
-                    .disabled(model.isBusy)
+                    .disabled(model.isPerformingAction)
                 }
             }
         }
@@ -267,12 +266,15 @@ private struct FriendsListView: View {
     }
 
     private func showPendingInvite() {
-        guard model.isCurrent, initialTarget != nil, model.ownCard != nil, model.connectionsVerified, !didPresentInvite else { return }
+        guard model.isCurrent, initialTarget != nil, model.ownCard != nil, model.connectionsVerified,
+              !model.isPerformingAction, !didPresentInvite else { return }
         didPresentInvite = true
         presentAdd(target: initialTarget)
     }
 
     private func presentAdd(target: FriendsRequestTarget? = nil) {
+        guard model.isCurrent, model.connectionsVerified, model.ownCard != nil,
+              !model.isPerformingAction else { return }
         addPresentation = AddPresentation(target: target)
     }
 }
@@ -318,8 +320,10 @@ struct FriendsTicketDestination: View {
 
     var body: some View {
         Group {
-            if let url {
-                FriendsTicketView(displayName: card.displayName, handle: card.handle, avatar: avatar,
+            if !model.isCurrent || !model.ownCardVerified || model.ownCard?.id != card.id {
+                ContentUnavailableView("Card Unavailable", systemImage: "ticket")
+            } else if let url, let currentCard = model.ownCard {
+                FriendsTicketView(displayName: currentCard.displayName, handle: currentCard.handle, avatar: avatar,
                                   cardURL: url) {
                     guard let updated = await model.card(regenerate: true)?.url else {
                         throw CocoaError(.fileReadUnknown)

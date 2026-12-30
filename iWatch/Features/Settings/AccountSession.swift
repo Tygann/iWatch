@@ -8,18 +8,32 @@ import Observation
 final class AccountSession {
     private let backend: AccountBackend?
     private let photoStore: AccountPhotoStore
+    private let presentationStore: AccountPresentationStore?
+    private var cachedUsername: String?
+    @ObservationIgnored private var lastSavedPresentation: AccountPresentationStore.Snapshot?
+    #if DEBUG
+    private var fixtureProfileName: String?
+    #endif
     private(set) var photo: Data?
     private(set) var userID: UUID? {
         didSet {
             if oldValue != userID {
                 cachedFriendsModel?.invalidate()
                 cachedFriendsModel = nil
+                // A newly constructed session starts from nil before its
+                // cached owner is restored. Do not erase that owner's cache
+                // during initialization; owner changes away from an existing
+                // identity and clear() still delete it immediately.
+                if oldValue != nil { presentationStore?.clear() }
+                cachedUsername = nil
+                lastSavedPresentation = nil
             }
         }
     }
     @ObservationIgnored private var cachedFriendsModel: FriendsScreenModel?
     private(set) var displayName: String?
     private(set) var isBusy = false
+    private(set) var isRefreshingProfile = false
     private(set) var profileFailed = false
     var message: String?
     private(set) var friendsSharingRevision = 0
@@ -75,26 +89,80 @@ final class AccountSession {
     }
 
     var isAvailable: Bool { backend != nil }
-    var title: String { displayName ?? (userID == nil ? "Guest" : "Account") }
+    var title: String {
+        guard let owner = userID, ownsFriendsSession(owner) else { return "Guest" }
+        return displayName ?? "Account"
+    }
 
-    init(backend: AccountBackend? = nil, photoStore: AccountPhotoStore? = nil) {
+    var currentUsername: String? {
+        guard let owner = userID, ownsFriendsSession(owner) else { return nil }
+        return cachedUsername
+    }
+
+    func rememberUsername(_ handle: String?, for owner: UUID) {
+        guard ownsFriendsSession(owner) else { return }
+        cachedUsername = handle.flatMap(FriendHandle.normalized)
+        savePresentation(for: owner)
+    }
+
+    private func savePresentation(for owner: UUID) {
+        guard ownsFriendsSession(owner), let presentationStore else { return }
+        let snapshot = AccountPresentationStore.Snapshot(owner: owner, displayName: displayName, username: cachedUsername)
+        guard snapshot != lastSavedPresentation else { return }
+        do {
+            try presentationStore.write(snapshot)
+            lastSavedPresentation = snapshot
+        } catch { /* Presentation is best-effort; current verified state remains usable. */ }
+    }
+
+    init(backend: AccountBackend? = nil, photoStore: AccountPhotoStore? = nil,
+         presentationStore: AccountPresentationStore? = nil) {
         self.backend = backend
         let photoStore = photoStore ?? AccountPhotoStore()
         self.photoStore = photoStore
+        self.presentationStore = backend == nil ? nil : (presentationStore ?? AccountPresentationStore())
         userID = backend?.cachedUserID
         photo = userID.flatMap { photoStore.photo(for: $0) }
+        let restored = self.presentationStore?.restore(for: userID)
+        displayName = restored?.displayName
+        cachedUsername = restored?.username.flatMap(FriendHandle.normalized)
+        lastSavedPresentation = restored
     }
 
     #if DEBUG
-    convenience init(previewDisplayName: String) {
-        self.init()
-        userID = UUID()
-        displayName = previewDisplayName
+    init(previewDisplayName: String?, previewOwner: UUID = UUID(),
+         presentationStore: AccountPresentationStore? = nil, fixtureProfileName: String? = nil) {
+        backend = nil
+        photoStore = AccountPhotoStore()
+        self.presentationStore = presentationStore
+        self.fixtureProfileName = fixtureProfileName
+        userID = previewOwner
+        let restored = presentationStore?.restore(for: previewOwner)
+        displayName = previewDisplayName ?? restored?.displayName
+        cachedUsername = restored?.username.flatMap(FriendHandle.normalized)
+        lastSavedPresentation = restored
+        if previewDisplayName != nil { savePresentation(for: previewOwner) }
     }
+
+    func clearPresentationForTesting() { clear() }
     #endif
 
     func refresh() async {
-        guard let backend, !isBusy else { return }
+        guard !isBusy, !isRefreshingProfile else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixtureProfileName, let owner = userID {
+            isRefreshingProfile = true
+            defer { isRefreshingProfile = false }
+            if ProcessInfo.processInfo.arguments.contains("UITEST_ACCOUNT_DELAY_PROFILE") {
+                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            }
+            guard ownsFriendsSession(owner) else { return }
+            displayName = fixtureProfileName
+            savePresentation(for: owner)
+            return
+        }
+        #endif
+        guard let backend else { return }
         let cachedID = backend.cachedUserID
         if userID != cachedID {
             displayName = nil
@@ -103,15 +171,17 @@ final class AccountSession {
             photo = cachedID.flatMap { photoStore.photo(for: $0) }
         }
         guard let cachedID else { return }
-        isBusy = true
-        defer { isBusy = false }
+        isRefreshingProfile = true
+        defer { isRefreshingProfile = false }
         if let appleID = backend.cachedAppleID,
            let state = try? await ASAuthorizationAppleIDProvider().credentialState(forUserID: appleID),
            state == .revoked || state == .notFound {
+            guard ownsFriendsSession(cachedID), !Task.isCancelled else { return }
             try? await backend.signOut()
-            clear()
+            if backend.cachedUserID == nil || userID == cachedID { clear() }
             return
         }
+        guard ownsFriendsSession(cachedID), !Task.isCancelled else { return }
         await loadProfile(from: backend, for: cachedID)
     }
 
@@ -138,14 +208,16 @@ final class AccountSession {
     }
 
     func saveName(_ name: String) async -> Bool {
-        guard let backend, let userID, !isBusy, let trimmed = Self.validatedName(name) else {
+        guard let backend, let userID, !isBusy, !isRefreshingProfile, let trimmed = Self.validatedName(name) else {
             return false
         }
         isBusy = true
         defer { isBusy = false }
         do {
             try await backend.saveProfile(.init(id: userID, displayName: trimmed))
+            guard ownsFriendsSession(userID) else { return false }
             displayName = trimmed
+            savePresentation(for: userID)
             profileFailed = false
             return true
         } catch {
@@ -209,16 +281,23 @@ final class AccountSession {
 
     private func loadProfile(from backend: AccountBackend, for id: UUID) async {
         do {
-            displayName = try await backend.profile(for: id)?.displayName
+            let profile = try await backend.profile(for: id)
+            guard ownsFriendsSession(id) else { return }
+            guard profile == nil || profile?.id == id else { throw CocoaError(.fileReadCorruptFile) }
+            displayName = profile?.displayName
+            savePresentation(for: id)
             profileFailed = false
         } catch {
             if backend.cachedUserID == nil { clear() }
-            else { profileFailed = true }
+            else if ownsFriendsSession(id) { profileFailed = true }
         }
     }
 
     private func clear() {
         userID = nil
+        presentationStore?.clear()
+        cachedUsername = nil
+        lastSavedPresentation = nil
         photo = nil
         friendsHistoryUpdateFailed = false
         displayName = nil

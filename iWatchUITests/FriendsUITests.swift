@@ -124,6 +124,7 @@ final class FriendsUITests: XCTestCase {
         showAccount(app)
         let card = app.buttons["friends-ticket"]
         XCTAssertTrue(card.waitForExistence(timeout: 8))
+        XCTAssertTrue(card.wait(for: \.isEnabled, toEqual: true, timeout: 8))
         card.tap()
         XCTAssertTrue(app.navigationBars["My iWatch Card"].waitForExistence(timeout: 8))
         let renderedName = app.descendants(matching: .any)
@@ -159,6 +160,7 @@ final class FriendsUITests: XCTestCase {
         app.launch()
         showAccount(app)
         XCTAssertTrue(app.buttons["friends-ticket"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["friends-ticket"].wait(for: \.isEnabled, toEqual: true, timeout: 8))
         app.navigationBars["Account"].buttons["Edit"].tap()
         let edit = app.textFields["account-friends-username"]
         if !edit.isHittable { app.swipeUp() }
@@ -245,6 +247,114 @@ final class FriendsUITests: XCTestCase {
         retry.tap()
         XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 8))
         XCTAssertFalse(retry.exists)
+    }
+
+    @MainActor
+    func testColdAccountPresentationRetainsSlotsAndOnlyRestoresMatchingOwner() {
+        let app = XCUIApplication()
+        let args = ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_EMPTY",
+                    "UITEST_ACCOUNT_COLD_PRESENTATION", "UITEST_ACCOUNT_DELAY_PROFILE"]
+        app.launchArguments = args + ["UITEST_ACCOUNT_CLEAR_PRESENTATION"]
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        let profileRow = app.buttons["settings-account"]
+        XCTAssertTrue(profileRow.waitForExistence(timeout: 5))
+        let firstProfileRow = profileRow.frame
+        profileRow.tap()
+        XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 5))
+        let username = app.staticTexts["account-current-username"]
+        let friends = app.buttons["account-friends"]
+        let card = app.buttons["friends-ticket"]
+        XCTAssertTrue(friends.exists)
+        XCTAssertTrue(card.exists, "Reserve the Card row even while identity is unknown")
+        XCTAssertFalse(card.isEnabled, "A cold cached/placeholder card is never authorization")
+        XCTAssertFalse(username.exists, "A genuinely unknown first-run handle must not be fabricated")
+        let firstFriends = friends.frame
+        let firstCard = card.frame
+        XCTAssertTrue(username.waitForExistence(timeout: 30))
+        XCTAssertTrue(card.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertEqual(friends.frame.minY, firstFriends.minY, accuracy: 2)
+        XCTAssertEqual(card.frame.minY, firstCard.minY, accuracy: 2)
+        let confirmedUsername = username.frame
+        let settingsBack = app.navigationBars["Account"].buttons["BackButton"]
+        let railBack = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.first { $0.isHittable && $0.isEnabled }
+        if settingsBack.exists && settingsBack.isHittable { settingsBack.tap() }
+        else if let railBack { railBack.tap() }
+        else { XCTFail("No actionable native Account back control"); return }
+        XCTAssertTrue(profileRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(profileRow.label.contains("Sample Viewer"))
+        XCTAssertEqual(profileRow.frame.height, firstProfileRow.height, accuracy: 2)
+        XCTAssertEqual(profileRow.frame.minY, firstProfileRow.minY, accuracy: 2)
+        app.terminate()
+
+        app.launchArguments = args
+        app.launch()
+        showAccount(app)
+        XCTAssertTrue(username.exists, "Confirmed same-owner username survives a hard relaunch")
+        XCTAssertEqual(username.label, "@sample_viewer")
+        XCTAssertEqual(username.frame.minY, confirmedUsername.minY, accuracy: 2)
+        XCTAssertEqual(friends.frame.minY, firstFriends.minY, accuracy: 2)
+        XCTAssertEqual(card.frame.minY, firstCard.minY, accuracy: 2)
+        XCTAssertFalse(card.isEnabled, "Cached identity alone must never authorize Card access")
+        XCTAssertTrue(card.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        app.terminate()
+
+        app.launchArguments = args + ["UITEST_ACCOUNT_OTHER_OWNER"]
+        app.launch()
+        showAccount(app)
+        XCTAssertFalse(username.exists, "Never restore the prior owner's identity")
+        XCTAssertFalse(card.isEnabled)
+        XCTAssertTrue(username.waitForExistence(timeout: 30))
+        XCTAssertEqual(username.label, "@other_viewer")
+        XCTAssertTrue(card.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+    }
+
+    @MainActor
+    func testWarmFriendsRefreshKeepsNativeActionsEnabledAndInPlace() {
+        let app = XCUIApplication()
+        app.launchArguments = ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_EMPTY",
+                               "UITEST_FRIENDS_SLOW_NAV_REFRESH"]
+        app.launch()
+        showAccount(app)
+        XCTAssertTrue(app.staticTexts["account-current-username"].waitForExistence(timeout: 8))
+        let friends = app.buttons["account-friends"]
+        let empty = app.buttons["friends-empty-add"]
+        let toolbar = app.buttons["friends-add"]
+        var emptyFrame: CGRect?
+        for entry in 0..<2 {
+            friends.tap()
+            XCTAssertTrue(app.navigationBars["Friends"].waitForExistence(timeout: 5))
+            XCTAssertTrue(empty.waitForExistence(timeout: 2))
+            XCTAssertTrue(toolbar.exists)
+            XCTAssertTrue(empty.isEnabled)
+            XCTAssertTrue(toolbar.isEnabled)
+            XCTAssertFalse(app.descendants(matching: .any)["friends-loading"].exists)
+            XCTAssertEqual(toolbar.value as? String ?? "", "")
+            if let emptyFrame { XCTAssertEqual(empty.frame.minY, emptyFrame.minY, accuracy: 2) }
+            else { emptyFrame = empty.frame }
+            // The fixture keeps the same-owner refresh pending through the
+            // complete native push; the controls must not flicker mid-refresh.
+            if entry == 0 {
+                empty.tap()
+                XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 5))
+                app.navigationBars["Add Friend"].buttons["Close"].tap()
+                XCTAssertTrue(empty.waitForExistence(timeout: 5))
+            }
+            let back = app.navigationBars["Friends"].buttons["BackButton"]
+            let railBack = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.first { $0.isHittable && $0.isEnabled }
+            // An ordinary native nav-bar back has the leading-edge swipe.
+            // Duo's trailing rail uses its own native actionable Back control.
+            if entry == 1 && back.exists && back.isHittable {
+                let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+                edge.press(forDuration: 0.1, thenDragTo: end)
+            } else if back.exists && back.isHittable { back.tap() }
+            else if let railBack { railBack.tap() }
+            else { XCTFail("No actionable native Friends back control"); return }
+            XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 5))
+        }
     }
 
     @MainActor

@@ -23,7 +23,7 @@ struct AccountView: View {
     @State private var username = ""
 
     private var handleChanged: Bool {
-        guard let model = friendsModel, model.didLoad else { return false }
+        guard let model = friendsModel, model.ownCardVerified else { return false }
         return FriendHandle.normalized(username) != model.ownCard?.handle || (model.ownCard == nil && !username.isEmpty)
     }
 
@@ -35,7 +35,7 @@ struct AccountView: View {
     }
 
     private var canSave: Bool {
-        !account.isBusy && !isLoadingPhoto && (!nameChanged || trimmedName != nil)
+        !account.isBusy && !account.isRefreshingProfile && !isLoadingPhoto && (!nameChanged || trimmedName != nil)
             && friendsModel?.isBusy != true && (!handleChanged || FriendHandle.normalized(username) != nil)
             && (nameChanged || draftPhoto != account.photo || handleChanged)
     }
@@ -67,13 +67,22 @@ struct AccountView: View {
                             Text(account.title)
                                 .font(.title.bold())
                                 .fontDesign(.rounded)
-                            if let model = friendsModel, model.isCurrent, !session.isReadOnlyPreview,
-                               let handle = model.ownCard?.handle, !handle.isEmpty {
-                                Text(verbatim: "@\(handle)")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                    .accessibilityIdentifier("account-current-username")
+                            if friendsModel != nil {
+                                // Reserve this native text line before the first
+                                // authoritative read; confirmed own text can be
+                                // restored immediately, but never invent a handle.
+                                if let handle = account.currentUsername {
+                                    Text(verbatim: "@\(handle)")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                        .accessibilityIdentifier("account-current-username")
+                                } else {
+                                    Text(" ")
+                                        .font(.subheadline)
+                                        .hidden()
+                                        .accessibilityHidden(true)
+                                }
                             }
                         }
                     }
@@ -108,16 +117,27 @@ struct AccountView: View {
                             SettingsNavigationLabel(title: "Friends", systemImage: "person.2.fill", tint: .blue)
                         }
                         .accessibilityIdentifier("account-friends")
-                        if let model = friendsModel, let card = model.ownCard {
-                            NavigationLink {
-                                FriendsTicketDestination(model: model, card: card, avatar: account.photo)
-                            } label: {
-                                SettingsNavigationLabel(title: "My iWatch Card", systemImage: "ticket.fill", tint: .purple)
-                            }
-                            .accessibilityIdentifier("friends-ticket")
-                        } else if friendsModel?.didLoad == true {
-                            Button { beginEditing() } label: {
-                                SettingsNavigationLabel(title: "Set Up My iWatch Card", systemImage: "ticket.fill", tint: .purple)
+                        if let model = friendsModel {
+                            if model.ownCardVerified, model.ownCard == nil {
+                                Button { beginEditing() } label: {
+                                    SettingsNavigationLabel(title: "Set Up My iWatch Card", systemImage: "ticket.fill", tint: .purple)
+                                }
+                                .disabled(account.isRefreshingProfile || model.isBusy)
+                            } else {
+                                // Keep the same native row during cold loading
+                                // and a same-owner refresh. Local cached text is
+                                // never authority to open or create a card.
+                                NavigationLink {
+                                    if model.isCurrent, model.ownCardVerified, let card = model.ownCard {
+                                        FriendsTicketDestination(model: model, card: card, avatar: account.photo)
+                                    } else {
+                                        ContentUnavailableView("Card Unavailable", systemImage: "ticket")
+                                    }
+                                } label: {
+                                    SettingsNavigationLabel(title: "My iWatch Card", systemImage: "ticket.fill", tint: .purple)
+                                }
+                                .accessibilityIdentifier("friends-ticket")
+                                .disabled(!model.isCurrent || !model.ownCardVerified || model.ownCard == nil)
                             }
                         }
                     }
@@ -133,6 +153,13 @@ struct AccountView: View {
                         Section {
                             Text("Your profile couldn’t be loaded.")
                             Button("Try Again") { Task { await account.refresh() } }
+                        }
+                    }
+                    if let model = friendsModel, !model.ownCardVerified, let error = model.error {
+                        Section {
+                            Text(error).foregroundStyle(.secondary)
+                            Button("Retry Username") { Task { await refreshUsername(model) } }
+                                .disabled(model.isBusy)
                         }
                     }
                     Section {
@@ -180,7 +207,7 @@ struct AccountView: View {
                     Button("Edit") {
                         beginEditing()
                     }
-                    .disabled(account.isBusy || account.profileFailed)
+                    .disabled(account.isBusy || account.isRefreshingProfile || account.profileFailed)
                 }
             }
         }
@@ -334,7 +361,7 @@ struct AccountView: View {
     private var usernameEditor: some View {
         if let model = friendsModel {
             Section {
-                if model.didLoad {
+                if model.ownCardVerified {
                     profileField("Friends Username") {
                         TextField("@username", text: $username)
                             .accessibilityLabel("Username")
@@ -356,7 +383,7 @@ struct AccountView: View {
     private func beginEditing() {
         displayName = account.displayName ?? ""
         draftPhoto = account.photo
-        username = friendsModel?.ownCard?.handle ?? ""
+        username = account.currentUsername ?? ""
         isEditing = true
     }
 

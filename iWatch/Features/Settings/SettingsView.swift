@@ -55,6 +55,11 @@ struct SettingsView: View {
         .task(id: session.libraryRevision) { await session.refreshSyncDiagnostics() }
         .task { await container.releaseNotificationCoordinator.refreshStatus() }
         .task { await container.account.refresh() }
+        .task(id: container.account.userID) {
+            guard !session.isReadOnlyPreview, let model = container.account.friendsPresentationModel,
+                  !model.didLoad, model.error == nil else { return }
+            await model.refresh()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await container.releaseNotificationCoordinator.refreshStatus() }
@@ -70,11 +75,13 @@ struct SettingsView: View {
                 HStack(spacing: AppSpacing.large) {
                     AccountAvatar(localPhoto: container.account.photo, size: 60)
                     VStack(alignment: .leading, spacing: AppSpacing.xSmall) {
+                        Text(container.account.title).font(.headline).fontDesign(.rounded)
+                        // Maintain the two-line layout from the first frame,
+                        // even if a first-time signed-in profile is not read yet.
                         if container.account.userID == nil || container.account.displayName != nil {
-                            Text(container.account.title).font(.headline).fontDesign(.rounded)
                             Text("Account").font(.subheadline).foregroundStyle(.secondary)
                         } else {
-                            Text("Account").font(.headline).fontDesign(.rounded)
+                            Text("Account").font(.subheadline).hidden().accessibilityHidden(true)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
