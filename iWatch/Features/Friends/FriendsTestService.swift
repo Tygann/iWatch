@@ -12,7 +12,8 @@ final class FriendsTestService: FriendsServing {
     private(set) var publishes: [[FriendWatch]] = []
     private var rows: [FriendConnection]
     private var card: FriendCard
-    private var ownCardReads = 0
+    private(set) var ownCardReads = 0
+    var beforeNextOwnCardRead: (@MainActor () async -> Void)?
     private var discoveryEnabled = false
     private var blocked: [FriendCard] = []
     private var lookupFailureCount = 0
@@ -43,6 +44,10 @@ final class FriendsTestService: FriendsServing {
 
     func ownCard(owner: UUID) async throws -> FriendCard? {
         ownCardReads += 1
+        if let beforeNextOwnCardRead {
+            self.beforeNextOwnCardRead = nil
+            await beforeNextOwnCardRead()
+        }
         // The shared account model preloads on Account, then refreshes on entry.
         // Distinguish a cold read failure from a warm navigation refresh failure.
         if (failsFriendsEntry && ownCardReads == 2) || (failsColdEntry && ownCardReads == 1) {

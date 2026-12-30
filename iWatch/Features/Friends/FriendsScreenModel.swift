@@ -91,6 +91,15 @@ final class FriendsScreenModel {
         }
     }
 
+    // Initial links and pasted/scanned links must wait for any same-owner
+    // snapshot verification. A refresh is not an excuse to silently lose a link.
+    func prepareRequestPreview() async -> Bool {
+        if let refreshTask { await refreshTask.value }
+        guard isCurrent else { return false }
+        if !connectionsVerified { await refresh() }
+        return isCurrent && connectionsVerified && ownCard != nil && !isBusy
+    }
+
     func find(_ target: FriendsRequestTarget) async -> FriendCard? {
         switch target {
         case let .handle(handle):

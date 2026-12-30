@@ -25,12 +25,16 @@ private struct FriendsListView: View {
     let initialTarget: FriendsRequestTarget?
     let account: AccountSession
 
-    @State private var showAdd = false
-    @State private var addTarget: FriendsRequestTarget?
+    @State private var addPresentation: AddPresentation?
     @State private var showAccountSetup = false
     @State private var didPresentInvite = false
     @State private var pendingAction: FriendAction?
     @State private var showBlockedPeople = false
+
+    private struct AddPresentation: Identifiable {
+        let id = UUID()
+        let target: FriendsRequestTarget?
+    }
 
     private enum FriendAction: Identifiable {
         case accept(FriendConnection), remove(FriendConnection), block(FriendConnection)
@@ -73,7 +77,7 @@ private struct FriendsListView: View {
                 } header: { Text("Username Required") }
                 footer: { Text("Choose a username in Account → Edit before sending or accepting requests.") }
             }
-            if let error = model.error, !showAdd {
+            if let error = model.error, addPresentation == nil {
                 Section {
                     Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                     Button("Try Again") { Task { await refresh() } }
@@ -126,17 +130,16 @@ private struct FriendsListView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await refresh()
-            showPendingInvite()
         }
         .refreshable { await refresh() }
-        .sheet(isPresented: $showAdd, onDismiss: { Task { await refresh() } }) {
-            AddFriendView(model: model, initialTarget: addTarget)
+        .sheet(item: $addPresentation, onDismiss: { Task { await refresh() } }) { presentation in
+            AddFriendView(model: model, initialTarget: presentation.target)
         }
         .sheet(isPresented: $showBlockedPeople, onDismiss: { Task { await refresh() } }) {
             BlockedPeopleView(model: model)
         }
         .sheet(isPresented: $showAccountSetup, onDismiss: {
-            Task { await refresh(); showPendingInvite() }
+            Task { await refresh() }
         }) {
             NavigationStack {
                 AccountView(account: account)
@@ -260,17 +263,17 @@ private struct FriendsListView: View {
 
     private func refresh() async {
         await model.refresh()
+        showPendingInvite()
     }
 
     private func showPendingInvite() {
-        guard initialTarget != nil, model.ownCard != nil, model.connectionsVerified, !didPresentInvite else { return }
+        guard model.isCurrent, initialTarget != nil, model.ownCard != nil, model.connectionsVerified, !didPresentInvite else { return }
         didPresentInvite = true
         presentAdd(target: initialTarget)
     }
 
     private func presentAdd(target: FriendsRequestTarget? = nil) {
-        addTarget = target
-        showAdd = true
+        addPresentation = AddPresentation(target: target)
     }
 }
 
@@ -733,7 +736,7 @@ private struct AddFriendView: View {
     }
 
     private func find(_ target: FriendsRequestTarget) async {
-        guard model.isCurrent, !model.isBusy, !sending else { return }
+        guard model.isCurrent, !sending else { return }
         invalidatePreview()
         let revision = UUID()
         lookupRevision = revision
@@ -744,6 +747,14 @@ private struct AddFriendView: View {
         actionError = nil
         emptyResult = false
         preview = nil
+        // A cold link can present while an active-scene refresh is still
+        // settling. Keep the route pending rather than dropping it at isBusy.
+        let ready = await model.prepareRequestPreview()
+        guard model.isCurrent, lookupRevision == revision else { return }
+        guard ready else {
+            lookupError = "Friends couldn’t be verified. Try again."
+            return
+        }
         let person = await model.find(target)
         guard model.isCurrent, lookupRevision == revision else { return }
         if let person {

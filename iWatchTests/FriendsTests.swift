@@ -52,6 +52,41 @@ struct FriendsTests {
     }
 
     @MainActor
+    @Test func invitePreviewWaitsForOverlappingSnapshotAndDoesNotDuplicateLookupOrSend() async throws {
+        let account = AccountSession(previewDisplayName: "Sample Viewer")
+        let owner = try #require(account.userID)
+        let service = FriendsTestService(owner: owner)
+        let model = FriendsScreenModel(account: account, service: service, owner: owner)
+        await model.refresh()
+        let (started, startSignal) = AsyncStream<Void>.makeStream()
+        let (release, releaseSignal) = AsyncStream<Void>.makeStream()
+        service.beforeNextOwnCardRead = {
+            startSignal.yield(())
+            for await _ in release { break }
+        }
+        let refresh = Task { await model.refresh() }
+        var startedIterator = started.makeAsyncIterator()
+        _ = await startedIterator.next()
+        #expect(model.isBusy)
+        #expect(model.connectionsVerified)
+        let resume = Task {
+            // The first snapshot has entered the controlled suspension. The
+            // caller below enters prepareRequestPreview before this is released.
+            await Task.yield()
+            releaseSignal.yield(())
+        }
+        #expect(await model.prepareRequestPreview())
+        let preview = await model.find(.invite("da487fefb426479492021d8a13ddcabc"))
+        #expect(preview?.handle == "violet_viewer")
+        await refresh.value
+        await resume.value
+        #expect(service.ownCardReads == 2)
+        #expect(try await service.connections(owner: owner).count == 2)
+        model.invalidate()
+        #expect(!(await model.prepareRequestPreview()))
+    }
+
+    @MainActor
     @Test func blockingFixtureRemovesAcceptedRelationshipAndDoesNotRestoreHistory() async throws {
         let owner = UUID()
         let service = FriendsTestService(owner: owner)

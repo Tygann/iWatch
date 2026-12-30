@@ -32,7 +32,7 @@ final class FriendsUITests: XCTestCase {
     @MainActor
     func testInviteOpensPreviewWithoutSendingARequest() throws {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS"]
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_EMPTY", "UITEST_FRIENDS_DELAY_REFRESH"]
         app.open(try XCTUnwrap(URL(string: "iwatch-friends://invite/da487fefb426479492021d8a13ddcabc")))
         XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Violet Viewer"].waitForExistence(timeout: 8))
@@ -41,6 +41,14 @@ final class FriendsUITests: XCTestCase {
         XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 8))
         XCTAssertTrue(send.isEnabled)
         XCTAssertFalse(app.alerts.firstMatch.exists)
+        send.tap()
+        let consent = app.alerts["Send Friend Request?"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 8))
+        consent.buttons["Cancel"].tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        app.navigationBars["Add Friend"].buttons["Close"].tap()
+        XCTAssertTrue(app.staticTexts["No Friends Yet"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Cancel"].exists)
     }
 
     @MainActor
@@ -209,9 +217,15 @@ final class FriendsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["friends-empty-add"].exists)
         XCTAssertFalse(app.buttons["Accept"].exists)
         retry.tap()
+        XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
+        let send = app.buttons["friends-preview-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(retry.exists)
+        app.navigationBars["Add Friend"].buttons["Close"].tap()
         XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["friends-add"].exists)
-        XCTAssertFalse(retry.exists)
     }
 
     @MainActor
