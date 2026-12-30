@@ -1,2 +1,2 @@
-• Fixed brief loading flashes in Friends and kept your username and Account rows stable when navigating back.
-• Friend invite and iWatch Card links reliably open the request preview, even after retrying a failed load. Sending a request still requires confirmation.
+• Account opens with your username and My iWatch Card row in a stable layout, including after a hard close.
+• Friends no longer briefly flashes a loading panel or shifts the Add Friend control during navigation and refresh.
