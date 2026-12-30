@@ -9,7 +9,15 @@ final class AccountSession {
     private let backend: AccountBackend?
     private let photoStore: AccountPhotoStore
     private(set) var photo: Data?
-    private(set) var userID: UUID?
+    private(set) var userID: UUID? {
+        didSet {
+            if oldValue != userID {
+                cachedFriendsModel?.invalidate()
+                cachedFriendsModel = nil
+            }
+        }
+    }
+    @ObservationIgnored private var cachedFriendsModel: FriendsScreenModel?
     private(set) var displayName: String?
     private(set) var isBusy = false
     private(set) var profileFailed = false
@@ -45,6 +53,25 @@ final class AccountSession {
         }
         #endif
         return backend?.friendsService
+    }
+
+    // In-memory only, scoped to the signed-in owner, not a transient navigation view.
+    func ownsFriendsSession(_ owner: UUID) -> Bool {
+        guard userID == owner else { return false }
+        if let backend { return backend.cachedUserID == owner }
+        return true // Synthetic preview account; service availability is checked below.
+    }
+
+    var friendsPresentationModel: FriendsScreenModel? {
+        guard let owner = userID, ownsFriendsSession(owner), let service = friendsService else {
+            cachedFriendsModel?.invalidate()
+            cachedFriendsModel = nil
+            return nil
+        }
+        if let model = cachedFriendsModel, model.owner == owner { return model }
+        let model = FriendsScreenModel(account: self, service: service, owner: owner)
+        cachedFriendsModel = model
+        return model
     }
 
     var isAvailable: Bool { backend != nil }

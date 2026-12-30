@@ -187,15 +187,10 @@ final class FriendsUITests: XCTestCase {
     }
 
     @MainActor
-    func testFriendsInitialLoadFailureIsNotAnEmptyListAndCanRecover() {
+    func testFriendsInitialLoadFailureIsNotAnEmptyListAndCanRecover() throws {
         let app = XCUIApplication()
-        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_LOAD_ERROR"]
-        app.launch()
-        showAccount(app)
-        // Account loads the same read service to show the username. Wait for
-        // that successful read so the fixture fails the actual Friends entry.
-        XCTAssertTrue(app.staticTexts["account-current-username"].waitForExistence(timeout: 8))
-        app.buttons["account-friends"].tap()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_COLD_LOAD_ERROR"]
+        app.open(try XCTUnwrap(URL(string: "iwatch-friends://invite/da487fefb426479492021d8a13ddcabc")))
         XCTAssertTrue(app.descendants(matching: .any)["friends-loading"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["friends-empty-add"].exists)
         let retry = app.buttons["Try Again"]
@@ -206,6 +201,55 @@ final class FriendsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["friends-add"].exists)
         XCTAssertFalse(retry.exists)
+    }
+
+    @MainActor
+    func testWarmFriendsRefreshFailureDoesNotFlashLoadingOrExposeUnverifiedRows() {
+        let app = XCUIApplication()
+        app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_LOAD_ERROR"]
+        app.launch()
+        showAccount(app)
+        XCTAssertTrue(app.staticTexts["account-current-username"].waitForExistence(timeout: 8))
+        app.buttons["account-friends"].tap()
+        XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["friends-loading"].exists)
+        let retry = app.buttons["Try Again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["Accept"].exists)
+        XCTAssertFalse(app.buttons["friends-empty-add"].exists)
+        retry.tap()
+        XCTAssertTrue(app.buttons["Accept"].waitForExistence(timeout: 8))
+        XCTAssertFalse(retry.exists)
+    }
+
+    @MainActor
+    func testRepeatedFriendsEntryRetainsSettledContentAndAccountUsername() {
+        for empty in [true, false] {
+            let app = XCUIApplication()
+            app.launchArguments += ["UITEST_MODE", "UITEST_FRIENDS", "UITEST_FRIENDS_DELAY_REFRESH"]
+            if empty { app.launchArguments.append("UITEST_FRIENDS_EMPTY") }
+            app.launch()
+            showAccount(app)
+            let username = app.staticTexts["account-current-username"]
+            let friends = app.buttons["account-friends"]
+            XCTAssertTrue(username.waitForExistence(timeout: 8))
+            XCTAssertTrue(friends.exists)
+            let originalUsername = username.frame
+            let originalFriends = friends.frame
+            for _ in 0..<2 {
+                friends.tap()
+                XCTAssertTrue(app.navigationBars["Friends"].waitForExistence(timeout: 5))
+                let content = empty ? app.staticTexts["No Friends Yet"] : app.buttons["Accept"]
+                XCTAssertTrue(content.waitForExistence(timeout: 2))
+                XCTAssertFalse(app.descendants(matching: .any)["friends-loading"].exists)
+                app.navigationBars["Friends"].buttons.firstMatch.tap()
+                XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 5))
+                XCTAssertTrue(username.exists, "The previously confirmed username must not disappear on return")
+                XCTAssertEqual(username.frame.minY, originalUsername.minY, accuracy: 2)
+                XCTAssertEqual(friends.frame.minY, originalFriends.minY, accuracy: 2)
+            }
+            app.terminate()
+        }
     }
 
     @MainActor

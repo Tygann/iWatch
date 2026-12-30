@@ -17,7 +17,9 @@ struct AccountView: View {
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var cropSelection: AvatarCropSelection?
     @State private var isLoadingPhoto = false
-    @State private var friendsModel: FriendsScreenModel?
+    private var friendsModel: FriendsScreenModel? {
+        session.isReadOnlyPreview ? nil : account.friendsPresentationModel
+    }
     @State private var username = ""
 
     private var handleChanged: Bool {
@@ -156,10 +158,7 @@ struct AccountView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .task(id: account.userID) {
-            friendsModel = nil
-            guard let owner = account.userID, let service = account.friendsService, !session.isReadOnlyPreview else { return }
-            let model = FriendsScreenModel(account: account, service: service, owner: owner)
-            friendsModel = model
+            guard let model = friendsModel, !model.didLoad || model.error != nil else { return }
             await refreshUsername(model)
         }
         .onChange(of: account.userID) { _, _ in endEditing() }

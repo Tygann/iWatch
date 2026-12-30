@@ -19,6 +19,8 @@ final class FriendsTestService: FriendsServing {
     private var failDiscoveryWrite = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_DISCOVERY_ERROR")
     private var failBlockedRead = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_BLOCKED_PEOPLE_ERROR")
     private let failsFriendsEntry = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_LOAD_ERROR")
+    private let failsColdEntry = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_COLD_LOAD_ERROR")
+    private let delaysFriendsRefresh = ProcessInfo.processInfo.arguments.contains("UITEST_FRIENDS_DELAY_REFRESH")
     private var cardToken = "60800f5dcc454d9db879ee57ba78e032"
 
     init(owner: UUID) {
@@ -41,11 +43,14 @@ final class FriendsTestService: FriendsServing {
 
     func ownCard(owner: UUID) async throws -> FriendCard? {
         ownCardReads += 1
-        // Account first reads the card for its username. The independent
-        // Friends screen reads it second; only that entry should fail.
-        if failsFriendsEntry && ownCardReads == 2 {
+        // The shared account model preloads on Account, then refreshes on entry.
+        // Distinguish a cold read failure from a warm navigation refresh failure.
+        if (failsFriendsEntry && ownCardReads == 2) || (failsColdEntry && ownCardReads == 1) {
             try await Task.sleep(for: .seconds(5))
             throw CocoaError(.fileReadUnknown)
+        }
+        if delaysFriendsRefresh && ownCardReads > 1 {
+            try await Task.sleep(for: .seconds(3))
         }
         return card
     }

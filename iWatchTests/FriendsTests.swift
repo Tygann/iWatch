@@ -31,6 +31,27 @@ struct FriendsTests {
 
     #if DEBUG && targetEnvironment(simulator)
     @MainActor
+    @Test func invalidatedFriendsModelCannotRestoreOwnerSnapshot() async throws {
+        let account = AccountSession(previewDisplayName: "Sample Viewer")
+        let owner = try #require(account.userID)
+        let service = FriendsTestService(owner: owner)
+        let model = FriendsScreenModel(account: account, service: service, owner: owner)
+        await model.refresh()
+        #expect(model.didLoad)
+        #expect(model.connectionsVerified)
+        #expect(model.ownCard?.id == owner)
+        model.invalidate()
+        #expect(!model.isCurrent)
+        #expect(model.ownCard == nil)
+        #expect(model.connections.isEmpty)
+        #expect(!model.didLoad)
+        #expect(!model.connectionsVerified)
+        await model.refresh()
+        #expect(model.ownCard == nil)
+        #expect(!model.didLoad)
+    }
+
+    @MainActor
     @Test func blockingFixtureRemovesAcceptedRelationshipAndDoesNotRestoreHistory() async throws {
         let owner = UUID()
         let service = FriendsTestService(owner: owner)

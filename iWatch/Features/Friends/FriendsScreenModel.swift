@@ -4,14 +4,17 @@ import Observation
 @MainActor
 @Observable
 final class FriendsScreenModel {
-    private let account: AccountSession
+    private weak var account: AccountSession?
     private let service: any FriendsServing
     let owner: UUID
     private(set) var ownCard: FriendCard?
     private(set) var connections: [FriendConnection] = []
     private(set) var didLoad = false
+    private(set) var connectionsVerified = false
     private(set) var isBusy = false
     private(set) var error: String?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    private var invalidated = false
 
     init(account: AccountSession, service: any FriendsServing, owner: UUID) {
         self.account = account
@@ -19,28 +22,63 @@ final class FriendsScreenModel {
         self.owner = owner
     }
 
-    var isCurrent: Bool { !Task.isCancelled && account.userID == owner }
+    var isCurrent: Bool { !invalidated && !Task.isCancelled && account?.ownsFriendsSession(owner) == true }
 
-    var historySyncFailed: Bool { account.friendsHistoryUpdateFailed }
+    var historySyncFailed: Bool { account?.friendsHistoryUpdateFailed == true }
+
+    func invalidate() {
+        invalidated = true
+        refreshTask?.cancel()
+        ownCard = nil
+        connections = []
+        didLoad = false
+        connectionsVerified = false
+        error = nil
+    }
 
     func refresh() async {
+        guard isCurrent else { return }
+        if let refreshTask {
+            await refreshTask.value
+            return
+        }
+        guard !isBusy else { return }
+        // A navigation destination disappearing must not discard an in-flight read
+        // shared with the account header. The account invalidates this on sign-out.
+        let task = Task { await self.loadSnapshot() }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
+    }
+
+    private func loadSnapshot() async {
         guard isCurrent, !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
-        error = nil
+        // Keep a previous error visible through retries; don't substitute a false
+        // empty state merely because the retry started.
         do {
             let ownCard = try await service.ownCard(owner: owner)
             let connections = try await service.connections(owner: owner)
-            guard isCurrent else { return }
+            guard isCurrent else {
+                if account?.ownsFriendsSession(owner) != true { invalidate() }
+                return
+            }
             self.ownCard = ownCard
             self.connections = connections
             didLoad = true
-            account.refreshFriendsSharing()
+            connectionsVerified = true
+            error = nil
+            account?.refreshFriendsSharing()
         } catch {
             if isCurrent {
-                self.ownCard = nil
+                // Keep only the current owner's already-confirmed username.
+                // Friendship data fails closed after a failed verification.
                 connections = []
+                connectionsVerified = false
                 self.error = "Friends couldn’t be loaded. Try again."
+            } else if account?.ownsFriendsSession(owner) != true {
+                invalidate()
             }
         }
     }
@@ -92,7 +130,7 @@ final class FriendsScreenModel {
             try await service.block(handle, person: person, owner: owner)
             if isCurrent {
                 connections.removeAll { $0.personID == person }
-                account.refreshFriendsSharing()
+                account?.refreshFriendsSharing()
             }
         } != nil
     }
@@ -125,7 +163,7 @@ final class FriendsScreenModel {
     func request(_ target: FriendsRequestTarget, matching person: UUID) async -> Bool {
         await perform("The friend request couldn’t be sent. Try again.") {
             try await service.sendRequest(to: target, expectedPerson: person, owner: owner)
-            if isCurrent { account.recordFriendsConsent(for: owner) }
+            if isCurrent { account?.recordFriendsConsent(for: owner) }
         } != nil
     }
 
@@ -133,19 +171,19 @@ final class FriendsScreenModel {
         guard connection.direction == .incoming else { return false }
         return await perform("The friend request couldn’t be updated. Try again.") {
             try await service.respond(to: connection.id, accept: accept, owner: owner)
-            if isCurrent && accept { account.recordFriendsConsent(for: owner) }
+            if isCurrent && accept { account?.recordFriendsConsent(for: owner) }
         } != nil
     }
 
     func remove(_ connection: FriendConnection) async -> Bool {
         await perform("The connection couldn’t be removed. Try again.") {
             try await service.remove(connection.id, owner: owner)
-            if isCurrent { account.refreshFriendsSharing() }
+            if isCurrent { account?.refreshFriendsSharing() }
         } != nil
     }
 
     func watchHistory(of connection: FriendConnection) async throws -> [FriendWatch] {
-        guard isCurrent, connection.direction == .friend,
+        guard isCurrent, connectionsVerified, connection.direction == .friend,
               connections.contains(where: { $0.id == connection.id && $0.direction == .friend }) else {
             throw CancellationError()
         }

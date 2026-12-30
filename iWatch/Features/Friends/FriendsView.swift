@@ -7,10 +7,9 @@ struct FriendsView: View {
 
     var body: some View {
         Group {
-            if let owner = account.userID, let service = account.friendsService {
-                FriendsListView(model: FriendsScreenModel(account: account, service: service, owner: owner),
-                                initialTarget: initialTarget, account: account)
-                    .id(owner)
+            if let model = account.friendsPresentationModel {
+                FriendsListView(model: model, initialTarget: initialTarget, account: account)
+                    .id(model.owner)
             } else {
                 ContentUnavailableView("Sign in to use Friends", systemImage: "person.2")
             }
@@ -22,7 +21,7 @@ struct FriendsView: View {
 
 private struct FriendsListView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @State var model: FriendsScreenModel
+    let model: FriendsScreenModel
     let initialTarget: FriendsRequestTarget?
     let account: AccountSession
 
@@ -44,7 +43,7 @@ private struct FriendsListView: View {
     }
 
     private var showsEmptyState: Bool {
-        model.didLoad && model.ownCard != nil && model.connections.isEmpty
+        model.didLoad && model.connectionsVerified && model.ownCard != nil && model.connections.isEmpty
             && model.error == nil && !model.historySyncFailed
     }
 
@@ -90,21 +89,23 @@ private struct FriendsListView: View {
             rows(.incoming, label: "Requests")
             rows(.outgoing, label: "Sent")
             rows(.friend, label: "Friends")
-            if !model.didLoad && model.error == nil {
-                LoadingFriendRows()
-                    .accessibilityIdentifier("friends-loading")
-            }
         }
         .listStyle(.insetGrouped)
     }
 
     var body: some View {
         Group {
-            if showsEmptyState { emptyState }
-            else { friendsList }
+            if !model.isCurrent {
+                ContentUnavailableView("Sign in to use Friends", systemImage: "person.2")
+            } else if showsEmptyState { emptyState }
+            else if !model.didLoad && model.error == nil {
+                ProgressView("Loading Friends…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("friends-loading")
+            } else { friendsList }
         }
         .toolbar {
-            if model.ownCard != nil {
+            if model.isCurrent, model.ownCard != nil, model.connectionsVerified {
                 ToolbarItem(placement: .secondaryAction) {
                     Button("Blocked People", systemImage: "nosign") { showBlockedPeople = true }
                         .accessibilityIdentifier("friends-blocked-people")
@@ -262,7 +263,7 @@ private struct FriendsListView: View {
     }
 
     private func showPendingInvite() {
-        guard initialTarget != nil, model.ownCard != nil, !didPresentInvite else { return }
+        guard initialTarget != nil, model.ownCard != nil, model.connectionsVerified, !didPresentInvite else { return }
         didPresentInvite = true
         presentAdd(target: initialTarget)
     }
