@@ -186,15 +186,22 @@ struct ReleaseNotificationPolicyTests {
             cloudKitDatabase: ModelConfiguration.CloudKitDatabase.none
         )
         let context = persistence.makeContext()
-        let future = Date.now.addingTimeInterval(2 * 24 * 60 * 60)
+        // Pin the reference day and explicitly distinguish verified Jan 1
+        // from a legacy Trakt year-only value. Their timestamps may coincide.
+        let reference = date(2026, 12, 30, 12, 0, calendar: utcCalendar)
+        let future = date(2027, 1, 1, 12, 0, calendar: utcCalendar)
         let movieID = MediaID(kind: .movie, id: 42)
+        let yearOnlyMovieID = MediaID(kind: .movie, id: 43)
         let activeShowID = MediaID(kind: .show, id: 7)
         let stoppedShowID = MediaID(kind: .show, id: 8)
 
         context.insert(WatchlistRecord(mediaID: movieID, isInWatchlist: true))
         context.insert(WatchlistRecord(mediaID: activeShowID, isInWatchlist: true))
         context.insert(WatchlistRecord(mediaID: stoppedShowID, isInWatchlist: true))
-        context.insert(MediaRecord(kind: .movie, tmdbID: 42, title: "Movie", releaseDate: future))
+        context.insert(MediaRecord(kind: .movie, tmdbID: 42, title: "Movie", releaseDate: future,
+                                   statusRaw: MovieCatalogReleaseEvidence(hasVerifiedDay: true, providerStatus: "Planned").stored))
+        context.insert(WatchlistRecord(mediaID: yearOnlyMovieID, isInWatchlist: true))
+        context.insert(MediaRecord(kind: .movie, tmdbID: 43, title: "Unverified legacy year", releaseDate: future))
         context.insert(MediaRecord(kind: .show, tmdbID: 7, title: "Active Show"))
         context.insert(MediaRecord(kind: .show, tmdbID: 8, title: "Stopped Show"))
         context.insert(EpisodeRecord(
@@ -239,7 +246,7 @@ struct ReleaseNotificationPolicyTests {
         try context.save()
 
         let snapshot = try await LibrarySnapshotReader(persistence: persistence)
-            .releaseNotificationSnapshot()
+            .releaseNotificationSnapshot(referenceDate: reference)
 
         #expect(snapshot.movies.map(\.mediaID) == [movieID])
         #expect(Set(snapshot.episodes.map(\.episode.tmdbID)) == [701, 703])

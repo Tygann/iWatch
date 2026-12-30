@@ -36,7 +36,10 @@ final class FriendsUITests: XCTestCase {
         app.open(try XCTUnwrap(URL(string: "iwatch-friends://invite/da487fefb426479492021d8a13ddcabc")))
         XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Violet Viewer"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Send Request"].exists)
+        let send = app.buttons["friends-preview-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(send.isEnabled)
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
@@ -47,8 +50,16 @@ final class FriendsUITests: XCTestCase {
         app.open(try XCTUnwrap(URL(string: "iwatch-friends://card/60800f5dcc454d9db879ee57ba78e032")))
         XCTAssertTrue(app.navigationBars["Add Friend"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Violet Viewer"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Send Request"].exists)
+        let send = app.buttons["friends-preview-send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(send.isEnabled)
         XCTAssertFalse(app.alerts.firstMatch.exists)
+        send.tap()
+        let consent = app.alerts["Send Friend Request?"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 8))
+        consent.buttons["Cancel"].tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
         app.navigationBars["Add Friend"].buttons["Close"].tap()
         let add = app.buttons["friends-add"]
         XCTAssertTrue(add.waitForExistence(timeout: 8))
@@ -242,7 +253,14 @@ final class FriendsUITests: XCTestCase {
                 let content = empty ? app.staticTexts["No Friends Yet"] : app.buttons["Accept"]
                 XCTAssertTrue(content.waitForExistence(timeout: 2))
                 XCTAssertFalse(app.descendants(matching: .any)["friends-loading"].exists)
-                app.navigationBars["Friends"].buttons.firstMatch.tap()
+                // On folded/unfolded Duo the native Back control can live in
+                // the side rail instead of the navigation bar (as in the app's
+                // existing layout regression tests).
+                let titledBack = app.navigationBars.buttons["Account"]
+                let railBack = app.buttons["BackButton"]
+                let back = titledBack.exists ? titledBack : (railBack.exists ? railBack : app.navigationBars["Friends"].buttons.firstMatch)
+                XCTAssertTrue(back.waitForExistence(timeout: 5))
+                back.tap()
                 XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 5))
                 XCTAssertTrue(username.exists, "The previously confirmed username must not disappear on return")
                 XCTAssertEqual(username.frame.minY, originalUsername.minY, accuracy: 2)

@@ -658,6 +658,7 @@ private struct AddFriendView: View {
     private var requestButton: some View {
         Button("Send Request") { confirmRequest = true }
             .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("friends-preview-send")
             .disabled(model.isBusy || sending)
     }
 

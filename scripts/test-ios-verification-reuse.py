@@ -138,12 +138,15 @@ class WorkflowGateTests(unittest.TestCase):
     def test_native_budget_leaves_headroom_for_the_complete_full_suite(self):
         workflow = Path(__file__).resolve().parent.parent / ".github/workflows/ios.yml"
         verify = workflow.read_text().split("\n  verify:\n", 1)[1].split("\n  required-verification:", 1)[0]
-        measured_total_seconds = 65 * 60 + 35
-        minimum_headroom_seconds = 14 * 60
+        # The latest full job reached 80m13s before cancellation, with
+        # UI verification still running. Reserve at least 24 minutes
+        # beyond the measured cutoff without removing any selectors.
+        measured_total_seconds = 80 * 60 + 13
+        minimum_headroom_seconds = 24 * 60
         timeout = int(next(line.split(":", 1)[1] for line in verify.splitlines()
                            if line.startswith("    timeout-minutes: ")))
         self.assertGreaterEqual(timeout * 60, measured_total_seconds + minimum_headroom_seconds)
-        self.assertLessEqual(timeout, 90, "Keep the macOS job's maximum run time finite and bounded")
+        self.assertLessEqual(timeout, 110, "Keep the macOS job's maximum run time finite and bounded")
         self.assertIn("        timeout-minutes: 8", verify)  # Simulator boot remains separately bounded.
 
     def test_only_a_protected_main_push_can_use_proof(self):
